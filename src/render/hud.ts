@@ -1192,7 +1192,7 @@ function drawSpareInventoryColumn(
       drawBenchPartLabel(ctx, part.name, gx + partBox / 2, gy + partBox + 9, partBox + 6);
       regions.push(touchHitRegion(`inv_part_${part.id}`, gx, gy, partBox, partBox));
     });
-    y += 52;
+    y += 62;
     ctx.textAlign = 'left';
     ctx.font = 'bold 9px Cinzel, Georgia, serif';
     ctx.fillText('Spare gems', rightX, y);
@@ -1209,9 +1209,9 @@ function drawSpareInventoryColumn(
       ctx.fillText(truncateText(ctx, gem.name, gemIcon + 10), gx + gemIcon / 2, gy + gemIcon + 10);
       regions.push(touchHitRegion(`inv_gem_${gem.id}`, gx, gy, gemIcon, gemIcon));
     });
-    y += 48;
+    y += 44;
     const swapH = 40;
-    const swapY = Math.min(bottomY - swapH - 8, y + 8);
+    const swapY = Math.min(bottomY - swapH - 8, y + 6);
     drawClickableButton(
       ctx,
       rightX,
