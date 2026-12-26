@@ -755,6 +755,9 @@ export class Game {
       socketSelectedGem: this.socketSelectedGem,
       inventoryParts: this.inventoryParts,
       inventoryGems: this.inventoryGems,
+      pendingSwapPartId: this.pendingSwapPartId,
+      pendingSwapGemId: this.pendingSwapGemId,
+      conflictOverlayOpen: this.overlay === 'conflict',
       dialogueAnchor:
         this.overlay === 'conflict' && this.scene === 'wilds'
           ? worldToPainted({ x: 14, y: 10 }, WILDS_PAINTED_LAYOUT)

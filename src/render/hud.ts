@@ -3,7 +3,7 @@ import { MUTATIONS } from '../game/mutations.ts';
 import { damageFromItem, GEM_POOL, PART_POOL } from '../game/items.ts';
 import { maxHpFromStats, maxManaFromStats } from '../game/character.ts';
 import type { GameAssets } from './assets.ts';
-import type { Gem, ItemPart } from '../game/types.ts';
+import type { Gem, ItemPart, MagicItem } from '../game/types.ts';
 import { drawClickableButton, type UiRegion } from '../game/uiRegions.ts';
 
 export interface HudContext {
@@ -30,6 +30,9 @@ export interface HudContext {
   socketSelectedGem?: number | null;
   inventoryParts?: ItemPart[];
   inventoryGems?: Gem[];
+  pendingSwapPartId?: string | null;
+  pendingSwapGemId?: string | null;
+  conflictOverlayOpen?: boolean;
 }
 
 const WOOD = '#2c1d14';
@@ -239,9 +242,13 @@ export function drawHubPartyBar(
   ctx.strokeRect(pbx + 4, pby + 4, partyW - 8, partyH - 8);
 
   const members = [h.player, ...h.party.filter((c) => c.id !== 'player')].slice(0, 4);
-  const slotW = partyW / Math.max(members.length, 1);
+  const innerPadL = 10;
+  const innerPadR = 20;
+  const contentW = partyW - innerPadL - innerPadR;
+  const slotW = contentW / Math.max(members.length, 1);
   members.forEach((c, i) => {
-    const slotX = pbx + slotW * i + 16;
+    const slotX = pbx + innerPadL + slotW * i;
+    const slotRight = slotX + slotW - 2;
     const cy = pby + partyH / 2 + 4;
     const img =
       c.id === 'player' || c.species === 'rainbow_goblin'
@@ -253,13 +260,14 @@ export function drawHubPartyBar(
     const mhp = Math.round(ent?.maxHp ?? maxHpFromStats(c));
     const mana = Math.round(ent?.mana ?? maxManaFromStats(c));
     const mmana = Math.round(ent?.maxMana ?? maxManaFromStats(c));
-    const textX = slotX + 52;
-    const barW = Math.min(140, slotW - 70);
+    const textX = slotX + 50;
+    const statColW = 46;
+    const barW = Math.max(56, slotRight - textX - statColW - 6);
     ctx.fillStyle = INK;
     ctx.font = '600 12px Cinzel, Georgia, serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(truncateText(ctx, c.name.split(' ')[0] ?? 'Hero', barW), textX, pby + 22);
+    ctx.fillText(truncateText(ctx, c.name.split(' ')[0] ?? 'Hero', barW + statColW), textX, pby + 22);
     if (i === h.activeIndex) {
       ctx.fillStyle = '#7a5a20';
       ctx.font = '8px Cinzel, Georgia, serif';
@@ -268,14 +276,16 @@ export function drawHubPartyBar(
     drawStatBar(ctx, textX, pby + 42, barW, 7, hp / mhp, '#c0392b');
     drawStatBar(ctx, textX, pby + 54, barW, 6, mana / mmana, '#2a9d8f');
     ctx.fillStyle = INK_MUTED;
-    ctx.font = '10px "Source Serif 4", Georgia, serif';
-    ctx.fillText(`${hp}/${mhp}`, textX + barW + 6, pby + 49);
-    ctx.fillText(`${mana}/${mmana}`, textX + barW + 6, pby + 60);
+    ctx.font = '9px "Source Serif 4", Georgia, serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${hp}/${mhp}`, slotRight, pby + 49);
+    ctx.fillText(`${mana}/${mmana}`, slotRight, pby + 60);
+    ctx.textAlign = 'left';
     regions.push({
       id: `party_member_${c.id}`,
       x: slotX,
       y: pby + 6,
-      w: slotW - 12,
+      w: slotW - 4,
       h: partyH - 12,
     });
   });
@@ -371,21 +381,11 @@ export function drawInnHud(
   ctx.textAlign = 'center';
   ctx.fillText('Save F5 · Menu Esc', h.width - menuW / 2 - 12, 34);
 
-  if (h.hint) {
-    ctx.font = '12px "Source Serif 4", Georgia, serif';
-    const hintW = Math.min(520, ctx.measureText(h.hint).width + 32);
-    drawWoodGoldFrame(ctx, h.width / 2 - hintW / 2, 88, hintW, 26);
-    drawParchmentInset(ctx, h.width / 2 - hintW / 2, 88, hintW, 26);
-    ctx.fillStyle = INK;
-    ctx.textAlign = 'center';
-    ctx.fillText(truncateText(ctx, h.hint, hintW - 24), h.width / 2, 106);
-  }
-
   drawHubPartyBar(ctx, h, regions, { stripBottom: 12 });
 }
 
 export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regions: UiRegion[]): void {
-  if (h.paused) {
+  if (h.paused && !h.conflictOverlayOpen) {
     drawHubPartyBar(ctx, h, regions, {
       showPausePill: true,
       showQueue: true,
@@ -447,10 +447,10 @@ export function drawQuestBoardTimber(
     ctx.lineTo(cx + sx * corner, cy);
     ctx.stroke();
   }
-  ctx.fillStyle = INK;
+  ctx.fillStyle = '#f4dc9c';
   ctx.font = 'bold 28px Cinzel, Georgia, serif';
   ctx.textAlign = 'center';
-  ctx.fillText('Quest Board', w / 2, by + 42);
+  ctx.fillText('QUEST BOARD', w / 2, by + 42);
 
   const cards = h.quests.slice(0, 3);
   const cardW = (boardW - 80) / 3;
@@ -484,6 +484,8 @@ export function drawQuestBoardTimber(
         ? 'Chart the luminous clearings beyond the portal.'
         : 'Settle a kitchen feud before it boils over.');
     const lines = hook.match(/.{1,42}(\s|$)/g) ?? [hook];
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
     lines.slice(0, 3).forEach((line, li) => {
       ctx.fillText(line.trim(), cx + 12, cy + 84 + li * 16);
     });
@@ -651,6 +653,75 @@ export function drawCharacterPanel(
   );
 }
 
+function partEffectShort(part: ItemPart): string {
+  const bits: string[] = [];
+  if (part.atkMod) bits.push(`+${part.atkMod} ATK`);
+  if (part.magicMod) bits.push(`+${part.magicMod} MAG`);
+  return bits.join(' ') || '—';
+}
+
+function previewMagicItem(h: HudContext): MagicItem {
+  const item = h.player.magicItem;
+  const partSlots = [...item.partSlots];
+  const gemSlots = [...item.gemSlots];
+  const parts = h.inventoryParts ?? PART_POOL;
+  const gems = h.inventoryGems ?? GEM_POOL;
+  if (h.socketSelectedPart !== null && h.socketSelectedPart !== undefined && h.pendingSwapPartId) {
+    const next = parts.find((p) => p.id === h.pendingSwapPartId);
+    if (next) partSlots[h.socketSelectedPart] = next;
+  }
+  if (h.socketSelectedGem !== null && h.socketSelectedGem !== undefined && h.pendingSwapGemId) {
+    const next = gems.find((g) => g.id === h.pendingSwapGemId);
+    if (next) gemSlots[h.socketSelectedGem] = next;
+  }
+  return { ...item, partSlots, gemSlots };
+}
+
+function drawSocketPreviewLine(ctx: CanvasRenderingContext2D, h: HudContext, x: number, y: number): void {
+  const item = h.player.magicItem;
+  const preview = previewMagicItem(h);
+  const dmgBefore = damageFromItem(item);
+  const dmgAfter = damageFromItem(preview);
+  const delta = dmgAfter - dmgBefore;
+  const deltaStr = delta === 0 ? '' : ` (${delta > 0 ? '+' : ''}${delta.toFixed(0)})`;
+
+  let swapLabel = '';
+  if (h.socketSelectedGem !== null && h.socketSelectedGem !== undefined && h.pendingSwapGemId) {
+    const before = item.gemSlots[h.socketSelectedGem];
+    const after = (h.inventoryGems ?? GEM_POOL).find((g) => g.id === h.pendingSwapGemId);
+    if (after) {
+      swapLabel = `${before?.name ?? 'Empty'} → ${after.name}`;
+    }
+  } else if (
+    h.socketSelectedPart !== null &&
+    h.socketSelectedPart !== undefined &&
+    h.pendingSwapPartId
+  ) {
+    const before = item.partSlots[h.socketSelectedPart];
+    const after = (h.inventoryParts ?? PART_POOL).find((p) => p.id === h.pendingSwapPartId);
+    if (after) {
+      swapLabel = `${before?.name ?? 'Empty'} → ${after.name}`;
+    }
+  }
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = '12px "Source Serif 4", Georgia, serif';
+  if (swapLabel) {
+    const prefix = `Preview: ${swapLabel} | Damage: ${dmgBefore.toFixed(0)} → ${dmgAfter.toFixed(0)}`;
+    ctx.fillStyle = PARCHMENT;
+    ctx.fillText(prefix, x, y);
+    if (delta !== 0) {
+      const preW = ctx.measureText(prefix).width;
+      ctx.fillStyle = delta > 0 ? '#3dd68c' : '#e76f51';
+      ctx.fillText(deltaStr.trim(), x + preW + 4, y);
+    }
+  } else {
+    ctx.fillStyle = PARCHMENT;
+    ctx.fillText(`Preview — Damage: ${dmgBefore.toFixed(0)} (select a spare part or gem)`, x, y);
+  }
+}
+
 export function drawSocketSwapper(
   ctx: CanvasRenderingContext2D,
   h: HudContext,
@@ -681,15 +752,16 @@ export function drawSocketSwapper(
 
   ctx.font = 'bold 12px Cinzel, Georgia, serif';
   ctx.fillText('Part Sockets', leftX + 20, innerY + 84);
+  const partRowH = 52;
   p.magicItem.partSlots.forEach((part, i) => {
-    const sx = leftX + 20 + i * 52;
-    const sy = innerY + 92;
+    const sx = leftX + 20;
+    const sy = innerY + 92 + i * partRowH;
     const selected = h.socketSelectedPart === i;
     if (selected) {
       ctx.setLineDash([4, 3]);
       ctx.strokeStyle = '#e4c068';
       ctx.lineWidth = 2;
-      ctx.strokeRect(sx - 3, sy - 3, 46, 46);
+      ctx.strokeRect(sx - 3, sy - 3, panelW - 44, 46);
       ctx.setLineDash([]);
     }
     ctx.strokeStyle = GOLD;
@@ -700,59 +772,78 @@ export function drawSocketSwapper(
       ctx.font = '18px serif';
       ctx.textAlign = 'center';
       ctx.fillText(part.icon, sx + 20, sy + 26);
-      ctx.textAlign = 'left';
-      ctx.fillStyle = 'rgba(244,232,206,0.85)';
-      ctx.font = '10px "Source Serif 4", Georgia, serif';
-      ctx.fillText(part.name, sx, sy + 52);
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(244,232,206,0.92)';
+    ctx.font = '12px "Source Serif 4", Georgia, serif';
+    if (part) {
+      ctx.fillText(
+        truncateText(ctx, `${part.name} — ${partEffectShort(part)}`, panelW - 88),
+        sx + 52,
+        sy + 25,
+      );
+    } else {
+      ctx.fillStyle = 'rgba(244,232,206,0.55)';
+      ctx.fillText('Empty socket', sx + 52, sy + 25);
     }
     regions.push({ id: `select_part_slot_${i}`, x: sx, y: sy, w: 40, h: 40 });
   });
 
+  const gemSectionY = innerY + 92 + p.magicItem.partSlots.length * partRowH + 12;
   ctx.fillStyle = PARCHMENT;
   ctx.font = 'bold 12px Cinzel, Georgia, serif';
-  ctx.fillText('Gem Sockets', leftX + 20, innerY + 200);
+  ctx.fillText('Gem Sockets', leftX + 20, gemSectionY);
+  const gemRowH = 48;
   p.magicItem.gemSlots.forEach((gem, i) => {
-    const sx = leftX + 20 + i * 44;
-    const sy = innerY + 208;
+    const sx = leftX + 20;
+    const sy = gemSectionY + 10 + i * gemRowH;
     const selected = h.socketSelectedGem === i;
     if (selected) {
       ctx.setLineDash([4, 3]);
       ctx.strokeStyle = '#e4c068';
       ctx.lineWidth = 2;
-      ctx.strokeRect(sx - 3, sy - 3, 40, 46);
+      ctx.strokeRect(sx - 3, sy - 3, panelW - 44, 42);
       ctx.setLineDash([]);
     }
     ctx.strokeStyle = GOLD;
-    ctx.strokeRect(sx, sy, 34, 40);
+    ctx.strokeRect(sx + 2, sy, 34, 38);
     if (gem) {
       ctx.fillStyle = gem.color;
       ctx.beginPath();
-      ctx.moveTo(sx + 17, sy + 6);
-      ctx.lineTo(sx + 28, sy + 20);
-      ctx.lineTo(sx + 17, sy + 34);
-      ctx.lineTo(sx + 6, sy + 20);
+      ctx.moveTo(sx + 19, sy + 5);
+      ctx.lineTo(sx + 30, sy + 19);
+      ctx.lineTo(sx + 19, sy + 33);
+      ctx.lineTo(sx + 8, sy + 19);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = 'rgba(244,232,206,0.85)';
-      ctx.font = '9px "Source Serif 4", Georgia, serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(gem.name, sx + 17, sy + 52);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(244,232,206,0.92)';
+      ctx.font = '12px "Source Serif 4", Georgia, serif';
+      ctx.fillText(
+        truncateText(ctx, `${gem.name} — +${gem.value} ${gem.stat.toUpperCase()}`, panelW - 88),
+        sx + 52,
+        sy + 22,
+      );
+    } else {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(244,232,206,0.55)';
+      ctx.font = '12px "Source Serif 4", Georgia, serif';
+      ctx.fillText('Empty socket', sx + 52, sy + 22);
     }
-    regions.push({ id: `select_gem_slot_${i}`, x: sx, y: sy, w: 34, h: 40 });
+    regions.push({ id: `select_gem_slot_${i}`, x: sx + 2, y: sy, w: 34, h: 38 });
   });
 
-  const previewDmg = damageFromItem(p.magicItem);
-  ctx.fillStyle = PARCHMENT;
-  ctx.font = '12px "Source Serif 4", Georgia, serif';
-  ctx.textAlign = 'left';
-  ctx.fillText(`Preview — Damage: ${previewDmg.toFixed(0)}`, leftX + 20, innerY + innerH - 56);
+  drawSocketPreviewLine(ctx, h, leftX + 20, innerY + innerH - 56);
 
   ctx.fillStyle = PARCHMENT;
   ctx.font = 'bold 18px Cinzel, Georgia, serif';
+  ctx.textAlign = 'left';
   ctx.fillText('Spare Parts & Gems', rightX + 20, innerY + 32);
+  const partCellW = 120;
+  const partCellH = 72;
   parts.slice(0, 4).forEach((part, i) => {
-    const gx = rightX + 20 + (i % 2) * 100;
-    const gy = innerY + 48 + Math.floor(i / 2) * 56;
+    const gx = rightX + 20 + (i % 2) * partCellW;
+    const gy = innerY + 48 + Math.floor(i / 2) * partCellH;
     ctx.strokeStyle = GOLD;
     ctx.strokeRect(gx, gy, 44, 44);
     ctx.fillStyle = '#c9a0ff';
@@ -761,12 +852,19 @@ export function drawSocketSwapper(
     ctx.fillText(part.icon, gx + 22, gy + 28);
     ctx.font = '10px "Source Serif 4", Georgia, serif';
     ctx.fillStyle = PARCHMENT;
-    ctx.fillText(part.name, gx + 22, gy + 58);
+    ctx.textAlign = 'center';
+    ctx.fillText(truncateText(ctx, part.name, partCellW - 8), gx + 22, gy + 62);
     regions.push({ id: `inv_part_${part.id}`, x: gx, y: gy, w: 44, h: 44 });
   });
+  const gemGridY = innerY + 48 + 2 * partCellH + 8;
+  ctx.font = 'bold 12px Cinzel, Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('Spare gems', rightX + 20, gemGridY);
+  const gemCellW = 56;
+  const gemCellH = 68;
   gems.slice(0, 6).forEach((gem, i) => {
-    const gx = rightX + 20 + (i % 3) * 48;
-    const gy = innerY + 168 + Math.floor(i / 3) * 52;
+    const gx = rightX + 20 + (i % 3) * gemCellW;
+    const gy = gemGridY + 14 + Math.floor(i / 3) * gemCellH;
     ctx.strokeStyle = GOLD;
     ctx.strokeRect(gx, gy, 36, 40);
     ctx.fillStyle = gem.color;
@@ -777,6 +875,10 @@ export function drawSocketSwapper(
     ctx.lineTo(gx + 6, gy + 20);
     ctx.closePath();
     ctx.fill();
+    ctx.font = '9px "Source Serif 4", Georgia, serif';
+    ctx.fillStyle = PARCHMENT;
+    ctx.textAlign = 'center';
+    ctx.fillText(truncateText(ctx, gem.name, gemCellW - 8), gx + 18, gy + 54);
     regions.push({ id: `inv_gem_${gem.id}`, x: gx, y: gy, w: 36, h: 40 });
   });
 
