@@ -23,15 +23,31 @@ import {
   INN_INTERACTABLES,
 } from '../scenes/innScene.ts';
 import { drawClickableButton, pointInRegion, type UiRegion } from './uiRegions.ts';
-import { generateWildsMap, type WildsMap } from '../scenes/wildsScene.ts';
+import {
+  generateWildsMap,
+  mulberry32,
+  nextWildsSeed,
+  objectiveLabel,
+  type WildsMap,
+} from '../scenes/wildsScene.ts';
+import { MUTATIONS } from './mutations.ts';
+import {
+  applyGhostResurrectionMutations,
+  ghostDimensionLoss,
+  goldFromRunLoot,
+  partyWiped,
+  xpEarnedSinceRunStart,
+} from './runLoop.ts';
 import { getGameAssets, loadGameAssets, type GameAssets } from '../render/assets.ts';
 import {
   drawConflictOverlay,
   drawCharacterPanel,
   drawCombatHud,
+  drawGhostDimensionOverlay,
   drawInnHud,
   drawParchmentPanel,
   drawQuestBoardTimber,
+  drawRunSummaryOverlay,
   drawSocketSwapper,
   type HudContext,
 } from '../render/hud.ts';
@@ -61,6 +77,8 @@ import {
   drawPickups,
   drawPortalParticles,
   drawProjectiles,
+  drawChaosBeacon,
+  drawRelicPedestal,
   drawReturnPortalRing,
   drawSlashArcs,
   drawSpriteEntity,
@@ -92,6 +110,8 @@ type Overlay =
   | 'species'
   | 'conflict'
   | 'socket_swapper'
+  | 'ghost_dimension'
+  | 'run_summary'
   | 'menu';
 
 export class Game {
@@ -108,8 +128,16 @@ export class Game {
   inventoryGems = [...GEM_POOL];
   runLoot = 0;
   wildsSeed = 42;
+  runNumber = 0;
+  completedRuns = 0;
   wildsMap!: WildsMap;
   explorationDone = false;
+  objectiveComplete = false;
+  relicCollected = false;
+  runStartXp = 0;
+  runStartMutations: string[] = [];
+  ghostLossSnapshot: ReturnType<typeof ghostDimensionLoss> | null = null;
+  runSummaryXp = 0;
 
   innPlayerPos = { x: INN_HALL.danceCenter.x, y: INN_HALL.danceCenter.y + 2 };
   innCam = { ...INN_HALL.danceCenter };
@@ -206,7 +234,15 @@ export class Game {
   }
 
   handleScenePointerTap(mx: number, my: number): void {
-    if (this.overlay && this.overlay !== 'menu') return;
+    if (
+      this.overlay &&
+      this.overlay !== 'menu' &&
+      this.overlay !== 'ghost_dimension' &&
+      this.overlay !== 'run_summary'
+    ) {
+      return;
+    }
+    if (this.overlay === 'ghost_dimension' || this.overlay === 'run_summary') return;
     if (this.showCharacter) return;
 
     if (this.scene === 'inn') {
@@ -236,6 +272,14 @@ export class Game {
         }
       }
       this.addTapRipple(mx, my);
+      if (this.explorationDone) {
+        const arrival = this.wildsArrivalPos();
+        const ap = worldToPainted(arrival, layout);
+        if (Math.hypot(ap.x - mx, ap.y - my) < 52) {
+          this.openRunSummary();
+          return;
+        }
+      }
       if (this.paused) {
         if (enemyHit) {
           this.queuedAim = { ...enemyHit.pos };
@@ -338,6 +382,14 @@ export class Game {
       this.queuedAttack = true;
       return;
     }
+    if (id === 'ghost_resurrect') {
+      this.resurrectFromGhostDimension();
+      return;
+    }
+    if (id === 'run_summary_return') {
+      this.finalizeReturnToInn();
+      return;
+    }
     if (id.startsWith('party_member_')) {
       const memberId = id.replace('party_member_', '');
       if (this.scene === 'wilds') {
@@ -410,10 +462,18 @@ export class Game {
     if (this.overlay === 'merchant_gear' && this.input.consumePress('e')) {
       this.buyConsumable();
     }
+    if (this.overlay === 'ghost_dimension' || this.overlay === 'run_summary') {
+      if (this.input.consumePress('enter') || this.input.consumePress(' ')) {
+        if (this.overlay === 'ghost_dimension') this.resurrectFromGhostDimension();
+        else this.finalizeReturnToInn();
+      }
+    }
     if (this.input.consumeClick()) {
       const mx = this.input.mouseX;
       const my = this.input.mouseY;
       const priority = [
+        'ghost_resurrect',
+        'run_summary_return',
         'combat_pause_toggle',
         'combat_queue_action',
         'overlay_close',
@@ -460,13 +520,15 @@ export class Game {
     this.inventoryGems = s.inventoryGems;
     this.runLoot = s.runLoot;
     this.wildsSeed = s.wildsSeed;
+    this.runNumber = s.runNumber ?? 0;
+    this.completedRuns = s.completedRuns ?? 0;
     this.explorationDone = s.explorationDone;
     this.scene = s.scene === 'wilds' ? 'inn' : s.scene;
   }
 
   snapshot(): GameSnapshot {
     return {
-      version: 1,
+      version: 2,
       player: this.player,
       companions: this.companions,
       partyIds: this.partyIds,
@@ -475,6 +537,8 @@ export class Game {
       inventoryGems: this.inventoryGems,
       runLoot: this.runLoot,
       wildsSeed: this.wildsSeed,
+      runNumber: this.runNumber,
+      completedRuns: this.completedRuns,
       scene: this.scene,
       explorationDone: this.explorationDone,
     };
@@ -487,7 +551,9 @@ export class Game {
       this.hint = 'Saved to Slot 1';
     }
     if (this.input.consumePress('escape')) {
-      if (this.overlay === 'socket_swapper') this.overlay = null;
+      if (this.overlay === 'ghost_dimension' || this.overlay === 'run_summary') {
+        /* must confirm via resurrect / return buttons */
+      } else if (this.overlay === 'socket_swapper') this.overlay = null;
       else if (this.overlay) this.overlay = null;
       else if (this.showCharacter) this.showCharacter = false;
       else this.overlay = this.overlay === 'menu' ? null : 'menu';
@@ -694,40 +760,165 @@ export class Game {
     this.overlay = null;
   }
 
+  wildsArrivalPos(): Vec2 {
+    const arrival = this.wildsMap?.clearings.find((c) => c.id === this.wildsMap.arrivalId);
+    return arrival ? { ...arrival.center } : { x: 8, y: 8 };
+  }
+
+  wildsObjectivePos(): Vec2 {
+    const obj = this.wildsMap?.clearings.find((c) => c.id === this.wildsMap.objectiveId);
+    return obj ? { ...obj.center } : { x: 22, y: 16 };
+  }
+
+  beginNewWildsRun(): void {
+    this.wildsSeed = nextWildsSeed(this.wildsSeed);
+    this.runNumber += 1;
+  }
+
   startWilds(): void {
+    this.beginNewWildsRun();
     this.scene = 'wilds';
-    this.wildsMap = generateWildsMap(this.wildsSeed);
+    this.overlay = null;
+    this.wildsMap = generateWildsMap(this.wildsSeed, this.runNumber);
     this.runTimer = 0;
     this.runLoot = 0;
     this.explorationDone = false;
-    this.wildsPlayerPos = { x: 8, y: 8 };
+    this.objectiveComplete = false;
+    this.relicCollected = false;
+    this.runStartXp = this.player.xp;
+    this.runStartMutations = [...this.player.mutationIds];
+    const spawn = this.wildsArrivalPos();
+    this.wildsPlayerPos = { ...spawn };
     this.entities = [];
     const party = this.getPartyCharacters();
     party.forEach((c, i) => {
       const ent = characterToEntity(c, {
-        x: this.wildsPlayerPos.x + i * 0.5,
-        y: this.wildsPlayerPos.y + i * 0.3,
+        x: spawn.x + i * 0.5,
+        y: spawn.y + i * 0.3,
       });
       this.entities.push(ent);
     });
+    const spawnRng = mulberry32(this.wildsSeed ^ 0xdeadbeef);
     for (const cl of this.wildsMap.clearings) {
-      if (cl.id === 'c0') continue;
-      const n = cl.hasMiniboss ? 2 : 3;
+      if (cl.id === this.wildsMap.arrivalId) continue;
+      const isObjectiveGuardian =
+        cl.id === this.wildsMap.objectiveId && this.wildsMap.objectiveKind === 'guardian';
+      const n = cl.hasMiniboss || isObjectiveGuardian ? 2 : 2 + Math.floor(spawnRng() * 2);
       for (let i = 0; i < n; i++) {
+        const miniboss = (cl.hasMiniboss && i === 0) || (isObjectiveGuardian && i === 0);
         this.entities.push(
           spawnEnemy(
             `e_${cl.id}_${i}`,
-            cl.hasMiniboss && i === 0 ? 'Wild Beholder' : 'Chaos Sprite',
+            miniboss ? 'Clearing Guardian' : 'Chaos Sprite',
             {
-              x: cl.center.x + (Math.random() - 0.5) * 2,
-              y: cl.center.y + (Math.random() - 0.5) * 2,
+              x: cl.center.x + (spawnRng() - 0.5) * 2.4,
+              y: cl.center.y + (spawnRng() - 0.5) * 2.4,
             },
-            cl.hasMiniboss && i === 0,
+            miniboss,
           ),
         );
       }
     }
     this.activePartyIndex = 0;
+    this.paused = false;
+    this.hint = objectiveLabel(this.wildsMap.objectiveKind);
+  }
+
+  maybeGrantRunChaosMutation(): void {
+    const pool = Object.keys(MUTATIONS).filter((id) => !this.player.mutationIds.includes(id));
+    if (!pool.length) return;
+    const rng = mulberry32(this.wildsSeed ^ this.runLoot ^ this.runTimer);
+    const pick = pool[Math.floor(rng() * pool.length)]!;
+    this.player.mutationIds = [...this.player.mutationIds, pick];
+    this.hint = `Chaos mutation awakened: ${MUTATIONS[pick]?.name ?? pick}`;
+  }
+
+  checkObjectiveProgress(): void {
+    if (this.objectiveComplete || !this.wildsMap) return;
+    const objPos = this.wildsObjectivePos();
+    const kind = this.wildsMap.objectiveKind;
+    if (kind === 'beacon') {
+      if (Math.hypot(this.wildsPlayerPos.x - objPos.x, this.wildsPlayerPos.y - objPos.y) < 3.2) {
+        this.completeWildsObjective();
+      }
+    } else if (kind === 'relic') {
+      if (
+        !this.relicCollected &&
+        Math.hypot(this.wildsPlayerPos.x - objPos.x, this.wildsPlayerPos.y - objPos.y) < 2.2
+      ) {
+        this.relicCollected = true;
+        this.maybeGrantRunChaosMutation();
+        this.completeWildsObjective();
+      }
+    } else if (kind === 'guardian') {
+      const objCl = this.wildsMap.objectiveId;
+      const guardianAlive = this.entities.some(
+        (e) => e.isEnemy && e.hp > 0 && e.id.startsWith(`e_${objCl}_`) && e.maxHp > 100,
+      );
+      if (!guardianAlive) this.completeWildsObjective();
+    }
+  }
+
+  completeWildsObjective(): void {
+    this.objectiveComplete = true;
+    this.explorationDone = true;
+    const eq = this.quests.find((q) => q.kind === 'exploration' && q.active);
+    if (eq) eq.completed = true;
+    this.hint = 'Objective complete — Return Portal open at arrival clearing';
+  }
+
+  enterGhostDimension(): void {
+    if (this.overlay === 'ghost_dimension') return;
+    this.ghostLossSnapshot = ghostDimensionLoss(
+      this.runLoot,
+      this.player.mutationIds,
+      this.runStartMutations,
+    );
+    this.player.mutationIds = applyGhostResurrectionMutations(
+      this.player.mutationIds,
+      this.runStartMutations,
+    );
+    this.runLoot = 0;
+    this.paused = true;
+    this.overlay = 'ghost_dimension';
+    this.hint = '';
+  }
+
+  resurrectFromGhostDimension(): void {
+    this.runNumber += 1;
+    this.wildsSeed = nextWildsSeed(this.wildsSeed);
+    this.scene = 'inn';
+    this.overlay = null;
+    this.explorationDone = false;
+    this.objectiveComplete = false;
+    this.ghostLossSnapshot = null;
+    this.entities = [];
+    this.hint = 'Resurrected at Abobatheosis Inn — HP and mana restored';
+    this.quests.forEach((q) => {
+      if (q.completed) q.active = false;
+    });
+  }
+
+  openRunSummary(): void {
+    this.runSummaryXp = xpEarnedSinceRunStart(this.player, this.runStartXp);
+    this.paused = true;
+    this.overlay = 'run_summary';
+  }
+
+  finalizeReturnToInn(): void {
+    const goldKept = goldFromRunLoot(this.runLoot);
+    this.player.gold += goldKept;
+    this.completedRuns += 1;
+    this.scene = 'inn';
+    this.overlay = null;
+    this.explorationDone = false;
+    this.objectiveComplete = false;
+    this.runLoot = 0;
+    this.entities = [];
+    this.hint = 'Back at Abobatheosis Inn — loot banked, ready for the next portal';
+    this.quests.forEach((q) => {
+      if (q.completed) q.active = false;
+    });
   }
 
   getPartyCharacters(): Character[] {
@@ -740,6 +931,7 @@ export class Game {
   }
 
   updateWilds(dt: number): void {
+    if (this.overlay === 'ghost_dimension' || this.overlay === 'run_summary') return;
     if (this.input.consumePress(' ')) {
       if (this.paused && this.queuedAttack) {
         this.fireQueuedAttack();
@@ -817,19 +1009,15 @@ export class Game {
     this.updatePickups(dt);
     this.updateFx(dt);
     this.clampWildsMovement();
+    this.checkObjectiveProgress();
 
-    const far = this.wildsMap.clearings.find((c) => c.id === 'c2');
-    if (far && Math.hypot(this.wildsPlayerPos.x - far.center.x, this.wildsPlayerPos.y - far.center.y) < 3) {
-      const eq = this.quests.find((q) => q.kind === 'exploration' && q.active);
-      if (eq && !eq.completed) {
-        eq.completed = true;
-        this.explorationDone = true;
-        this.hint = 'Exploration complete! Return portal open — press [E] at spawn';
-      }
+    const arrival = this.wildsArrivalPos();
+    if (this.explorationDone && Math.hypot(this.wildsPlayerPos.x - arrival.x, this.wildsPlayerPos.y - arrival.y) < 2.4) {
+      if (this.input.consumePress('e')) this.openRunSummary();
     }
-    if (this.explorationDone && Math.hypot(this.wildsPlayerPos.x - 8, this.wildsPlayerPos.y - 8) < 2) {
-      if (this.input.consumePress('e')) this.returnToInn();
-    }
+
+    const partyHp = this.entities.filter((e) => !e.isEnemy).map((e) => e.hp);
+    if (partyWiped(partyHp)) this.enterGhostDimension();
 
     const cq = this.quests.find((q) => q.kind === 'personal_conflict' && q.active && !q.completed);
     if (cq && Math.hypot(this.wildsPlayerPos.x - 14, this.wildsPlayerPos.y - 10) < 2.5) {
@@ -840,16 +1028,6 @@ export class Game {
       pickupMana(this.entities[0]!, 20);
     }
     this.updateTapRipples(dt);
-  }
-
-  returnToInn(): void {
-    this.player.gold += this.runLoot * 5;
-    this.scene = 'inn';
-    this.overlay = null;
-    this.hint = 'Back at Abobatheosis Inn';
-    this.quests.forEach((q) => {
-      if (q.completed) q.active = false;
-    });
   }
 
   resolveConflict(choice: string): void {
@@ -886,6 +1064,12 @@ export class Game {
     if (this.scene === 'inn') this.renderInn(regions);
     else this.renderWilds(regions);
     this.renderOverlays(regions);
+    if (this.scene === 'wilds' && this.overlay === 'ghost_dimension') {
+      drawGhostDimensionOverlay(ctx, this.hudBase(), regions);
+    }
+    if (this.scene === 'wilds' && this.overlay === 'run_summary') {
+      drawRunSummaryOverlay(ctx, this.hudBase(), regions);
+    }
     if (this.showCharacter && this.player && this.overlay !== 'socket_swapper') {
       drawCharacterPanel(ctx, this.hudBase(), regions);
     }
@@ -922,6 +1106,26 @@ export class Game {
       pendingSwapPartId: this.pendingSwapPartId,
       pendingSwapGemId: this.pendingSwapGemId,
       conflictOverlayOpen: this.overlay === 'conflict',
+      wildsRunNumber: this.scene === 'wilds' ? this.runNumber : undefined,
+      wildsSeed: this.scene === 'wilds' ? this.wildsSeed : undefined,
+      wildsObjectiveKind: this.scene === 'wilds' ? this.wildsMap?.objectiveKind : undefined,
+      wildsObjectiveDone: this.objectiveComplete,
+      hideCombatChrome:
+        this.overlay === 'ghost_dimension' || this.overlay === 'run_summary',
+      ghostLoss: this.ghostLossSnapshot,
+      runSummary:
+        this.overlay === 'run_summary'
+          ? {
+              runNumber: this.runNumber,
+              objectiveLabel: this.wildsMap
+                ? objectiveLabel(this.wildsMap.objectiveKind)
+                : '—',
+              objectiveCompleted: this.objectiveComplete,
+              goldKept: goldFromRunLoot(this.runLoot),
+              xpEarned: this.runSummaryXp,
+              lootCount: this.runLoot,
+            }
+          : null,
       dialogueAnchor:
         this.overlay === 'conflict' && this.scene === 'wilds'
           ? worldToPainted({ x: 14, y: 10 }, this.wildsLayout())
@@ -979,14 +1183,15 @@ export class Game {
   }
 
   clampWildsMovement(): void {
-    const hub = { x: 9, y: 9 };
+    const hub = this.wildsArrivalPos();
+    const limit = 14;
     for (const e of this.entities.filter((en) => !en.isEnemy)) {
       const dx = e.pos.x - hub.x;
       const dy = e.pos.y - hub.y;
       const d = Math.hypot(dx, dy);
-      if (d > 5.8) {
-        e.pos.x = hub.x + (dx / d) * 5.8;
-        e.pos.y = hub.y + (dy / d) * 5.8;
+      if (d > limit) {
+        e.pos.x = hub.x + (dx / d) * limit;
+        e.pos.y = hub.y + (dy / d) * limit;
       }
     }
   }
@@ -1088,8 +1293,15 @@ export class Game {
     }
     drawFullBleedEnv(ctx, assets.envWildsClearing, w, h, 0);
     drawWildsAmbience(ctx, w, h, this.time);
+    const objPos = this.wildsObjectivePos();
+    if (this.wildsMap?.objectiveKind === 'beacon' && !this.objectiveComplete) {
+      drawChaosBeacon(ctx, objPos, wildsLayout, this.time, false);
+    }
+    if (this.wildsMap?.objectiveKind === 'relic' && !this.relicCollected) {
+      drawRelicPedestal(ctx, objPos, wildsLayout, this.time, false);
+    }
     if (this.explorationDone) {
-      drawReturnPortalRing(ctx, { x: 8, y: 8 }, wildsLayout, this.time);
+      drawReturnPortalRing(ctx, this.wildsArrivalPos(), wildsLayout, this.time);
     }
     drawPickups(ctx, this.pickups, wildsLayout, this.time);
     drawProjectiles(ctx, this.projectiles, wildsLayout);

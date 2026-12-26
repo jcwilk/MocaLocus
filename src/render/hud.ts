@@ -1,4 +1,7 @@
 import type { Character, Companion, Entity, Quest } from '../game/types.ts';
+import type { WildsObjectiveKind } from '../scenes/wildsScene.ts';
+import { objectiveLabel } from '../scenes/wildsScene.ts';
+import type { GhostDimensionLoss } from '../game/runLoop.ts';
 import { MUTATIONS } from '../game/mutations.ts';
 import { damageFromItem, GEM_POOL, PART_POOL } from '../game/items.ts';
 import { maxHpFromStats, maxManaFromStats } from '../game/character.ts';
@@ -34,6 +37,20 @@ export interface HudContext {
   pendingSwapPartId?: string | null;
   pendingSwapGemId?: string | null;
   conflictOverlayOpen?: boolean;
+  wildsRunNumber?: number;
+  wildsSeed?: number;
+  wildsObjectiveKind?: WildsObjectiveKind;
+  wildsObjectiveDone?: boolean;
+  hideCombatChrome?: boolean;
+  ghostLoss?: GhostDimensionLoss | null;
+  runSummary?: {
+    runNumber: number;
+    objectiveLabel: string;
+    objectiveCompleted: boolean;
+    goldKept: number;
+    xpEarned: number;
+    lootCount: number;
+  } | null;
 }
 
 const WOOD = '#2c1d14';
@@ -445,6 +462,7 @@ export function drawInnHud(
 }
 
 export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regions: UiRegion[]): void {
+  if (h.hideCombatChrome) return;
   const pad = h.width < 520 ? 8 : 12;
   const gridParty = h.width < 680;
   if (!h.conflictOverlayOpen) {
@@ -458,25 +476,49 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
   }
   drawVersionBadge(ctx, h);
 
-  const q = h.quests.find((qu) => qu.active);
-  const questLine = q ? `Quest: ${q.title}` : 'Quest: —';
+  const objKind = h.wildsObjectiveKind;
+  const questLine = objKind
+    ? truncateText(
+        ctx,
+        `${h.wildsObjectiveDone ? '✓ ' : ''}${objectiveLabel(objKind)}`,
+        h.width < 520 ? 180 : 260,
+      )
+    : (() => {
+        const q = h.quests.find((qu) => qu.active);
+        return q ? `Quest: ${q.title}` : 'Quest: —';
+      })();
   const mins = Math.floor(h.runTimer / 60);
   const secs = Math.floor(h.runTimer % 60)
     .toString()
     .padStart(2, '0');
-  const subLine = `${mins}:${secs} · Loot ${h.runLoot}`;
+  const runNo = h.wildsRunNumber ?? 1;
+  const subLine = `Run ${runNo} · ${mins}:${secs} · Loot ${h.runLoot}`;
+  const seedLine =
+    h.wildsSeed !== undefined ? `Seed ${(h.wildsSeed & 0xffff).toString(16).padStart(4, '0')}` : '';
   ctx.font = '11px Cinzel, Georgia, serif';
-  const ribbonW =
-    Math.max(ctx.measureText(questLine).width, ctx.measureText(subLine).width) + 28;
-  const rx = h.width - ribbonW - 12;
-  drawWoodGoldFrame(ctx, rx, 10, ribbonW, 50);
-  drawParchmentInset(ctx, rx, 10, ribbonW, 50);
+  const lines = [questLine, subLine, seedLine].filter(Boolean);
+  let ribbonW = 28;
+  for (const line of lines) {
+    ribbonW = Math.max(ribbonW, ctx.measureText(line).width + 28);
+  }
+  ribbonW = Math.min(ribbonW, h.width - pad * 2 - 150);
+  const ribbonH = seedLine ? 62 : 50;
+  const menuReserve = Math.min(160, h.width * 0.38) + pad + 8;
+  const rx = Math.max(pad + 4, h.width - ribbonW - menuReserve);
+  const ry = 10;
+  drawWoodGoldFrame(ctx, rx, ry, ribbonW, ribbonH);
+  drawParchmentInset(ctx, rx, ry, ribbonW, ribbonH);
   ctx.fillStyle = INK;
   ctx.textAlign = 'left';
-  ctx.fillText(truncateText(ctx, questLine, ribbonW - 20), rx + 10, 28);
+  ctx.fillText(truncateText(ctx, questLine, ribbonW - 20), rx + 10, ry + 22);
   ctx.fillStyle = INK_MUTED;
   ctx.font = '10px "Source Serif 4", Georgia, serif';
-  ctx.fillText(subLine, rx + 10, 46);
+  ctx.fillText(subLine, rx + 10, ry + 40);
+  if (seedLine) {
+    ctx.globalAlpha = 0.72;
+    ctx.fillText(seedLine, rx + 10, ry + 54);
+    ctx.globalAlpha = 1;
+  }
 }
 
 export function drawQuestBoardTimber(
@@ -1026,4 +1068,161 @@ export function drawConflictOverlay(
     );
     btnY += btnH + 6;
   }
+}
+
+export function drawGhostDimensionOverlay(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext,
+  regions: UiRegion[],
+): void {
+  const w = h.width;
+  const ht = h.height;
+  ctx.fillStyle = 'rgba(12, 8, 28, 0.88)';
+  ctx.fillRect(0, 0, w, ht);
+  const g = ctx.createRadialGradient(w / 2, ht * 0.38, 20, w / 2, ht * 0.38, Math.max(w, ht) * 0.55);
+  g.addColorStop(0, 'rgba(80, 120, 220, 0.35)');
+  g.addColorStop(0.5, 'rgba(60, 40, 120, 0.25)');
+  g.addColorStop(1, 'rgba(10, 8, 20, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, ht);
+
+  const panelW = Math.min(520, w - 24);
+  const panelH = Math.min(ht - 32, h.width < 520 ? ht - 48 : 420);
+  const px = (w - panelW) / 2;
+  const py = Math.max(12, (ht - panelH) / 2);
+  drawWoodGoldFrame(ctx, px, py, panelW, panelH, 10);
+  drawParchmentInset(ctx, px, py, panelW, panelH);
+
+  const loss = h.ghostLoss;
+  ctx.fillStyle = '#6b8fd4';
+  ctx.font = 'bold 22px Cinzel, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Ghost Dimension', w / 2, py + 36);
+  ctx.fillStyle = INK;
+  ctx.font = '15px "Source Serif 4", Georgia, serif';
+  const body =
+    'Your party fell in the Wilds. Spectral mist coils around lost coin and chaos-touched flesh.';
+  wrapCentered(ctx, body, w / 2, py + 64, panelW - 40, 18);
+
+  let y = py + 118;
+  ctx.font = 'bold 13px Cinzel, Georgia, serif';
+  ctx.fillStyle = '#8b3a2a';
+  ctx.fillText('Lost this run', w / 2, y);
+  y += 22;
+  ctx.font = '13px "Source Serif 4", Georgia, serif';
+  ctx.fillStyle = INK_MUTED;
+  ctx.fillText(`Run loot (${loss?.runLoot ?? 0}) · ${loss?.goldLostValue ?? 0} gold`, w / 2, y);
+  y += 20;
+  const mutLost = loss?.chaosMutationsLost?.length
+    ? loss.chaosMutationsLost.join(', ')
+    : 'none (chaos mutations reset)';
+  ctx.fillText(truncateText(ctx, `Chaos mutations: ${mutLost}`, panelW - 32), w / 2, y);
+
+  y += 32;
+  ctx.font = 'bold 13px Cinzel, Georgia, serif';
+  ctx.fillStyle = '#2a5a6b';
+  ctx.fillText('Kept forever', w / 2, y);
+  y += 22;
+  ctx.font = '13px "Source Serif 4", Georgia, serif';
+  ctx.fillStyle = INK;
+  ctx.fillText('Earned XP · Unlocked skills · Inn banked gold', w / 2, y);
+
+  const btnW = Math.min(320, panelW - 40);
+  const btnH = Math.max(48, 44);
+  const btnX = (w - btnW) / 2;
+  const btnY = py + panelH - btnH - 20;
+  drawClickableButton(
+    ctx,
+    btnX,
+    btnY,
+    btnW,
+    btnH,
+    'Resurrect at Abobatheosis Inn',
+    'ghost_resurrect',
+    'gold',
+    regions,
+  );
+  ctx.fillStyle = INK_MUTED;
+  ctx.font = '11px Cinzel, Georgia, serif';
+  ctx.fillText('Enter / Space', w / 2, btnY - 8);
+}
+
+export function drawRunSummaryOverlay(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext,
+  regions: UiRegion[],
+): void {
+  const w = h.width;
+  const ht = h.height;
+  const sum = h.runSummary;
+  ctx.fillStyle = 'rgba(18, 12, 16, 0.82)';
+  ctx.fillRect(0, 0, w, ht);
+
+  const panelW = Math.min(480, w - 24);
+  const panelH = Math.min(ht - 28, 380);
+  const px = (w - panelW) / 2;
+  const py = Math.max(10, (ht - panelH) / 2);
+  drawWoodGoldFrame(ctx, px, py, panelW, panelH, 10);
+  drawParchmentInset(ctx, px, py, panelW, panelH);
+
+  ctx.fillStyle = INK;
+  ctx.font = 'bold 22px Cinzel, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Run Summary', w / 2, py + 36);
+  ctx.font = '14px "Source Serif 4", Georgia, serif';
+  const rows = [
+    `Run #${sum?.runNumber ?? 1}`,
+    sum?.objectiveCompleted ? `Objective: ${sum.objectiveLabel} ✓` : `Objective: ${sum?.objectiveLabel ?? '—'}`,
+    `Gold kept: ${sum?.goldKept ?? 0}`,
+    `XP earned: ${sum?.xpEarned ?? 0}`,
+    `Loot stacks: ${sum?.lootCount ?? 0}`,
+  ];
+  let y = py + 72;
+  for (const row of rows) {
+    ctx.fillStyle = INK_MUTED;
+    ctx.fillText(row, w / 2, y);
+    y += 26;
+  }
+
+  const btnW = Math.min(300, panelW - 40);
+  const btnH = Math.max(48, 44);
+  const btnX = (w - btnW) / 2;
+  const btnY = py + panelH - btnH - 18;
+  drawClickableButton(
+    ctx,
+    btnX,
+    btnY,
+    btnW,
+    btnH,
+    'Return to Abobatheosis Inn',
+    'run_summary_return',
+    'gold',
+    regions,
+  );
+  ctx.font = '11px Cinzel, Georgia, serif';
+  ctx.fillText('Enter / Space', w / 2, btnY - 8);
+}
+
+function wrapCentered(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  cx: number,
+  y: number,
+  maxW: number,
+  lineH: number,
+): void {
+  const words = text.split(' ');
+  let line = '';
+  let ly = y;
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width > maxW && line) {
+      ctx.fillText(line, cx, ly);
+      line = word;
+      ly += lineH;
+    } else {
+      line = test;
+    }
+  }
+  if (line) ctx.fillText(line, cx, ly);
 }

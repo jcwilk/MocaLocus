@@ -119,6 +119,8 @@ export interface GameSnapshot {
   inventoryGems: Gem[];
   runLoot: number;
   wildsSeed: number;
+  runNumber: number;
+  completedRuns: number;
   scene: 'inn' | 'wilds' | 'create';
   explorationDone: boolean;
 }
