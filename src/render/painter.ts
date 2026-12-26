@@ -475,3 +475,88 @@ function drawWoodPauseBadge(ctx: CanvasRenderingContext2D, x: number, y: number)
 export function drawPainterlyCharacter(): void {}
 
 export function drawGlowingPortal(): void {}
+
+/** Scrolling inn hall floor + central dance medallion (DR-111, DR-124). */
+export function drawInnScrollingHall(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement | null,
+  w: number,
+  h: number,
+  cam: Vec2,
+  layout: PaintedLayout,
+  t: number,
+): void {
+  const parallaxX = (cam.x - 22) * 18;
+  const parallaxY = (cam.y - 12) * 10;
+  ctx.fillStyle = '#1a1008';
+  ctx.fillRect(0, 0, w, h);
+  if (img) {
+    ctx.save();
+    ctx.globalAlpha = 0.92;
+    ctx.drawImage(img, -parallaxX * 0.35 - 40, -parallaxY * 0.25 - 30, w + 120, h + 80);
+    ctx.restore();
+  }
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, 'rgba(30, 18, 12, 0.55)');
+  grad.addColorStop(0.35, 'rgba(44, 29, 20, 0.12)');
+  grad.addColorStop(1, 'rgba(10, 6, 4, 0.72)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  const dc = worldToPainted({ x: 22, y: 12 }, layout);
+  ctx.save();
+  ctx.translate(dc.x, dc.y);
+  const floorG = ctx.createRadialGradient(0, 0, 8, 0, 0, 120);
+  floorG.addColorStop(0, '#5a3a28');
+  floorG.addColorStop(0.45, '#4a3020');
+  floorG.addColorStop(1, 'rgba(44, 32, 24, 0)');
+  ctx.fillStyle = floorG;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 110, 48, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(200, 155, 60, 0.65)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 95, 42, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(228, 192, 104, 0.35)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 72, 32, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + t * 0.15;
+    const lx = Math.cos(a) * 88;
+    const ly = Math.sin(a) * 38 - 4;
+    const flick = 0.7 + Math.sin(t * 5 + i) * 0.3;
+    ctx.fillStyle = `rgba(255, 180, 80, ${0.45 * flick})`;
+    ctx.beginPath();
+    ctx.arc(lx, ly, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let d = 0; d < 5; d++) {
+    const da = t * 0.8 + d * 1.25;
+    ctx.fillStyle = `rgba(240, 220, 180, ${0.35 + Math.sin(da) * 0.15})`;
+    ctx.beginPath();
+    ctx.arc(Math.cos(da) * 22, Math.sin(da * 1.1) * 10 - 6, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const vig = ctx.createRadialGradient(w / 2, h / 2, h * 0.15, w / 2, h / 2, h * 0.9);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, 'rgba(20,8,12,0.28)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, w, h);
+}
+
+export function drawInnDanceFloorLabel(
+  ctx: CanvasRenderingContext2D,
+  layout: PaintedLayout,
+): void {
+  const p = worldToPainted({ x: 22, y: 12 }, layout);
+  ctx.fillStyle = 'rgba(44, 29, 20, 0.78)';
+  ctx.font = '11px Cinzel, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Dance Floor', p.x, p.y - 58);
+}
