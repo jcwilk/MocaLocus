@@ -6,8 +6,29 @@ export interface UiRegion {
   h: number;
 }
 
+export const MIN_TOUCH_TARGET = 44;
+
 export function pointInRegion(mx: number, my: number, r: UiRegion): boolean {
   return mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h;
+}
+
+/** Expand hit box so tappable controls meet ~44px without shifting visuals. */
+export function touchHitRegion(
+  id: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): UiRegion {
+  const tw = Math.max(w, MIN_TOUCH_TARGET);
+  const th = Math.max(h, MIN_TOUCH_TARGET);
+  return {
+    id,
+    x: x + (w - tw) / 2,
+    y: y + (h - th) / 2,
+    w: tw,
+    h: th,
+  };
 }
 
 export function drawClickableButton(
@@ -52,7 +73,7 @@ export function drawClickableButton(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, x + w / 2, y + h / 2);
-  regions.push({ id, x, y, w, h });
+  regions.push(touchHitRegion(id, x, y, w, h));
 }
 
 function roundBtn(

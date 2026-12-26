@@ -87,6 +87,25 @@ export const WILDS_PAINTED_LAYOUT: PaintedLayout = {
   depthSkew: 0.42,
 };
 
+/** Scale world-to-screen mapping so sprites stay legible on phone viewports. */
+export function viewportLayoutScale(viewW: number, viewH: number): number {
+  const ref = Math.min(viewW / 1280, viewH / 720);
+  const narrow = viewW < 520;
+  const boost = narrow ? 1 + (520 - viewW) / 520 * 0.22 : 1;
+  return ref * boost;
+}
+
+export function wildsLayoutForViewport(viewW: number, viewH: number): PaintedLayout {
+  const scale = viewportLayoutScale(viewW, viewH);
+  const narrow = viewW < 520;
+  return {
+    anchorWorld: { ...WILDS_PAINTED_LAYOUT.anchorWorld },
+    anchorScreen: { x: viewW / 2, y: viewH * (narrow ? 0.5 : 0.58) },
+    pixelsPerUnit: WILDS_PAINTED_LAYOUT.pixelsPerUnit * scale,
+    depthSkew: WILDS_PAINTED_LAYOUT.depthSkew,
+  };
+}
+
 export function worldToPainted(pos: Vec2, layout: PaintedLayout): Vec2 {
   const dx = pos.x - layout.anchorWorld.x;
   const dy = pos.y - layout.anchorWorld.y;

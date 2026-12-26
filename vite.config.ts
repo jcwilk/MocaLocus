@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg'],
+      includeAssets: ['favicon.svg', 'manifest.webmanifest', 'pwa-192.png', 'pwa-512.png'],
       manifest: {
         name: 'MocaLocus',
         short_name: 'MocaLocus',

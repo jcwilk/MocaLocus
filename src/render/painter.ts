@@ -574,3 +574,55 @@ export function drawInnDanceFloorLabel(
   ctx.textAlign = 'center';
   ctx.fillText('Dance Floor', p.x, p.y - 58);
 }
+
+export interface TapRippleFx {
+  x: number;
+  y: number;
+  life: number;
+  maxLife: number;
+}
+
+/** Warm ground tap ripple + destination marker (mobile tap-to-walk). */
+export function drawTapRipples(ctx: CanvasRenderingContext2D, ripples: TapRippleFx[]): void {
+  for (const r of ripples) {
+    const t = 1 - r.life / r.maxLife;
+    const alpha = Math.max(0, 0.65 * (1 - t));
+    const radius = 8 + t * 28;
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 180, 90, ${alpha})`;
+    ctx.fillStyle = `rgba(255, 140, 60, ${alpha * 0.35})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fill();
+    if (t < 0.85) {
+      ctx.fillStyle = `rgba(228, 192, 104, ${0.9 * (1 - t)})`;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+export function drawWalkDestinationMarker(
+  ctx: CanvasRenderingContext2D,
+  world: Vec2,
+  layout: PaintedLayout,
+  t: number,
+): void {
+  const p = worldToPainted(world, layout);
+  const sx = p.x;
+  const sy = p.y;
+  const pulse = 0.85 + Math.sin(t * 6) * 0.15;
+  ctx.save();
+  ctx.strokeStyle = `rgba(255, 200, 120, ${0.75 * pulse})`;
+  ctx.fillStyle = 'rgba(255, 160, 80, 0.22)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(sx, sy, 14 * pulse, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
