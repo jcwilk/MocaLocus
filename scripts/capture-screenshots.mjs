@@ -77,9 +77,15 @@ async function main() {
     },
   ];
 
+  const artifactsDir = '/opt/cursor/artifacts';
+  fs.mkdirSync(artifactsDir, { recursive: true });
+
   for (const shot of shots) {
     await shot.setup();
-    await page.screenshot({ path: path.join(outDir, shot.file), type: 'png' });
+    const repoPath = path.join(outDir, shot.file);
+    const artPath = path.join(artifactsDir, shot.file);
+    await page.screenshot({ path: repoPath, type: 'png' });
+    fs.copyFileSync(repoPath, artPath);
     console.log('Wrote', shot.file);
   }
 

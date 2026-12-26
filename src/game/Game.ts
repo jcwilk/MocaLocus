@@ -848,6 +848,7 @@ export class Game {
     this.innPlayerPos = { x: 9, y: 9 };
     this.overlay = null;
     this.showCharacter = false;
+    this.hint = '';
   }
 
   screenshotWildsCombat(): void {

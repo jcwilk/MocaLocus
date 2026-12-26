@@ -195,82 +195,101 @@ export function drawSpriteEntity(
     ctx.globalAlpha = 0.55 + Math.sin(time * 24) * 0.25;
   }
 
-  if (showMutFx) drawMutationAura(ctx, mutations, time, w);
+  const strongest = showMutFx ? pickStrongestMutation(mutations) : null;
+  if (strongest) drawStrongestMutationGlow(ctx, strongest, time, w, h);
 
   ctx.scale(flip, 1);
-  if (showMutFx) {
-    ctx.filter = mutationColorFilter(mutations, time);
-  }
-  if (showMutFx && mutations.includes('extra_arm')) {
-    drawExtraLimbBack(ctx, w, h, time);
-  }
+  if (strongest) ctx.filter = mutationColorFilter(strongest, time);
   ctx.drawImage(img, -w / 2, -h, w, h);
   ctx.filter = 'none';
 
-  if (showMutFx) drawMutationAccents(ctx, mutations, time, w, h);
-  if (showMutFx && mutations.includes('rabbit_legs')) {
-    drawRabbitLegAccents(ctx, w, h);
-  }
-
   ctx.restore();
 
+}
+
+/** DR-97: strongest visible mutation only on zoomed-out sprite. */
+const MUTATION_STRENGTH: string[] = [
+  'crystal_arm',
+  'fire_touched',
+  'extra_arm',
+  'partially_chocolate',
+  'rabbit_legs',
+];
+
+function pickStrongestMutation(mutations: string[]): string | null {
+  for (const id of MUTATION_STRENGTH) {
+    if (mutations.includes(id)) return id;
+  }
+  return mutations[0] ?? null;
 }
 
 function mutationSizeScale(mutations: string[]): number {
-  let s = 1;
-  if (mutations.includes('rabbit_legs')) s += 0.1;
-  if (mutations.includes('crystal_arm')) s += 0.06;
-  if (mutations.includes('partially_chocolate')) s += 0.04;
-  if (mutations.includes('fire_touched')) s += 0.05;
-  return s;
+  const s = pickStrongestMutation(mutations);
+  if (s === 'rabbit_legs') return 1.08;
+  if (s === 'crystal_arm') return 1.06;
+  if (s === 'fire_touched') return 1.05;
+  if (s === 'partially_chocolate') return 1.03;
+  if (s === 'extra_arm') return 1.04;
+  return 1;
 }
 
-function mutationColorFilter(mutations: string[], t: number): string {
-  const pulse = 1 + Math.sin(t * 4) * 0.08;
-  if (mutations.includes('partially_chocolate')) {
-    return `sepia(0.35) saturate(${1.2 * pulse}) hue-rotate(-8deg) brightness(1.05)`;
+function mutationColorFilter(strongest: string, t: number): string {
+  const pulse = 1 + Math.sin(t * 4) * 0.06;
+  switch (strongest) {
+    case 'partially_chocolate':
+      return `sepia(0.25) saturate(${1.15 * pulse}) brightness(1.04)`;
+    case 'fire_touched':
+      return `saturate(${1.35 * pulse}) hue-rotate(-12deg) brightness(${1.06 * pulse})`;
+    case 'crystal_arm':
+      return `saturate(${1.25 * pulse}) hue-rotate(38deg) brightness(1.05)`;
+    case 'extra_arm':
+      return `saturate(${1.2 * pulse}) hue-rotate(80deg) brightness(1.03)`;
+    case 'rabbit_legs':
+      return `saturate(${1.18 * pulse}) hue-rotate(-25deg) brightness(1.03)`;
+    default:
+      return 'none';
   }
-  if (mutations.includes('fire_touched')) {
-    return `saturate(${1.45 * pulse}) hue-rotate(-18deg) brightness(${1.08 * pulse})`;
-  }
-  if (mutations.includes('crystal_arm')) {
-    return `saturate(${1.3 * pulse}) hue-rotate(45deg) brightness(1.06)`;
-  }
-  return mutations.length ? `saturate(${1.15 * pulse}) hue-rotate(12deg)` : 'none';
 }
 
-function drawExtraLimbBack(
+function drawStrongestMutationGlow(
   ctx: CanvasRenderingContext2D,
+  strongest: string,
+  t: number,
   w: number,
   h: number,
-  t: number,
 ): void {
+  const cy = -h * 0.48;
+  const palette: Record<string, [number, number, number]> = {
+    crystal_arm: [150, 90, 255],
+    fire_touched: [255, 110, 45],
+    extra_arm: [90, 200, 120],
+    partially_chocolate: [120, 70, 40],
+    rabbit_legs: [180, 130, 255],
+  };
+  const [r, g, b] = palette[strongest] ?? [180, 140, 255];
+  const pulse = 0.22 + Math.sin(t * 3.5) * 0.08;
   ctx.save();
-  ctx.globalAlpha = 0.88;
-  ctx.fillStyle = `rgba(110, 200, 120, ${0.65 + Math.sin(t * 6) * 0.15})`;
-  ctx.strokeStyle = '#2c1d14';
-  ctx.lineWidth = 1.5;
+  ctx.globalCompositeOperation = 'screen';
+  const rad = w * 0.72;
+  const grad = ctx.createRadialGradient(0, cy, 0, 0, cy, rad);
+  grad.addColorStop(0, `rgba(${r},${g},${b},${pulse + 0.15})`);
+  grad.addColorStop(0.45, `rgba(${r},${g},${b},${pulse * 0.5})`);
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.ellipse(-w * 0.42, -h * 0.42, w * 0.14, h * 0.22, -0.6, 0, Math.PI * 2);
+  ctx.ellipse(0, cy, rad, rad * 1.15, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(-w * 0.38, -h * 0.38);
-  ctx.lineTo(-w * 0.58, -h * 0.55);
-  ctx.lineTo(-w * 0.48, -h * 0.22);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawRabbitLegAccents(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  ctx.save();
-  ctx.fillStyle = 'rgba(200, 160, 255, 0.55)';
-  ctx.beginPath();
-  ctx.ellipse(-w * 0.18, -h * 0.08, w * 0.1, h * 0.12, 0.3, 0, Math.PI * 2);
-  ctx.ellipse(w * 0.18, -h * 0.08, w * 0.1, h * 0.12, -0.3, 0, Math.PI * 2);
-  ctx.fill();
+  for (let i = 0; i < 6; i++) {
+    const a = t * 1.8 + i * 1.05;
+    const mx = Math.cos(a) * w * 0.38;
+    const my = cy + Math.sin(a * 1.4) * h * 0.2;
+    const mote = 1.5 + Math.sin(t * 6 + i) * 0.8;
+    ctx.globalAlpha = 0.35 + Math.sin(t * 5 + i) * 0.2;
+    ctx.fillStyle = `rgba(${Math.min(255, r + 40)},${g},${b},0.85)`;
+    ctx.beginPath();
+    ctx.arc(mx, my, mote, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -302,90 +321,6 @@ function drawBossAura(ctx: CanvasRenderingContext2D, t: number): void {
   ctx.arc(0, -50, 70 * pulse, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
-}
-
-function drawMutationAura(
-  ctx: CanvasRenderingContext2D,
-  mutations: string[],
-  t: number,
-  width: number,
-): void {
-  if (!mutations.length) return;
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  let hue = 280;
-  if (mutations.includes('fire_touched')) hue = 18;
-  if (mutations.includes('crystal_arm')) hue = 265;
-  const pulse = 0.3 + Math.sin(t * 4) * 0.12;
-  ctx.fillStyle = `hsla(${hue}, 85%, 65%, ${pulse})`;
-  ctx.beginPath();
-  ctx.ellipse(0, -width * 0.35, width * 0.55, width * 0.7, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
-function drawMutationAccents(
-  ctx: CanvasRenderingContext2D,
-  mutations: string[],
-  t: number,
-  w: number,
-  h: number,
-): void {
-  if (mutations.includes('crystal_arm')) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = `rgba(160, 100, 255, ${0.5 + Math.sin(t * 8) * 0.2})`;
-    ctx.beginPath();
-    ctx.moveTo(w * 0.35, -h * 0.35);
-    ctx.lineTo(w * 0.55, -h * 0.55);
-    ctx.lineTo(w * 0.42, -h * 0.15);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(220, 200, 255, 0.9)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.restore();
-  }
-  if (mutations.includes('extra_arm')) {
-    ctx.save();
-    ctx.fillStyle = `rgba(100, 190, 110, ${0.75 + Math.sin(t * 7) * 0.15})`;
-    ctx.strokeStyle = '#2c1d14';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(w * 0.28, -h * 0.38);
-    ctx.lineTo(w * 0.52, -h * 0.58);
-    ctx.lineTo(w * 0.4, -h * 0.18);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  }
-  if (mutations.includes('partially_chocolate')) {
-    ctx.save();
-    ctx.fillStyle = 'rgba(92, 52, 28, 0.75)';
-    ctx.beginPath();
-    ctx.ellipse(w * 0.22, -h * 0.55, w * 0.12, h * 0.1, 0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-  if (mutations.includes('fire_touched')) {
-    for (let i = 0; i < 3; i++) {
-      const a = t * 5 + i * 2;
-      ctx.fillStyle = `rgba(255, ${120 + i * 30}, 40, 0.7)`;
-      ctx.beginPath();
-      ctx.arc(Math.cos(a) * w * 0.2, -h + Math.sin(a) * 8, 4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  const orbit = mutations.filter((m) => m !== 'rabbit_legs').slice(0, 4);
-  orbit.forEach((_, i) => {
-    const a = t * 2 + (i / orbit.length) * Math.PI * 2;
-    ctx.strokeStyle = 'rgba(200, 155, 60, 0.75)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(Math.cos(a) * w * 0.45, -h * 0.5 + Math.sin(a) * w * 0.2, 5, 0, Math.PI * 2);
-    ctx.stroke();
-  });
 }
 
 export function drawWindupTelegraph(
