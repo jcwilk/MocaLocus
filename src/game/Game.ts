@@ -43,6 +43,7 @@ import {
   drawConflictOverlay,
   drawCharacterPanel,
   drawCombatHud,
+  drawGameMenuOverlay,
   drawGhostDimensionOverlay,
   drawInnHud,
   drawParchmentPanel,
@@ -59,13 +60,12 @@ import {
   innHubScreenDeltaForWorldPoint,
   innLayoutForView,
   innWorldHallBounds,
-  INN_PAINTED_LAYOUT,
   paintedDepthKey,
   paintedToWorld,
   wildsLayoutForViewport,
   worldToPainted,
 } from '../render/sceneSpace.ts';
-import { applyCanvasViewport } from './viewport.ts';
+import { applyCanvasViewport, GAME_VERSION } from './viewport.ts';
 import {
   drawFullBleedEnv,
   drawInnDanceFloorLabel,
@@ -99,6 +99,30 @@ import {
   spawnEnemy,
   updateCombat,
 } from './combat.ts';
+
+const RANDOM_HERO_NAMES = [
+  'Pip',
+  'Kora',
+  'Bramble',
+  'Vesper',
+  'Tamsin',
+  'Zeph',
+  'Milo',
+  'Sable',
+  'Nyx',
+  'Rowan',
+];
+
+function truncateCreateDesc(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let s = text;
+  while (s.length > 1 && ctx.measureText(`${s}…`).width > maxWidth) s = s.slice(0, -1);
+  return `${s}…`;
+}
 
 type Scene = 'create' | 'inn' | 'wilds';
 type Overlay =
@@ -160,6 +184,7 @@ export class Game {
   createPalette = 0;
   createAlloc: Partial<Record<StatKey, number>> = {};
   createPointsLeft = STAT_POINTS_AT_CREATE;
+  createNameRandomIdx = 0;
 
   // Dialogue conflict
   conflictStep = 0;
@@ -180,6 +205,7 @@ export class Game {
   walkTarget: Vec2 | null = null;
   walkOnArrive: (() => void) | null = null;
   tapRipples: TapRippleFx[] = [];
+  saveToastTimer = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -234,15 +260,7 @@ export class Game {
   }
 
   handleScenePointerTap(mx: number, my: number): void {
-    if (
-      this.overlay &&
-      this.overlay !== 'menu' &&
-      this.overlay !== 'ghost_dimension' &&
-      this.overlay !== 'run_summary'
-    ) {
-      return;
-    }
-    if (this.overlay === 'ghost_dimension' || this.overlay === 'run_summary') return;
+    if (this.overlay) return;
     if (this.showCharacter) return;
 
     if (this.scene === 'inn') {
@@ -286,6 +304,7 @@ export class Game {
           this.queuedAttack = true;
         } else {
           this.queuedAim = world;
+          this.queueWalkTo(world);
         }
         return;
       }
@@ -340,7 +359,10 @@ export class Game {
   }
 
   computeQueuedLabel(): string {
-    if (!this.queuedAttack) return 'LMB to queue your next action';
+    if (!this.queuedAttack) {
+      const touch = this.input.prefersPointer || this.viewW < 720;
+      return touch ? 'Tap to queue your next action' : 'Click to queue your next action';
+    }
     if (!this.queuedAim) return 'Queued: Basic attack';
     let best: { name: string; d: number } | null = null;
     for (const e of this.entities.filter((en) => en.isEnemy && en.hp > 0)) {
@@ -351,6 +373,36 @@ export class Game {
   }
 
   handleUiAction(id: string): void {
+    if (id === 'open_menu') {
+      this.overlay = 'menu';
+      return;
+    }
+    if (id === 'menu_resume' || id === 'menu_close') {
+      this.overlay = null;
+      return;
+    }
+    if (id === 'menu_backdrop') {
+      this.overlay = null;
+      return;
+    }
+    if (id === 'menu_character') {
+      this.overlay = null;
+      this.showCharacter = true;
+      return;
+    }
+    if (id === 'menu_save') {
+      saveToSlot(0, this.snapshot());
+      this.saveToastTimer = 2.2;
+      this.hint = 'Saved to Slot 1';
+      return;
+    }
+    if (id === 'menu_new_hero') {
+      localStorage.removeItem('mocalocus_autosave_v1');
+      this.overlay = null;
+      this.showCharacter = false;
+      this.initCreate();
+      return;
+    }
     if (id === 'character_close') {
       this.showCharacter = false;
       return;
@@ -474,6 +526,13 @@ export class Game {
       const priority = [
         'ghost_resurrect',
         'run_summary_return',
+        'open_menu',
+        'menu_close',
+        'menu_resume',
+        'menu_character',
+        'menu_save',
+        'menu_new_hero',
+        'menu_backdrop',
         'combat_pause_toggle',
         'combat_queue_action',
         'overlay_close',
@@ -499,8 +558,93 @@ export class Game {
           }
         }
       }
-      if (!consumed) this.handleScenePointerTap(mx, my);
+      if (!consumed && !this.overlay) this.handleScenePointerTap(mx, my);
     }
+  }
+
+  handleCreateUiAction(id: string): void {
+    const speciesList: SpeciesId[] = [
+      'rainbow_goblin',
+      'elemental_elf',
+      'material_gnome',
+      'hibi',
+      'goli',
+    ];
+    const stats: StatKey[] = ['health', 'mana', 'strength', 'magic', 'charm', 'agility'];
+    if (id === 'create_species_prev') {
+      const i = speciesList.indexOf(this.createSpecies);
+      this.createSpecies = speciesList[(i - 1 + speciesList.length) % speciesList.length]!;
+    } else if (id === 'create_species_next') {
+      const i = speciesList.indexOf(this.createSpecies);
+      this.createSpecies = speciesList[(i + 1) % speciesList.length]!;
+    } else if (id === 'create_palette_up') {
+      this.createPalette = (this.createPalette + 1) % 6;
+    } else if (id === 'create_palette_down') {
+      this.createPalette = (this.createPalette + 5) % 6;
+    } else if (id === 'create_name_edit') {
+      const next = window.prompt('Hero name', this.createName || 'Wanderer');
+      if (next !== null && next.trim()) this.createName = next.trim().slice(0, 24);
+    } else if (id === 'create_name_random') {
+      this.createNameRandomIdx = (this.createNameRandomIdx + 1) % RANDOM_HERO_NAMES.length;
+      this.createName = RANDOM_HERO_NAMES[this.createNameRandomIdx]!;
+    } else if (id === 'create_begin') {
+      this.finishCharacterCreation();
+    } else if (id.startsWith('create_stat_')) {
+      const parts = id.split('_');
+      const dir = parts[parts.length - 1];
+      const st = parts.slice(2, -1).join('_') as StatKey;
+      if (!stats.includes(st)) return;
+      if (dir === 'plus' && this.createPointsLeft > 0) {
+        this.createAlloc[st] = (this.createAlloc[st] ?? 0) + 1;
+        this.createPointsLeft--;
+      } else if (dir === 'minus' && (this.createAlloc[st] ?? 0) > 0) {
+        this.createAlloc[st] = (this.createAlloc[st] ?? 0) - 1;
+        this.createPointsLeft++;
+      }
+    }
+  }
+
+  finishCharacterCreation(): void {
+    this.player = createPlayer(
+      this.createName,
+      this.createSpecies,
+      this.createPalette,
+      this.createAlloc,
+    );
+    this.companions = INN_NPCS.map((n) =>
+      createNpcCompanion(n.id, n.name, n.species, this.player.level),
+    );
+    this.quests = [
+      {
+        id: 'q_explore',
+        kind: 'exploration',
+        title: 'Explore the Wilds',
+        description: 'Reach the far landmark clearing beyond the portal mist.',
+        objective: 'Reach the marked place',
+        completed: false,
+        active: false,
+      },
+      {
+        id: 'q_conflict',
+        kind: 'personal_conflict',
+        title: 'The Stolen Recipe',
+        description: 'Settle a dispute between Ember and Boulder before knives fly.',
+        objective: 'Resolve peacefully or fight',
+        completed: false,
+        active: false,
+      },
+      {
+        id: 'q_scout',
+        kind: 'exploration',
+        title: 'Scout the Mistwood',
+        description: 'Map the shimmering groves for the Inn ledger.',
+        objective: 'Survey the wilds',
+        completed: false,
+        active: false,
+      },
+    ];
+    this.scene = 'inn';
+    this.hint = 'Welcome to Abobatheosis Inn';
   }
 
   initCreate(): void {
@@ -509,6 +653,7 @@ export class Game {
     this.createSpecies = 'rainbow_goblin';
     this.createPointsLeft = STAT_POINTS_AT_CREATE;
     this.createAlloc = {};
+    this.createNameRandomIdx = 0;
   }
 
   loadSnapshot(s: GameSnapshot): void {
@@ -546,6 +691,7 @@ export class Game {
 
   tick(dt: number): void {
     this.time += dt;
+    if (this.saveToastTimer > 0) this.saveToastTimer = Math.max(0, this.saveToastTimer - dt);
     if (this.input.consumePress('f5')) {
       saveToSlot(0, this.snapshot());
       this.hint = 'Saved to Slot 1';
@@ -599,47 +745,17 @@ export class Game {
         this.createPointsLeft--;
       }
     });
-    if (this.input.consumePress('enter')) {
-      this.player = createPlayer(
-        this.createName,
-        this.createSpecies,
-        this.createPalette,
-        this.createAlloc,
-      );
-      this.companions = INN_NPCS.map((n) =>
-        createNpcCompanion(n.id, n.name, n.species, this.player.level),
-      );
-      this.quests = [
-        {
-          id: 'q_explore',
-          kind: 'exploration',
-          title: 'Explore the Wilds',
-          description: 'Reach the far landmark clearing beyond the portal mist.',
-          objective: 'Reach the marked place',
-          completed: false,
-          active: false,
-        },
-        {
-          id: 'q_conflict',
-          kind: 'personal_conflict',
-          title: 'The Stolen Recipe',
-          description: 'Settle a dispute between Ember and Boulder before knives fly.',
-          objective: 'Resolve peacefully or fight',
-          completed: false,
-          active: false,
-        },
-        {
-          id: 'q_scout',
-          kind: 'exploration',
-          title: 'Scout the Mistwood',
-          description: 'Map the shimmering groves for the Inn ledger.',
-          objective: 'Survey the wilds',
-          completed: false,
-          active: false,
-        },
-      ];
-      this.scene = 'inn';
-      this.hint = 'Welcome to Abobatheosis Inn';
+    if (this.input.consumePress('enter')) this.finishCharacterCreation();
+
+    if (this.input.consumeClick()) {
+      const mx = this.input.mouseX;
+      const my = this.input.mouseY;
+      for (const r of this.uiRegions) {
+        if (pointInRegion(mx, my, r)) {
+          this.handleCreateUiAction(r.id);
+          break;
+        }
+      }
     }
   }
 
@@ -958,7 +1074,7 @@ export class Game {
     }
     const aim = this.screenToWorld(this.input.mouseX, this.input.mouseY);
     let move = this.input.movement;
-    if (!this.paused && this.walkTarget && !(move.x || move.y)) {
+    if (this.walkTarget && !(move.x || move.y)) {
       const party = this.getPartyCharacters();
       const activeChar = party[this.activePartyIndex] ?? this.player;
       const activeEnt = this.entities.find((e) => e.id === activeChar.id);
@@ -983,7 +1099,7 @@ export class Game {
       activeChar.id,
       this.companions.filter((c) => this.partyIds.includes(c.id)),
       this.player,
-      this.paused ? 0 : dt,
+      dt,
       move,
       aim,
       this.input.keys.has('shift'),
@@ -1058,7 +1174,8 @@ export class Game {
     ctx.fillStyle = '#120818';
     ctx.fillRect(0, 0, this.viewW, this.viewH);
     if (this.scene === 'create') {
-      this.renderCreate();
+      this.renderCreate(regions);
+      this.uiRegions = regions;
       return;
     }
     if (this.scene === 'inn') this.renderInn(regions);
@@ -1126,6 +1243,18 @@ export class Game {
               lootCount: this.runLoot,
             }
           : null,
+      prefersTouch: this.input.prefersPointer || this.viewW < 720,
+      hideTopHudChrome:
+        this.showCharacter ||
+        this.overlay === 'socket_swapper' ||
+        this.overlay === 'quest_board' ||
+        this.overlay === 'conflict' ||
+        this.overlay === 'menu' ||
+        this.overlay === 'merchant_gear' ||
+        this.overlay === 'recruit' ||
+        this.overlay === 'species' ||
+        this.overlay === 'ghost_dimension' ||
+        this.overlay === 'run_summary',
       dialogueAnchor:
         this.overlay === 'conflict' && this.scene === 'wilds'
           ? worldToPainted({ x: 14, y: 10 }, this.wildsLayout())
@@ -1196,32 +1325,351 @@ export class Game {
     }
   }
 
-  renderCreate(): void {
-    const ctx = this.ctx;
-    const sp = SPECIES[this.createSpecies];
-    drawParchmentPanel(ctx, 140, 80, 1000, 560);
-    ctx.fillStyle = '#f4d58d';
-    ctx.font = 'bold 36px Cinzel';
-    ctx.textAlign = 'center';
-    ctx.fillText('Character Creation', 640, 130);
-    ctx.font = '18px "Source Serif 4"';
-    ctx.fillStyle = '#f4e4bc';
-    ctx.fillText(`Name: ${this.createName} (edit in code / default Wanderer)`, 640, 170);
-    ctx.fillText(`Species: ${sp.label}  ←/→ to change`, 640, 210);
-    ctx.font = '14px "Source Serif 4"';
-    ctx.fillText(sp.desc, 640, 236);
-    ctx.fillText(`Look palette: ${this.createPalette}  ↑/↓`, 640, 270);
-    ctx.fillText(`Points left: ${this.createPointsLeft} — press 1-6 to add to stats`, 640, 310);
-    ctx.fillText('Enter to begin at Abobatheosis Inn', 640, 580);
-    // Preview sprite
+  drawCreatePreviewSprite(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    _vw: number,
+    _vh: number,
+    scale = 1,
+    feetAnchor = false,
+  ): void {
     const assets = this.assets ?? getGameAssets();
-    if (assets) {
-      const fake = characterToEntity(
-        createPlayer('Preview', this.createSpecies, this.createPalette, this.createAlloc),
-        { x: 9, y: 9 },
-      );
-      drawSpriteEntity(ctx, fake, assets, INN_PAINTED_LAYOUT, [], this.time);
+    if (!assets) return;
+    const fake = characterToEntity(
+      createPlayer('Preview', this.createSpecies, this.createPalette, this.createAlloc),
+      { x: 9, y: 9 },
+    );
+    const ppu = feetAnchor
+      ? 14 + 18 * Math.max(0.35, Math.min(0.65, scale))
+      : 22 + 10 * Math.max(0.45, Math.min(1, scale));
+    const previewLayout = {
+      anchorWorld: { x: 9, y: 9 },
+      anchorScreen: { x: cx, y: cy },
+      pixelsPerUnit: ppu,
+      depthSkew: 0.32,
+    };
+    ctx.save();
+    const fullBody = scale >= 0.85 && !feetAnchor;
+    if (!fullBody && !feetAnchor) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(40, ppu * 1.85), 0, Math.PI * 2);
+      ctx.clip();
     }
+    drawSpriteEntity(ctx, fake, assets, previewLayout, [], this.time);
+    ctx.restore();
+  }
+
+  drawCreateNameButtons(
+    ctx: CanvasRenderingContext2D,
+    regions: UiRegion[],
+    x: number,
+    y: number,
+    w: number,
+    btnH: number,
+  ): number {
+    const randW = Math.max(44, Math.min(56, w * 0.22));
+    const nameW = w - randW - 8;
+    const label = truncateCreateDesc(ctx, this.createName || 'Wanderer', nameW - 48);
+    drawClickableButton(ctx, x, y, nameW, btnH, `Name: ${label}`, 'create_name_edit', 'gold', regions);
+    drawClickableButton(ctx, x + nameW + 8, y, randW, btnH, '🎲', 'create_name_random', 'dark', regions);
+    return y + btnH;
+  }
+
+  renderCreate(regions: UiRegion[]): void {
+    const ctx = this.ctx;
+    const vw = this.viewW;
+    const vh = this.viewH;
+    const pad = 12;
+    const btnH = 44;
+    const sp = SPECIES[this.createSpecies];
+    const landscape = vh < 500;
+    const px = pad;
+    const py = pad;
+    const pw = vw - pad * 2;
+    const ph = vh - pad * 2;
+    drawParchmentPanel(ctx, px, py, pw, ph);
+    ctx.fillStyle = '#5a3d28';
+    ctx.font = '10px Cinzel, Georgia, serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(GAME_VERSION, px + pw - 8, py + 16);
+
+    const innerBottom = py + ph - 12;
+
+    if (landscape) {
+      const inset = 20;
+      const leftX = px + inset;
+      const splitX = px + Math.floor(pw * 0.5);
+      const leftColW = splitX - leftX - 6;
+      const rightX = splitX + 6;
+      const rightW = px + pw - inset - rightX;
+      let yL = py + 14;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = 'bold 18px Cinzel, Georgia, serif';
+      ctx.fillText('Character Creation', leftX, yL + 16);
+      const titleBottom = yL + 22;
+      yL = titleBottom + 10;
+      const previewSlotH = 76;
+      const previewTop = yL;
+      const previewFeetY = previewTop + previewSlotH - 6;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(leftX, previewTop, leftColW, previewSlotH);
+      ctx.clip();
+      this.drawCreatePreviewSprite(
+        ctx,
+        leftX + leftColW / 2,
+        previewFeetY,
+        vw,
+        vh,
+        0.5,
+        true,
+      );
+      ctx.restore();
+      yL = previewTop + previewSlotH + 6;
+      const specH = 40;
+      const arrowPad = 44;
+      drawClickableButton(ctx, leftX, yL, 40, specH, '◀', 'create_species_prev', 'dark', regions);
+      drawClickableButton(
+        ctx,
+        leftX + leftColW - 40,
+        yL,
+        40,
+        specH,
+        '▶',
+        'create_species_next',
+        'dark',
+        regions,
+      );
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = '600 12px Cinzel, Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(sp.label, leftX + leftColW / 2, yL + 16);
+      yL += specH + 4;
+      ctx.font = '10px "Source Serif 4", Georgia, serif';
+      ctx.fillStyle = '#5a3d28';
+      ctx.textAlign = 'left';
+      const descMax = leftColW - arrowPad * 2;
+      ctx.fillText(
+        truncateCreateDesc(ctx, sp.desc, descMax),
+        leftX + arrowPad,
+        yL + 12,
+      );
+      yL += 22;
+      yL = this.drawCreateNameButtons(ctx, regions, leftX, yL, leftColW, 40);
+      yL += 6;
+      drawClickableButton(ctx, leftX, yL, 40, 40, '−', 'create_palette_down', 'dark', regions);
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = '12px "Source Serif 4", Georgia, serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`Palette ${this.createPalette}`, leftX + 48, yL + 26);
+      drawClickableButton(ctx, leftX + leftColW - 40, yL, 40, 40, '+', 'create_palette_up', 'dark', regions);
+
+      let yR = py + 14;
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = '600 13px Cinzel, Georgia, serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`POINTS LEFT: ${this.createPointsLeft}`, rightX, yR + 16);
+      yR += 28;
+      this.drawCreateStatRows(ctx, regions, rightX, yR, rightW, true, 36, 38);
+      drawClickableButton(
+        ctx,
+        rightX,
+        innerBottom - btnH,
+        rightW,
+        btnH,
+        'BEGIN ADVENTURE',
+        'create_begin',
+        'bright',
+        regions,
+      );
+    } else if (vw >= 700) {
+      const inset = 28;
+      const contentLeft = px + inset;
+      const splitX = px + Math.floor(pw * 0.52);
+      const leftColW = splitX - contentLeft - 10;
+      const rightLeft = splitX + 10;
+      const rightColW = px + pw - inset - rightLeft;
+      const previewTop = py + 20;
+      const previewBottom = innerBottom - 12;
+      const previewCx = rightLeft + rightColW / 2;
+      const previewCy = (previewTop + previewBottom) / 2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(rightLeft, previewTop, rightColW, previewBottom - previewTop);
+      ctx.clip();
+      this.drawCreatePreviewSprite(ctx, previewCx, previewCy, vw, vh, 0.92);
+      ctx.restore();
+
+      const leftColCx = contentLeft + leftColW / 2;
+      let y = py + 24;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = 'bold 26px Cinzel, Georgia, serif';
+      ctx.fillText('Character Creation', contentLeft, y + 20);
+      y += 40;
+      drawClickableButton(ctx, contentLeft, y, 44, btnH, '◀', 'create_species_prev', 'dark', regions);
+      drawClickableButton(
+        ctx,
+        contentLeft + leftColW - 44,
+        y,
+        44,
+        btnH,
+        '▶',
+        'create_species_next',
+        'dark',
+        regions,
+      );
+      ctx.fillStyle = '#2c1a0e';
+      ctx.font = '600 15px Cinzel, Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(sp.label, leftColCx, y + 26);
+      y += btnH + 6;
+      ctx.font = '12px "Source Serif 4", Georgia, serif';
+      ctx.fillStyle = '#5a3d28';
+      ctx.fillText(truncateCreateDesc(ctx, sp.desc, leftColW - 16), leftColCx, y + 12);
+      y += 28;
+      y = this.drawCreateNameButtons(ctx, regions, contentLeft, y, leftColW, btnH);
+      y += 10;
+      drawClickableButton(ctx, contentLeft, y, btnH, btnH, '−', 'create_palette_down', 'dark', regions);
+      drawClickableButton(
+        ctx,
+        contentLeft + leftColW - btnH,
+        y,
+        btnH,
+        btnH,
+        '+',
+        'create_palette_up',
+        'dark',
+        regions,
+      );
+      ctx.fillStyle = '#2c1a0e';
+      ctx.font = '13px "Source Serif 4", Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`Palette ${this.createPalette}`, leftColCx, y + 28);
+      y += btnH + 10;
+      this.drawCreateStatRows(ctx, regions, contentLeft, y, leftColW, false, 40, 44);
+      const beginY = innerBottom - btnH;
+      ctx.fillStyle = '#2c1a0e';
+      ctx.font = '600 12px Cinzel, Georgia, serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`Points left: ${this.createPointsLeft}`, contentLeft, beginY - 10);
+      drawClickableButton(
+        ctx,
+        contentLeft,
+        beginY,
+        leftColW,
+        btnH,
+        'BEGIN ADVENTURE',
+        'create_begin',
+        'bright',
+        regions,
+      );
+    } else {
+      const titleH = 34;
+      let y = py + 12;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = vw < 420 ? 'bold 20px Cinzel, Georgia, serif' : 'bold 24px Cinzel, Georgia, serif';
+      ctx.fillText('Character Creation', vw / 2, y + 20);
+      y += titleH + 8;
+      drawClickableButton(ctx, px + 12, y, 52, btnH, '◀', 'create_species_prev', 'dark', regions);
+      drawClickableButton(ctx, px + pw - 64, y, 52, btnH, '▶', 'create_species_next', 'dark', regions);
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = '600 14px Cinzel, Georgia, serif';
+      ctx.fillText(sp.label, vw / 2, y + 18);
+      y += btnH + 2;
+      ctx.font = '11px "Source Serif 4", Georgia, serif';
+      ctx.fillStyle = '#5a3d28';
+      ctx.fillText(truncateCreateDesc(ctx, sp.desc, pw - 32), vw / 2, y + 12);
+      y += 24;
+      y = this.drawCreateNameButtons(ctx, regions, px + 12, y, pw - 24, btnH);
+      y += 8;
+      drawClickableButton(ctx, px + 12, y, btnH, btnH, '−', 'create_palette_down', 'dark', regions);
+      drawClickableButton(ctx, px + pw - 12 - btnH, y, btnH, btnH, '+', 'create_palette_up', 'dark', regions);
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = '13px "Source Serif 4", Georgia, serif';
+      ctx.fillText(`Look palette ${this.createPalette}`, vw / 2, y + btnH / 2);
+      y += btnH + 8;
+      this.drawCreateStatRows(ctx, regions, px + 12, y, pw - 24, true, 40, 44);
+      y += 6 * 50 + 4;
+      const previewSlotH = vw < 400 ? 120 : 136;
+      const previewTop = y;
+      const previewFeetY = previewTop + previewSlotH - 10;
+      const previewCx = vw / 2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(px + 12, previewTop, pw - 24, previewSlotH);
+      ctx.clip();
+      this.drawCreatePreviewSprite(ctx, previewCx, previewFeetY, vw, vh, 0.52, true);
+      ctx.restore();
+      y = previewTop + previewSlotH + 6;
+      const beginY = innerBottom - btnH;
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = '600 12px Cinzel, Georgia, serif';
+      ctx.fillText(`Points left: ${this.createPointsLeft}`, vw / 2, beginY - 8);
+      drawClickableButton(
+        ctx,
+        px + 16,
+        beginY,
+        pw - 32,
+        btnH,
+        'BEGIN ADVENTURE',
+        'create_begin',
+        'bright',
+        regions,
+      );
+    }
+    ctx.textAlign = 'left';
+  }
+
+  drawCreateStatRows(
+    ctx: CanvasRenderingContext2D,
+    regions: UiRegion[],
+    panelX: number,
+    startY: number,
+    panelInnerW: number,
+    stacked: boolean,
+    btnSize = 44,
+    rowH = 50,
+  ): void {
+    const stats: { key: StatKey; label: string }[] = [
+      { key: 'health', label: 'Health' },
+      { key: 'mana', label: 'Mana' },
+      { key: 'strength', label: 'Strength' },
+      { key: 'magic', label: 'Magic' },
+      { key: 'charm', label: 'Charm' },
+      { key: 'agility', label: 'Agility' },
+    ];
+    const btn = Math.max(40, btnSize);
+    const cols = stacked ? 1 : 2;
+    const colW = panelInnerW / cols;
+    stats.forEach((st, i) => {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const x = panelX + col * colW;
+      const y = startY + row * rowH;
+      const val = this.createAlloc[st.key] ?? 0;
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = rowH < 42 ? '10px "Source Serif 4", Georgia, serif' : '12px "Source Serif 4", Georgia, serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(st.label, x + btn * 2 + 6, y + btn / 2 + 4);
+      ctx.textAlign = 'right';
+      ctx.fillText(String(val), x + colW - 8, y + btn / 2 + 4);
+      drawClickableButton(ctx, x, y, btn, btn, '−', `create_stat_${st.key}_minus`, 'dark', regions);
+      drawClickableButton(
+        ctx,
+        x + btn + 4,
+        y,
+        btn,
+        btn,
+        '+',
+        `create_stat_${st.key}_plus`,
+        'dark',
+        regions,
+      );
+    });
   }
 
   renderInn(regions: UiRegion[]): void {
@@ -1271,7 +1719,7 @@ export class Game {
         Math.hypot(z.pos.x - this.innPlayerPos.x, z.pos.y - this.innPlayerPos.y) <
         z.radius + 0.6;
       if (near && z.label) {
-        drawInnStationLabelScreen(ctx, z.pos, layout, z.label);
+        drawInnStationLabelScreen(ctx, z.pos, layout, z.label, w);
       }
     }
     drawTapRipples(ctx, this.tapRipples);
@@ -1402,6 +1850,9 @@ export class Game {
       ctx.font = '16px Cinzel';
       ctx.fillText('Merchant — Consumables (25 gold)', w / 2, py + 40);
       drawClickableButton(ctx, px + pw - 100, py + 12, 88, 44, 'Close', 'overlay_close', 'dark', regions);
+    }
+    if (this.overlay === 'menu') {
+      drawGameMenuOverlay(ctx, this.hudBase(), regions, this.saveToastTimer > 0);
     }
   }
 
