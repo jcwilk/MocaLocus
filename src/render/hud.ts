@@ -557,14 +557,21 @@ export function drawHubPartyBar(
   };
 }
 
-function drawVersionBadge(ctx: CanvasRenderingContext2D, h: { width: number; height: number }): void {
+export function versionBadgeRect(
+  ctx: CanvasRenderingContext2D,
+  h: { width: number; height: number },
+): { x: number; y: number; w: number; h: number } {
   const pad = h.width < 520 ? 8 : 12;
   ctx.font = '10px Cinzel, Georgia, serif';
-  const tw = ctx.measureText(GAME_VERSION).width + 14;
-  const x = h.width - tw - pad;
-  const y = pad + 44;
+  const w = ctx.measureText(GAME_VERSION).width + 14;
+  const badgeH = 22;
+  return { x: h.width - w - pad, y: pad + 44, w, h: badgeH };
+}
+
+function drawVersionBadge(ctx: CanvasRenderingContext2D, h: { width: number; height: number }): void {
+  const { x, y, w, h: badgeH } = versionBadgeRect(ctx, h);
   ctx.fillStyle = 'rgba(22, 18, 14, 0.82)';
-  roundRectPath(ctx, x, y, tw, 22, 6);
+  roundRectPath(ctx, x, y, w, badgeH, 6);
   ctx.fill();
   ctx.strokeStyle = GOLD;
   ctx.lineWidth = 1;
@@ -572,7 +579,7 @@ function drawVersionBadge(ctx: CanvasRenderingContext2D, h: { width: number; hei
   ctx.fillStyle = PARCHMENT;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(GAME_VERSION, x + tw / 2, y + 11);
+  ctx.fillText(GAME_VERSION, x + w / 2, y + badgeH / 2);
 }
 
 export function drawInnHud(
@@ -625,8 +632,14 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
   }
 
   const menu = h.hideTopHudChrome ? null : menuButtonRect(h);
-  const menuBottom = menu ? menu.y + menu.h : pad;
-  const ry = menuBottom + 8;
+  let ry = pad + 8;
+  if (!h.hideTopHudChrome && menu) {
+    const badge = versionBadgeRect(ctx, h);
+    const headerBottom = Math.max(menu.y + menu.h, badge.y + badge.h);
+    ry = headerBottom + 8;
+  } else if (menu) {
+    ry = menu.y + menu.h + 8;
+  }
   const rxx = pad;
   const rw = h.width - pad * 2;
 
