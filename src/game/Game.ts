@@ -35,7 +35,8 @@ import {
   type HudContext,
 } from '../render/hud.ts';
 import {
-  innLayoutForCamera,
+  innCameraPixelOffset,
+  innWorldPaintExtents,
   INN_PAINTED_LAYOUT,
   paintedDepthKey,
   paintedToWorld,
@@ -45,6 +46,7 @@ import {
 import {
   drawFullBleedEnv,
   drawInnDanceFloorLabel,
+  drawInnViewportVignette,
   drawInnFloorRing,
   drawInnScrollingHall,
   drawPauseCanvasFx,
@@ -165,9 +167,11 @@ export class Game {
   }
 
   screenToWorld(sx: number, sy: number): { x: number; y: number } {
-    const layout =
-      this.scene === 'wilds' ? WILDS_PAINTED_LAYOUT : innLayoutForCamera(this.innCam);
-    return paintedToWorld(sx, sy, layout);
+    if (this.scene === 'wilds') {
+      return paintedToWorld(sx, sy, WILDS_PAINTED_LAYOUT);
+    }
+    const camPx = innCameraPixelOffset(this.innCam, this.canvas.width, this.canvas.height);
+    return paintedToWorld(sx + camPx.x, sy + camPx.y, INN_PAINTED_LAYOUT);
   }
 
   acceptQuest(index: number): void {
@@ -860,7 +864,6 @@ export class Game {
     const w = this.canvas.width;
     const h = this.canvas.height;
     const assets = this.assets ?? getGameAssets();
-    const innLayout = innLayoutForCamera(this.innCam);
     if (!assets) {
       ctx.fillStyle = '#2c1d14';
       ctx.fillRect(0, 0, w, h);
@@ -870,27 +873,33 @@ export class Game {
       ctx.fillText('Loading painterly art…', w / 2, h / 2);
       return;
     }
-    drawInnScrollingHall(ctx, assets.envInnHub, w, h, this.innCam, innLayout, this.time);
-    drawInnDanceFloorLabel(ctx, innLayout);
+    const camPx = innCameraPixelOffset(this.innCam, w, h);
+    const hall = innWorldPaintExtents();
+    ctx.save();
+    ctx.translate(-camPx.x, -camPx.y);
+    drawInnScrollingHall(ctx, assets.envInnHub, hall, this.time);
+    drawInnDanceFloorLabel(ctx, INN_PAINTED_LAYOUT);
     const portal = INN_INTERACTABLES.find((z) => z.zone === 'portal');
     if (portal) {
-      drawPortalParticles(ctx, worldToPainted(portal.pos, innLayout), this.time);
+      drawPortalParticles(ctx, worldToPainted(portal.pos, INN_PAINTED_LAYOUT), this.time);
     }
     for (const z of INN_INTERACTABLES) {
       const near =
         Math.hypot(z.pos.x - this.innPlayerPos.x, z.pos.y - this.innPlayerPos.y) <
         z.radius + 0.6;
-      drawInnFloorRing(ctx, z.pos, innLayout, this.time, near ? z.label : undefined);
+      drawInnFloorRing(ctx, z.pos, INN_PAINTED_LAYOUT, this.time, near ? z.label : undefined);
     }
     const fakePlayer = characterToEntity(this.player, this.innPlayerPos);
     drawSpriteEntity(
       ctx,
       fakePlayer,
       assets,
-      innLayout,
+      INN_PAINTED_LAYOUT,
       this.player.mutationIds,
       this.time,
     );
+    ctx.restore();
+    drawInnViewportVignette(ctx, w, h);
     const partyForBar = this.getPartyCharacters().slice(1) as Companion[];
     drawInnHud(ctx, { ...this.hudBase(), party: partyForBar, hint: this.hint }, regions);
   }

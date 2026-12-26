@@ -1,6 +1,12 @@
 import type { Entity, Vec2 } from '../game/types.ts';
 import type { GameAssets } from './assets.ts';
-import { type PaintedLayout, worldToPainted } from './sceneSpace.ts';
+import { INN_HALL } from '../scenes/innScene.ts';
+import {
+  type InnWorldPaint,
+  INN_PAINTED_LAYOUT,
+  type PaintedLayout,
+  worldToPainted,
+} from './sceneSpace.ts';
 
 export interface PickupOrb {
   pos: Vec2;
@@ -476,34 +482,35 @@ export function drawPainterlyCharacter(): void {}
 
 export function drawGlowingPortal(): void {}
 
-/** Scrolling inn hall floor + central dance medallion (DR-111, DR-124). */
+/** Scrolling inn hall — world paint space inside a single camera translate (DR-111, DR-112). */
 export function drawInnScrollingHall(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement | null,
-  w: number,
-  h: number,
-  cam: Vec2,
-  layout: PaintedLayout,
+  hall: InnWorldPaint,
   t: number,
 ): void {
-  const parallaxX = (cam.x - 22) * 18;
-  const parallaxY = (cam.y - 12) * 10;
   ctx.fillStyle = '#1a1008';
-  ctx.fillRect(0, 0, w, h);
+  ctx.fillRect(hall.minX, hall.minY, hall.width, hall.height);
+  const center = worldToPainted(INN_HALL.danceCenter, INN_PAINTED_LAYOUT);
   if (img) {
     ctx.save();
-    ctx.globalAlpha = 0.92;
-    ctx.drawImage(img, -parallaxX * 0.35 - 40, -parallaxY * 0.25 - 30, w + 120, h + 80);
+    if (t > 0) {
+      ctx.globalAlpha = 0.97 + Math.sin(t * 7) * 0.02;
+      ctx.filter = `brightness(${1 + Math.sin(t * 5.3) * 0.04})`;
+    }
+    const imgW = Math.max(hall.width, 1920);
+    const imgH = Math.max(hall.height, 1080);
+    ctx.drawImage(img, center.x - imgW / 2, center.y - imgH / 2, imgW, imgH);
     ctx.restore();
   }
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  const grad = ctx.createLinearGradient(0, hall.minY, 0, hall.maxY);
   grad.addColorStop(0, 'rgba(30, 18, 12, 0.55)');
   grad.addColorStop(0.35, 'rgba(44, 29, 20, 0.12)');
   grad.addColorStop(1, 'rgba(10, 6, 4, 0.72)');
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
+  ctx.fillRect(hall.minX, hall.minY, hall.width, hall.height);
 
-  const dc = worldToPainted({ x: 22, y: 12 }, layout);
+  const dc = center;
   ctx.save();
   ctx.translate(dc.x, dc.y);
   const floorG = ctx.createRadialGradient(0, 0, 8, 0, 0, 120);
@@ -542,7 +549,14 @@ export function drawInnScrollingHall(
     ctx.fill();
   }
   ctx.restore();
+}
 
+/** Screen-space vignette after the world pass. */
+export function drawInnViewportVignette(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+): void {
   const vig = ctx.createRadialGradient(w / 2, h / 2, h * 0.15, w / 2, h / 2, h * 0.9);
   vig.addColorStop(0, 'rgba(0,0,0,0)');
   vig.addColorStop(1, 'rgba(20,8,12,0.28)');

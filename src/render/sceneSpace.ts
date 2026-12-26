@@ -1,4 +1,5 @@
 import type { Vec2 } from '../game/types.ts';
+import { INN_HALL } from '../scenes/innScene.ts';
 
 /** Maps logical world coords onto the 1280×720 painted environments. */
 export interface PaintedLayout {
@@ -21,6 +22,62 @@ export function innLayoutForCamera(cam: Vec2): PaintedLayout {
     ...INN_PAINTED_LAYOUT,
     anchorWorld: { x: cam.x, y: cam.y },
   };
+}
+
+/** Scrollable hall bounds in fixed painted pixel space (DR-111 / DR-112). */
+export interface InnWorldPaint {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  width: number;
+  height: number;
+}
+
+export function innWorldPaintExtents(): InnWorldPaint {
+  const samples = [
+    { x: INN_HALL.minX, y: INN_HALL.minY },
+    { x: INN_HALL.maxX, y: INN_HALL.minY },
+    { x: INN_HALL.minX, y: INN_HALL.maxY },
+    { x: INN_HALL.maxX, y: INN_HALL.maxY },
+    INN_HALL.danceCenter,
+  ];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const s of samples) {
+    const p = worldToPainted(s, INN_PAINTED_LAYOUT);
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }
+  const padX = 240;
+  const padY = 200;
+  minX -= padX;
+  minY -= padY;
+  maxX += padX;
+  maxY += padY;
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    width: maxX - minX,
+    height: maxY - minY,
+  };
+}
+
+/** Top-left of the viewport in painted pixel space; clamped to hall extents. */
+export function innCameraPixelOffset(cam: Vec2, viewW: number, viewH: number): Vec2 {
+  const focus = worldToPainted(cam, INN_PAINTED_LAYOUT);
+  const hall = innWorldPaintExtents();
+  let x = focus.x - viewW / 2;
+  let y = focus.y - viewH / 2;
+  x = Math.max(hall.minX, Math.min(hall.maxX - viewW, x));
+  y = Math.max(hall.minY, Math.min(hall.maxY - viewH, y));
+  return { x, y };
 }
 
 export const WILDS_PAINTED_LAYOUT: PaintedLayout = {
