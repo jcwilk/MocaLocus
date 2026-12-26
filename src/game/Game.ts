@@ -532,6 +532,10 @@ export class Game {
       assets: this.assets ?? getGameAssets(),
       queuedAttack: this.queuedAttack,
       queuedAim: this.queuedAim,
+      dialogueAnchor:
+        this.overlay === 'conflict' && this.scene === 'wilds'
+          ? worldToPainted({ x: 14, y: 10 }, WILDS_PAINTED_LAYOUT)
+          : null,
     };
   }
 

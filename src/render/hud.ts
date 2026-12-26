@@ -22,6 +22,8 @@ export interface HudContext {
   assets: GameAssets | null;
   queuedAttack?: boolean;
   queuedAim?: { x: number; y: number } | null;
+  /** Screen position for portraitless dialogue (DR-101), when active */
+  dialogueAnchor?: { x: number; y: number } | null;
 }
 
 const WOOD = '#2c1d14';
@@ -220,7 +222,7 @@ export function drawInnHud(ctx: CanvasRenderingContext2D, h: HudContext & { hint
 }
 
 export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext): void {
-  if (h.paused) drawCombatHudPaused(ctx, h);
+  if (h.paused) drawCombatHudPausedBottom(ctx, h);
   else drawCombatHudMinimal(ctx, h);
 
   const q = h.quests.find((qu) => qu.active);
@@ -245,20 +247,12 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext): voi
   ctx.font = '10px Georgia, Palatino, serif';
   ctx.fillText(subLine, rx + 10, 46);
 
-  const barW = h.paused ? 420 : 300;
-  const barH = h.paused ? 58 : 46;
-  const bx = h.width / 2 - barW / 2;
-  const by = h.height - (h.paused ? 78 : 56);
-  drawWoodGoldFrame(ctx, bx, by, barW, barH);
-  drawParchmentInset(ctx, bx, by, barW, barH);
-  drawSkillBar(ctx, bx, by, barW, barH, h.paused);
-  if (h.paused) drawSmallPauseMark(ctx, bx + barW - 22, by + barH / 2);
-
   if (!h.paused) {
-    ctx.fillStyle = 'rgba(243,230,203,0.65)';
+    ctx.fillStyle = INK_MUTED;
     ctx.font = '9px Georgia, Palatino, serif';
     ctx.textAlign = 'center';
-    ctx.fillText('WASD | Mouse Aim | Space Pause', h.width / 2, h.height - 4);
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('WASD · Mouse Aim · Space Pause', h.width / 2, h.height - 6);
   }
 }
 
@@ -288,91 +282,74 @@ function drawCombatHudMinimal(ctx: CanvasRenderingContext2D, h: HudContext): voi
   ctx.fillText(active.name.split(' ')[0] ?? 'Hero', pad + 58, pad + 44);
 }
 
-/** DR-96: paused — party status + queued action only (detail panels). */
-function drawCombatHudPaused(ctx: CanvasRenderingContext2D, h: HudContext): void {
+/** DR-96 / DR-100 / DR-104: paused — party status + queued action along the bottom only. */
+function drawCombatHudPausedBottom(ctx: CanvasRenderingContext2D, h: HudContext): void {
   const a = h.assets;
-  const pad = 10;
-  drawWoodGoldFrame(ctx, pad, pad, 200, 218);
-  drawParchmentInset(ctx, pad, pad, 200, 218);
+  const margin = 12;
+  const queueFont = '12px Cinzel, Georgia, serif';
+  const qLabel = h.queuedAttack
+    ? 'Queued attack at aim — Space to resume'
+    : 'LMB to queue next action — Space to resume';
+  ctx.font = queueFont;
+  const queueH = 48;
+  const qw = Math.min(h.width - 48, ctx.measureText(qLabel).width + 72);
+  const qbx = h.width / 2 - qw / 2;
+  const qby = h.height - margin - queueH;
+
+  const partyH = 76;
+  const partyW = Math.min(h.width - 48, 680);
+  const pbx = (h.width - partyW) / 2;
+  const pby = qby - 8 - partyH;
+
+  drawWoodGoldFrame(ctx, pbx, pby, partyW, partyH);
+  drawParchmentInset(ctx, pbx, pby, partyW, partyH);
   ctx.fillStyle = INK;
-  ctx.font = '11px Cinzel, Georgia, serif';
+  ctx.font = '10px Cinzel, Georgia, serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText('Party status [1-3]', pad + 12, pad + 22);
+  ctx.fillText('Party status · [1-3] stance', pbx + 12, pby + 18);
 
+  const colW = partyW / 3;
   h.party.slice(0, 3).forEach((c, i) => {
-    const py = pad + 38 + i * 58;
+    const colX = pbx + colW * i + 12;
+    const cy = pby + 46;
     const img =
       c.id === 'player' || c.species === 'rainbow_goblin'
         ? (a?.portraitHero ?? null)
         : (a?.portraitCompanion ?? null);
-    drawPortraitCircle(ctx, img, pad + 28, py, 20, String(i + 1));
+    drawPortraitCircle(ctx, img, colX + 18, cy, 18, String(i + 1));
     const ent = h.entities.find((e) => e.id === c.id);
     const hp = ent?.hp ?? maxHpFromStats(c);
     const mhp = ent?.maxHp ?? maxHpFromStats(c);
     const mana = ent?.mana ?? maxManaFromStats(c);
     const mmana = ent?.maxMana ?? maxManaFromStats(c);
-    drawStatBar(ctx, pad + 52, py - 8, 130, 5, hp / mhp, '#c0392b', '');
-    drawStatBar(ctx, pad + 52, py, 130, 4, mana / mmana, '#2a9d8f', '');
+    const barW = Math.min(112, colW - 52);
+    const barX = colX + 40;
+    drawStatBar(ctx, barX, cy - 10, barW, 4, hp / mhp, '#c0392b', '');
+    drawStatBar(ctx, barX, cy - 4, barW, 3, mana / mmana, '#2a9d8f', '');
     const stance = 'stance' in c ? c.stance : 'attack';
     ctx.fillStyle = INK;
-    ctx.font = '11px Georgia, Palatino, serif';
-    ctx.fillText(`${c.name.split(' ')[0]} — ${stance}`, pad + 52, py + 16);
+    ctx.font = '10px Georgia, Palatino, serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(
+      truncateText(ctx, `${c.name.split(' ')[0]} · ${stance}`, barW + 4),
+      barX,
+      cy + 12,
+    );
     ctx.fillStyle = i === h.activeIndex ? INK : INK_MUTED;
-    ctx.font = '9px Cinzel, Georgia, serif';
-    ctx.fillText(i === h.activeIndex ? 'CONTROLLING' : `Press ${i + 1}`, pad + 52, py + 28);
-  });
-
-  const qLabel = h.queuedAttack
-    ? 'Queued attack at aim — Space to resume'
-    : 'LMB to queue next action — Space to resume';
-  ctx.font = '12px Georgia, Palatino, serif';
-  const qw = Math.min(480, ctx.measureText(qLabel).width + 36);
-  const qbx = h.width / 2 - qw / 2;
-  const qby = h.height - 132;
-  drawWoodGoldFrame(ctx, qbx, qby, qw, 44);
-  drawParchmentInset(ctx, qbx, qby, qw, 44);
-  ctx.fillStyle = INK;
-  ctx.font = '12px Cinzel, Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(qLabel, h.width / 2, qby + 28);
-}
-
-function drawSkillBar(
-  ctx: CanvasRenderingContext2D,
-  bx: number,
-  by: number,
-  barW: number,
-  barH: number,
-  expanded: boolean,
-): void {
-  const skills = [
-    { key: 'LMB', label: 'Swing' },
-    { key: 'RMB', label: 'Aim' },
-    { key: 'Q', label: 'Regen' },
-    { key: 'E', label: 'Burst' },
-    { key: 'R', label: 'Slam' },
-  ];
-  const slotW = expanded ? 52 : 42;
-  const slotH = expanded ? 32 : 28;
-  const startX = bx + (barW - skills.length * slotW) / 2;
-  const sy = by + (barH - slotH) / 2 + (expanded ? 4 : 2);
-  skills.forEach((sk, i) => {
-    const sx = startX + i * slotW;
-    ctx.strokeStyle = GOLD;
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(sx, sy, slotW - 4, slotH);
-    ctx.fillStyle = INK;
     ctx.font = '8px Cinzel, Georgia, serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillText(sk.key, sx + (slotW - 4) / 2, sy + (expanded ? 14 : 17));
-    if (expanded) {
-      ctx.fillStyle = INK_MUTED;
-      ctx.font = '8px Georgia, Palatino, serif';
-      ctx.fillText(sk.label, sx + (slotW - 4) / 2, sy + 28);
-    }
+    ctx.fillText(i === h.activeIndex ? 'CONTROLLING' : `[${i + 1}]`, barX, cy + 24);
   });
+
+  drawWoodGoldFrame(ctx, qbx, qby, qw, queueH);
+  drawParchmentInset(ctx, qbx, qby, qw, queueH);
+  ctx.fillStyle = INK;
+  ctx.font = queueFont;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(qLabel, h.width / 2, qby + queueH / 2);
+  drawSmallPauseMark(ctx, qbx + qw - 20, qby + queueH / 2);
+  ctx.textBaseline = 'alphabetic';
 }
 
 export function drawCharacterPanel(ctx: CanvasRenderingContext2D, h: HudContext): void {
@@ -510,14 +487,38 @@ export function drawCharacterPanel(ctx: CanvasRenderingContext2D, h: HudContext)
   ctx.textBaseline = 'alphabetic';
 }
 
-/** DR-89: parchment dialogue only — no portraits; world stays visible behind. */
+function clampRect(
+  x: number,
+  y: number,
+  rw: number,
+  rh: number,
+  canvasW: number,
+  canvasH: number,
+  margin: number,
+): { x: number; y: number } {
+  return {
+    x: Math.max(margin, Math.min(x, canvasW - rw - margin)),
+    y: Math.max(margin, Math.min(y, canvasH - rh - margin)),
+  };
+}
+
+/** DR-89 / DR-101: parchment dialogue near speaker; no portraits. */
 export function drawConflictOverlay(ctx: CanvasRenderingContext2D, h: HudContext): void {
   const w = h.width;
   const ht = h.height;
+  const margin = 24;
   const panelW = 720;
   const panelH = 248;
-  const px = (w - panelW) / 2;
-  const py = ht - panelH - 16;
+  const anchor = h.dialogueAnchor;
+  let px = (w - panelW) / 2;
+  let py = ht - panelH - margin;
+  if (anchor) {
+    px = anchor.x - panelW / 2;
+    py = anchor.y + 56;
+    if (py + panelH > ht - margin) py = anchor.y - panelH - 56;
+  }
+  ({ x: px, y: py } = clampRect(px, py, panelW, panelH, w, ht, margin));
+  const panelCx = px + panelW / 2;
   drawWoodGoldFrame(ctx, px, py, panelW, panelH, 8);
   drawParchmentInset(ctx, px, py, panelW, panelH);
 
@@ -525,7 +526,7 @@ export function drawConflictOverlay(ctx: CanvasRenderingContext2D, h: HudContext
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = INK;
   ctx.font = 'bold 20px Cinzel, Georgia, serif';
-  ctx.fillText('Personal Conflict: The Stolen Recipe', w / 2, py + 30);
+  ctx.fillText('Personal Conflict: The Stolen Recipe', panelCx, py + 30);
 
   ctx.textAlign = 'left';
   ctx.fillStyle = INK_MUTED;
@@ -574,5 +575,5 @@ export function drawConflictOverlay(ctx: CanvasRenderingContext2D, h: HudContext
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = INK_MUTED;
   ctx.font = '11px Georgia, Palatino, serif';
-  ctx.fillText('Press 1–5 to choose', w / 2, py + panelH - 12);
+  ctx.fillText('Press 1–5 to choose', panelCx, py + panelH - 12);
 }
