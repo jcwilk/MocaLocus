@@ -16,17 +16,40 @@ import type {
   StatKey,
 } from './types.ts';
 import { GEM_POOL, PART_POOL } from './items.ts';
-import { INN_INTERACTABLES, innTileColor } from '../scenes/innScene.ts';
-import { generateWildsMap, wildsGroundColor, type WildsMap } from '../scenes/wildsScene.ts';
-import { drawIsoTile, screenToWorld, worldToScreen } from '../render/iso.ts';
-import { drawGlowingPortal, drawPainterlyCharacter } from '../render/painter.ts';
+import { INN_INTERACTABLES } from '../scenes/innScene.ts';
+import { generateWildsMap, type WildsMap } from '../scenes/wildsScene.ts';
+import { getGameAssets, loadGameAssets, type GameAssets } from '../render/assets.ts';
 import {
+  drawConflictOverlay,
   drawCharacterPanel,
   drawCombatHud,
   drawInnHud,
   drawParchmentPanel,
   type HudContext,
 } from '../render/hud.ts';
+import {
+  INN_PAINTED_LAYOUT,
+  paintedDepthKey,
+  paintedToWorld,
+  WILDS_PAINTED_LAYOUT,
+  worldToPainted,
+} from '../render/sceneSpace.ts';
+import {
+  drawFullBleedEnv,
+  drawInnFloorRing,
+  drawPauseCanvasFx,
+  drawPickups,
+  drawPortalParticles,
+  drawProjectiles,
+  drawReturnPortalRing,
+  drawSlashArcs,
+  drawSpriteEntity,
+  drawWildsAmbience,
+  drawWindupTelegraph,
+  type FxProjectile,
+  type FxSlash,
+  type PickupOrb,
+} from '../render/painter.ts';
 import {
   characterToEntity,
   pickupMana,
@@ -44,8 +67,6 @@ type Overlay =
   | 'species'
   | 'conflict'
   | 'menu';
-
-const ZOOM = 0.95;
 
 export class Game {
   canvas: HTMLCanvasElement;
@@ -86,6 +107,14 @@ export class Game {
   cam = { x: 0, y: 0 };
   time = 0;
   hint = 'WASD Move | [E] Interact | [C] Character';
+  assets: GameAssets | null = null;
+  assetsReady = false;
+  pickups: PickupOrb[] = [];
+  projectiles: FxProjectile[] = [];
+  slashes: FxSlash[] = [];
+  attackLunge = 0;
+  queuedAim: { x: number; y: number } | null = null;
+  queuedAttack = false;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -103,6 +132,10 @@ export class Game {
     }
     this.resize();
     window.addEventListener('resize', () => this.resize());
+    void loadGameAssets().then((a) => {
+      this.assets = a;
+      this.assetsReady = true;
+    });
   }
 
   resize(): void {
@@ -111,7 +144,12 @@ export class Game {
     this.canvas.width = w;
     this.canvas.height = h;
     this.cam.x = w / 2;
-    this.cam.y = h / 3;
+    this.cam.y = h / 2;
+  }
+
+  screenToWorld(sx: number, sy: number): { x: number; y: number } {
+    const layout = this.scene === 'wilds' ? WILDS_PAINTED_LAYOUT : INN_PAINTED_LAYOUT;
+    return paintedToWorld(sx, sy, layout);
   }
 
   initCreate(): void {
@@ -241,8 +279,8 @@ export class Game {
     const move = this.input.movement;
     this.innPlayerPos.x += move.x * 3.5 * dt;
     this.innPlayerPos.y += move.y * 3.5 * dt;
-    this.innPlayerPos.x = Math.max(1, Math.min(18, this.innPlayerPos.x));
-    this.innPlayerPos.y = Math.max(1, Math.min(16, this.innPlayerPos.y));
+    this.innPlayerPos.x = Math.max(2.5, Math.min(17.5, this.innPlayerPos.x));
+    this.innPlayerPos.y = Math.max(4, Math.min(13.5, this.innPlayerPos.y));
 
     if (this.input.consumePress('e')) {
       const hit = INN_INTERACTABLES.find(
@@ -347,7 +385,19 @@ export class Game {
   }
 
   updateWilds(dt: number): void {
-    if (this.input.consumePress(' ')) this.paused = !this.paused;
+    if (this.input.consumePress(' ')) {
+      if (this.paused && this.queuedAttack) {
+        this.fireQueuedAttack();
+      }
+      this.paused = !this.paused;
+    }
+    if (this.paused) {
+      const aim = this.screenToWorld(this.input.mouseX, this.input.mouseY);
+      this.queuedAim = aim;
+      if (this.input.mouseDown || this.input.consumePress('q')) {
+        this.queuedAttack = true;
+      }
+    }
     for (let i = 1; i <= 4; i++) {
       if (this.input.consumePress(String(i))) this.activePartyIndex = Math.min(i - 1, this.getPartyCharacters().length - 1);
     }
@@ -359,7 +409,7 @@ export class Game {
     if (activeEnt) {
       this.wildsPlayerPos = { ...activeEnt.pos };
     }
-    const aim = screenToWorld(this.input.mouseX, this.input.mouseY, this.cam, ZOOM);
+    const aim = this.screenToWorld(this.input.mouseX, this.input.mouseY);
     const move = this.input.movement;
     updateCombat(
       this.entities,
@@ -378,9 +428,20 @@ export class Game {
     );
 
     // Pickups
-    const dead = this.entities.filter((x) => x.isEnemy && x.hp <= 0).length;
-    if (dead > 0) this.runLoot += dead;
+    const deadEnemies = this.entities.filter((x) => x.isEnemy && x.hp <= 0);
+    for (const d of deadEnemies) {
+      this.runLoot += 1;
+      this.pickups.push({
+        pos: { ...d.pos },
+        kind: d.maxHp > 100 ? 'loot' : Math.random() > 0.5 ? 'mana' : 'stamina',
+        t: Math.random() * 10,
+        amount: 8,
+      });
+    }
     this.entities = this.entities.filter((e) => !e.isEnemy || e.hp > 0);
+    this.updatePickups(dt);
+    this.updateFx(dt);
+    this.clampWildsMovement();
 
     const far = this.wildsMap.clearings.find((c) => c.id === 'c2');
     if (far && Math.hypot(this.wildsPlayerPos.x - far.center.x, this.wildsPlayerPos.y - far.center.y) < 3) {
@@ -458,7 +519,7 @@ export class Game {
       width: this.canvas.width,
       height: this.canvas.height,
       player: this.player,
-      party: this.companions.filter((c) => this.partyIds.includes(c.id)),
+      party: this.getPartyCharacters() as Companion[],
       activeIndex: this.activePartyIndex,
       entities: this.entities,
       quests: this.quests,
@@ -468,7 +529,76 @@ export class Game {
       showCharacter: this.showCharacter,
       mouseX: this.input.mouseX,
       mouseY: this.input.mouseY,
+      assets: this.assets ?? getGameAssets(),
+      queuedAttack: this.queuedAttack,
+      queuedAim: this.queuedAim,
+      dialogueAnchor:
+        this.overlay === 'conflict' && this.scene === 'wilds'
+          ? worldToPainted({ x: 14, y: 10 }, WILDS_PAINTED_LAYOUT)
+          : null,
     };
+  }
+
+  fireQueuedAttack(): void {
+    const party = this.getPartyCharacters();
+    const active = party[this.activePartyIndex] ?? this.player;
+    const activeEnt = this.entities.find((e) => e.id === active.id);
+    if (activeEnt && this.queuedAim) {
+      activeEnt.facing = Math.atan2(
+        this.queuedAim.y - activeEnt.pos.y,
+        this.queuedAim.x - activeEnt.pos.x,
+      );
+      this.attackLunge = 1;
+      this.slashes.push({
+        pos: { ...activeEnt.pos },
+        angle: activeEnt.facing,
+        life: 0.25,
+        color: '#e4c068',
+      });
+    }
+    this.queuedAttack = false;
+  }
+
+  updatePickups(dt: number): void {
+    const party = this.getPartyCharacters();
+    const active = this.entities.find((e) => e.id === (party[this.activePartyIndex]?.id ?? 'player'));
+    if (!active) return;
+    this.pickups = this.pickups.filter((o) => {
+      if (Math.hypot(o.pos.x - active.pos.x, o.pos.y - active.pos.y) < 1.3) {
+        if (o.kind === 'mana') active.mana = Math.min(active.maxMana, active.mana + o.amount);
+        else if (o.kind === 'stamina') active.mana = Math.min(active.maxMana, active.mana + o.amount * 0.5);
+        return false;
+      }
+      o.t += dt;
+      return true;
+    });
+  }
+
+  updateFx(dt: number): void {
+    this.projectiles = this.projectiles.filter((p) => {
+      p.pos.x += p.vel.x * dt;
+      p.pos.y += p.vel.y * dt;
+      p.life -= dt;
+      return p.life > 0;
+    });
+    this.slashes = this.slashes.filter((s) => {
+      s.life -= dt;
+      return s.life > 0;
+    });
+    if (this.attackLunge > 0) this.attackLunge = Math.max(0, this.attackLunge - dt * 3.5);
+  }
+
+  clampWildsMovement(): void {
+    const hub = { x: 9, y: 9 };
+    for (const e of this.entities.filter((en) => !en.isEnemy)) {
+      const dx = e.pos.x - hub.x;
+      const dy = e.pos.y - hub.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 5.8) {
+        e.pos.x = hub.x + (dx / d) * 5.8;
+        e.pos.y = hub.y + (dy / d) * 5.8;
+      }
+    }
   }
 
   renderCreate(): void {
@@ -489,70 +619,115 @@ export class Game {
     ctx.fillText(`Points left: ${this.createPointsLeft} — press 1-6 to add to stats`, 640, 310);
     ctx.fillText('Enter to begin at Abobatheosis Inn', 640, 580);
     // Preview sprite
-    const fake = characterToEntity(
-      createPlayer('Preview', this.createSpecies, this.createPalette, this.createAlloc),
-      { x: 0, y: 0 },
-    );
-    drawPainterlyCharacter(ctx, fake, { x: 640, y: 420 }, 1.5, this.createPalette, []);
+    const assets = this.assets ?? getGameAssets();
+    if (assets) {
+      const fake = characterToEntity(
+        createPlayer('Preview', this.createSpecies, this.createPalette, this.createAlloc),
+        { x: 9, y: 9 },
+      );
+      drawSpriteEntity(ctx, fake, assets, INN_PAINTED_LAYOUT, [], this.time);
+    }
   }
 
   renderInn(): void {
     const ctx = this.ctx;
-    this.chaosHue += 0.002;
-    for (let gy = 0; gy < 18; gy++) {
-      for (let gx = 0; gx < 20; gx++) {
-        const { fill } = innTileColor(gx, gy);
-        drawIsoTile(ctx, gx, gy, this.cam, ZOOM, fill, '#2a1810');
-      }
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    const assets = this.assets ?? getGameAssets();
+    if (!assets) {
+      ctx.fillStyle = '#2c1d14';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#f3e6cb';
+      ctx.font = '18px Cinzel, Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Loading painterly art…', w / 2, h / 2);
+      return;
     }
-    drawGlowingPortal(ctx, INN_INTERACTABLES[0]!.pos, this.cam, ZOOM, this.time);
+    drawFullBleedEnv(ctx, assets.envInnHub, w, h, this.time);
+    drawPortalParticles(ctx, worldToPainted(INN_INTERACTABLES[0]!.pos, INN_PAINTED_LAYOUT), this.time);
     for (const z of INN_INTERACTABLES) {
-      const p = worldToScreen(z.pos, this.cam, ZOOM);
-      if (z.zone === 'dance') {
-        ctx.fillStyle = 'rgba(150,80,200,0.35)';
-        ctx.beginPath();
-        ctx.ellipse(p.x, p.y, 40, 20, 0, 0, Math.PI * 2);
-        ctx.fill();
+      const near =
+        Math.hypot(z.pos.x - this.innPlayerPos.x, z.pos.y - this.innPlayerPos.y) <
+        z.radius + 0.6;
+      const highlight = [
+        'portal',
+        'species_machine',
+        'merchant_gear',
+        'recruit',
+        'arena',
+        'quest_board',
+      ].includes(z.zone);
+      if (highlight || near) {
+        drawInnFloorRing(ctx, z.pos, INN_PAINTED_LAYOUT, this.time, near ? z.label : undefined);
       }
     }
     const fakePlayer = characterToEntity(this.player, this.innPlayerPos);
-    fakePlayer.name = this.player.name;
-    drawPainterlyCharacter(ctx, fakePlayer, this.cam, ZOOM, this.player.palette, this.player.mutationIds);
+    drawSpriteEntity(
+      ctx,
+      fakePlayer,
+      assets,
+      INN_PAINTED_LAYOUT,
+      this.player.mutationIds,
+      this.time,
+    );
     drawInnHud(ctx, { ...this.hudBase(), party: this.companions, hint: this.hint });
   }
 
   renderWilds(): void {
     const ctx = this.ctx;
-    for (let gy = 0; gy < 24; gy++) {
-      for (let gx = 0; gx < 28; gx++) {
-        const fill = wildsGroundColor(gx, gy, this.time);
-        drawIsoTile(ctx, gx, gy, this.cam, ZOOM, fill, '#1a2838');
-      }
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    const assets = this.assets ?? getGameAssets();
+    if (!assets) {
+      ctx.fillStyle = '#1a2838';
+      ctx.fillRect(0, 0, w, h);
+      return;
     }
-    // Mushrooms
-    for (let i = 0; i < 12; i++) {
-      const mx = 5 + (i % 4) * 5;
-      const my = 4 + Math.floor(i / 4) * 6;
-      const p = worldToScreen({ x: mx, y: my }, this.cam, ZOOM);
-      ctx.fillStyle = i % 2 ? '#7b5cff' : '#3dd6ff';
-      ctx.beginPath();
-      ctx.ellipse(p.x, p.y - 20, 18, 12, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#e8d4f8';
-      ctx.fillRect(p.x - 4, p.y - 12, 8, 16);
-    }
+    drawFullBleedEnv(ctx, assets.envWildsClearing, w, h, 0);
+    drawWildsAmbience(ctx, w, h, this.time);
     if (this.explorationDone) {
-      drawGlowingPortal(ctx, { x: 8, y: 8 }, this.cam, ZOOM, this.time);
+      drawReturnPortalRing(ctx, { x: 8, y: 8 }, WILDS_PAINTED_LAYOUT, this.time);
     }
-    const sorted = [...this.entities].sort((a, b) => a.pos.x + a.pos.y - (b.pos.x + b.pos.y));
+    drawPickups(ctx, this.pickups, WILDS_PAINTED_LAYOUT, this.time);
+    drawProjectiles(ctx, this.projectiles, WILDS_PAINTED_LAYOUT);
+    drawSlashArcs(ctx, this.slashes, WILDS_PAINTED_LAYOUT);
+
+    const sorted = [...this.entities].sort(
+      (a, b) => paintedDepthKey(a.pos) - paintedDepthKey(b.pos),
+    );
     for (const e of sorted) {
-      const pal = e.id === 'player' ? this.player.palette : 1;
       const muts =
         e.id === 'player'
           ? this.player.mutationIds
-          : this.companions.find((c) => c.id === e.id)?.mutationIds ?? [];
-      drawPainterlyCharacter(ctx, e, this.cam, ZOOM, pal, muts);
+          : (this.companions.find((c) => c.id === e.id)?.mutationIds ?? []);
+      const lunge = e.id === this.getPartyCharacters()[this.activePartyIndex]?.id ? this.attackLunge : 0;
+      drawSpriteEntity(ctx, e, assets, WILDS_PAINTED_LAYOUT, muts, this.time, lunge);
     }
+    for (const e of this.entities) {
+      if (e.windup) {
+        drawWindupTelegraph(ctx, e, WILDS_PAINTED_LAYOUT, this.time, this.paused);
+      }
+    }
+
+    if (this.paused) {
+      const party = this.getPartyCharacters();
+      const active = party[this.activePartyIndex] ?? this.player;
+      const activeEnt = this.entities.find((en) => en.id === active.id);
+      const from = activeEnt
+        ? worldToPainted(activeEnt.pos, WILDS_PAINTED_LAYOUT)
+        : { x: w / 2, y: h / 2 };
+      drawPauseCanvasFx(
+        ctx,
+        from.x,
+        from.y - 50,
+        this.input.mouseX,
+        this.input.mouseY,
+        this.queuedAim,
+        WILDS_PAINTED_LAYOUT,
+        this.queuedAttack,
+      );
+    }
+
     drawCombatHud(ctx, this.hudBase());
   }
 
@@ -619,22 +794,7 @@ export class Game {
       });
     }
     if (this.overlay === 'conflict') {
-      drawParchmentPanel(ctx, w / 2 - 320, h - 220, 640, 200);
-      ctx.fillStyle = '#f4d58d';
-      ctx.font = 'bold 18px Cinzel';
-      ctx.textAlign = 'center';
-      ctx.fillText('Personal Conflict: The Stolen Recipe', w / 2, h - 190);
-      ctx.font = '14px "Source Serif 4"';
-      ctx.fillStyle = '#eee';
-      ctx.fillText('How do you want to settle this?', w / 2, h - 165);
-      const opts = [
-        '1. Fight',
-        '2. Talk [Persuasion 12]',
-        '3. Talk [Mutation: Fire-Touched]',
-        '4. Bribe [50 Gold]',
-        '5. Talk [Relationship: Friend]',
-      ];
-      opts.forEach((o, i) => ctx.fillText(o, w / 2, h - 140 + i * 22));
+      drawConflictOverlay(ctx, this.hudBase());
     }
     if (this.overlay === 'merchant_gear') {
       drawParchmentPanel(ctx, w / 2 - 220, h / 2 - 120, 440, 200);
@@ -648,12 +808,22 @@ export class Game {
 
   /** Used by scripts/capture-screenshots.mjs */
   bootstrapDemoSave(): void {
-    this.player = createPlayer('Prism Jinx', 'rainbow_goblin', 0, {
-      health: 4,
-      mana: 3,
-      magic: 5,
-      charm: 4,
+    this.player = createPlayer('Rainbow Goblin', 'rainbow_goblin', 0, {
+      health: 8,
+      mana: 6,
+      strength: 6,
+      magic: 8,
+      charm: 5,
     });
+    this.player.name = 'Rainbow Goblin';
+    this.player.mutationIds = [
+      'partially_chocolate',
+      'fire_touched',
+      'extra_arm',
+      'crystal_arm',
+      'rabbit_legs',
+    ];
+    this.player.stats.charm = 11;
     this.companions = INN_NPCS.map((n) =>
       createNpcCompanion(n.id, n.name, n.species, this.player.level),
     );
@@ -682,6 +852,7 @@ export class Game {
     this.innPlayerPos = { x: 9, y: 9 };
     this.overlay = null;
     this.showCharacter = false;
+    this.hint = '';
   }
 
   screenshotWildsCombat(): void {
@@ -689,9 +860,27 @@ export class Game {
     this.startWilds();
     this.runTimer = 8 * 60 + 42;
     this.runLoot = 12;
-    this.paused = false;
+    this.wildsPlayerPos = { x: 9, y: 9 };
+    for (const e of this.entities) {
+      if (e.id === 'player') e.pos = { x: 8.5, y: 9 };
+      if (e.id === 'npc_ember') e.pos = { x: 7.8, y: 9.4 };
+      if (e.id === 'npc_boulder') e.pos = { x: 8.2, y: 10.2 };
+    }
+    let i = 0;
+    for (const e of this.entities.filter((en) => en.isEnemy)) {
+      e.pos = { x: 10.5 + i * 0.6, y: 8.5 + (i % 2) * 0.8 };
+      i++;
+    }
     const boss = this.entities.find((e) => e.name === 'Wild Beholder');
-    if (boss) boss.windup = { timer: 0.8, max: 1.4, radius: 2.5 };
+    if (boss) {
+      boss.pos = { x: 11.2, y: 7.8 };
+      boss.windup = { timer: 0.85, max: 1.4, radius: 2.5 };
+    }
+    this.paused = true;
+    this.queuedAttack = true;
+    this.queuedAim = { x: 11, y: 8 };
+    this.input.mouseX = 720;
+    this.input.mouseY = 380;
   }
 
   screenshotCharacterPanel(): void {

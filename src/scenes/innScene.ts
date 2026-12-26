@@ -19,17 +19,18 @@ export interface InnInteractable {
   label: string;
 }
 
+/** Positions tuned for the painted inn hub (1280×720). */
 export const INN_INTERACTABLES: InnInteractable[] = [
-  { zone: 'portal', pos: { x: 2, y: 4 }, radius: 1.2, label: '[E] Enter Surreal Magical Wilds' },
-  { zone: 'quest_board', pos: { x: 14, y: 3 }, radius: 1.5, label: '[E] Quest Board' },
-  { zone: 'species_machine', pos: { x: 8, y: 2 }, radius: 1.2, label: '[E] Species-Change Machine' },
-  { zone: 'merchant_gear', pos: { x: 12, y: 8 }, radius: 1.2, label: '[E] Merchant — Gear & Consumables' },
-  { zone: 'merchant_parts', pos: { x: 10, y: 10 }, radius: 1.2, label: '[E] Merchant — Parts & Gems' },
-  { zone: 'arena', pos: { x: 3, y: 12 }, radius: 1.8, label: '[E] Arena & Training Hall' },
-  { zone: 'recruit', pos: { x: 15, y: 12 }, radius: 2, label: '[E] Talk to Adventurers' },
-  { zone: 'bar', pos: { x: 16, y: 7 }, radius: 1.2, label: '[E] Bar' },
-  { zone: 'dance', pos: { x: 9, y: 9 }, radius: 1.5, label: 'Dance Floor' },
-  { zone: 'rest', pos: { x: 17, y: 14 }, radius: 1, label: '[E] Rest (heal)' },
+  { zone: 'portal', pos: { x: 3.8, y: 5.2 }, radius: 1.4, label: 'Portal' },
+  { zone: 'species_machine', pos: { x: 6.8, y: 4.8 }, radius: 1.2, label: 'Species Machine' },
+  { zone: 'merchant_gear', pos: { x: 11.2, y: 6.2 }, radius: 1.3, label: 'Merchants' },
+  { zone: 'merchant_parts', pos: { x: 10.2, y: 7.5 }, radius: 1.2, label: 'Parts' },
+  { zone: 'quest_board', pos: { x: 13.2, y: 5.4 }, radius: 1.4, label: 'Quest Board' },
+  { zone: 'arena', pos: { x: 3.2, y: 11.2 }, radius: 1.8, label: 'Sparring Ring' },
+  { zone: 'recruit', pos: { x: 15.2, y: 10.8 }, radius: 2, label: 'Companions' },
+  { zone: 'bar', pos: { x: 16.2, y: 7.2 }, radius: 1.2, label: 'Bar' },
+  { zone: 'dance', pos: { x: 9.2, y: 9.5 }, radius: 1.6, label: 'Dance Floor' },
+  { zone: 'rest', pos: { x: 16.5, y: 12.8 }, radius: 1.1, label: 'Rest' },
 ];
 
 export function innTileColor(gx: number, gy: number): { fill: string; accent?: string } {
