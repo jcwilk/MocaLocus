@@ -36,8 +36,10 @@ import {
   type HudContext,
 } from '../render/hud.ts';
 import {
-  innCameraPixelOffset,
-  innWorldPaintExtents,
+  applyInnCameraTransform,
+  innHubScreenDeltaForWorldPoint,
+  innLayoutForView,
+  innWorldHallBounds,
   INN_PAINTED_LAYOUT,
   paintedDepthKey,
   paintedToWorld,
@@ -49,8 +51,9 @@ import {
   drawFullBleedEnv,
   drawInnDanceFloorLabel,
   drawInnViewportVignette,
-  drawInnFloorRing,
-  drawInnScrollingHall,
+  drawInnStationLabelScreen,
+  drawInnFloorRingWorld,
+  drawInnHubBackgroundWorld,
   drawPauseCanvasFx,
   drawPickups,
   drawPortalParticles,
@@ -59,7 +62,9 @@ import {
   drawSlashArcs,
   drawSpriteEntity,
   drawTapRipples,
+  drawSpriteEntityWorld,
   drawWalkDestinationMarker,
+  drawWalkDestinationMarkerWorld,
   drawWildsAmbience,
   drawWindupTelegraph,
   type TapRippleFx,
@@ -185,8 +190,7 @@ export class Game {
     if (this.scene === 'wilds') {
       return paintedToWorld(sx, sy, this.wildsLayout());
     }
-    const camPx = innCameraPixelOffset(this.innCam, this.viewW, this.viewH);
-    return paintedToWorld(sx + camPx.x, sy + camPx.y, INN_PAINTED_LAYOUT);
+    return paintedToWorld(sx, sy, innLayoutForView(this.innCam, this.viewW, this.viewH));
   }
 
   addTapRipple(sx: number, sy: number): void {
@@ -1025,35 +1029,41 @@ export class Game {
       ctx.fillText('Loading painterly art…', w / 2, h / 2);
       return;
     }
-    const camPx = innCameraPixelOffset(this.innCam, w, h);
-    const hall = innWorldPaintExtents();
+    const hall = innWorldHallBounds();
     ctx.save();
-    ctx.translate(-camPx.x, -camPx.y);
-    drawInnScrollingHall(ctx, assets.envInnHub, hall, this.time);
-    drawInnDanceFloorLabel(ctx, INN_PAINTED_LAYOUT);
+    const layout = applyInnCameraTransform(ctx, this.innCam, w, h);
+    const ppu = layout.pixelsPerUnit;
+    drawInnHubBackgroundWorld(ctx, assets.envInnHub, ppu, hall, this.time);
+    for (const z of INN_INTERACTABLES) {
+      drawInnFloorRingWorld(ctx, z.pos, ppu, this.time);
+    }
+    const fakePlayer = characterToEntity(this.player, this.innPlayerPos);
+    drawSpriteEntityWorld(
+      ctx,
+      fakePlayer,
+      assets,
+      ppu,
+      this.player.mutationIds,
+      this.time,
+    );
+    if (this.walkTarget) {
+      drawWalkDestinationMarkerWorld(ctx, this.walkTarget, ppu, this.time);
+    }
+    ctx.restore();
+
+    drawInnDanceFloorLabel(ctx, layout);
     const portal = INN_INTERACTABLES.find((z) => z.zone === 'portal');
     if (portal) {
-      drawPortalParticles(ctx, worldToPainted(portal.pos, INN_PAINTED_LAYOUT), this.time);
+      drawPortalParticles(ctx, worldToPainted(portal.pos, layout), this.time);
     }
     for (const z of INN_INTERACTABLES) {
       const near =
         Math.hypot(z.pos.x - this.innPlayerPos.x, z.pos.y - this.innPlayerPos.y) <
         z.radius + 0.6;
-      drawInnFloorRing(ctx, z.pos, INN_PAINTED_LAYOUT, this.time, near ? z.label : undefined);
+      if (near && z.label) {
+        drawInnStationLabelScreen(ctx, z.pos, layout, z.label);
+      }
     }
-    const fakePlayer = characterToEntity(this.player, this.innPlayerPos);
-    drawSpriteEntity(
-      ctx,
-      fakePlayer,
-      assets,
-      INN_PAINTED_LAYOUT,
-      this.player.mutationIds,
-      this.time,
-    );
-    if (this.walkTarget) {
-      drawWalkDestinationMarker(ctx, this.walkTarget, INN_PAINTED_LAYOUT, this.time);
-    }
-    ctx.restore();
     drawTapRipples(ctx, this.tapRipples);
     drawInnViewportVignette(ctx, w, h);
     const partyForBar = this.getPartyCharacters().slice(1) as Companion[];
@@ -1320,5 +1330,27 @@ export class Game {
     this.overlay = null;
     this.innPlayerPos = { x: 22, y: 14 };
     this.innCam = { x: 22, y: 12 };
+  }
+
+  /**
+   * Max screen-space drift (px) between dance floor and quest-board ring across two camera poses.
+   * Must be 0 when background and rings share one world transform.
+   */
+  hubMarkerRelativeDriftPx(camA: Vec2, camB: Vec2): number {
+    const rel = (cam: Vec2) => {
+      const layout = innLayoutForView(cam, this.viewW, this.viewH);
+      const dc = worldToPainted(INN_HALL.danceCenter, layout);
+      const quest = INN_INTERACTABLES.find((z) => z.zone === 'quest_board');
+      const qp = quest ? worldToPainted(quest.pos, layout) : dc;
+      return { x: dc.x - qp.x, y: dc.y - qp.y };
+    };
+    const a = rel(camA);
+    const b = rel(camB);
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  /** Screen delta for a world anchor when the camera moves (for parallax lock tests). */
+  hubWorldScreenDelta(world: Vec2, camA: Vec2, camB: Vec2): Vec2 {
+    return innHubScreenDeltaForWorldPoint(world, camA, camB, this.viewW, this.viewH);
   }
 }

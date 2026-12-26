@@ -3,7 +3,6 @@ import type { GameAssets } from './assets.ts';
 import { INN_HALL } from '../scenes/innScene.ts';
 import {
   type InnWorldPaint,
-  INN_PAINTED_LAYOUT,
   type PaintedLayout,
   worldToPainted,
 } from './sceneSpace.ts';
@@ -107,33 +106,95 @@ export function drawPortalParticles(
   ctx.restore();
 }
 
-export function drawInnFloorRing(
+/** Station ring in inn world space (with applyInnCameraTransform). */
+export function drawInnFloorRingWorld(
+  ctx: CanvasRenderingContext2D,
+  pos: Vec2,
+  pixelsPerUnit: number,
+  t: number,
+): void {
+  const pulse = 1 + Math.sin(t * 4 + pos.x) * 0.06;
+  const rx = (34 * pulse) / pixelsPerUnit;
+  const ry = (14 * pulse) / pixelsPerUnit;
+  const line = 2.5 / pixelsPerUnit;
+  ctx.save();
+  ctx.strokeStyle = `rgba(228, 192, 104, ${0.55 + Math.sin(t * 3) * 0.15})`;
+  ctx.lineWidth = line;
+  ctx.beginPath();
+  ctx.ellipse(pos.x, pos.y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function drawInnStationLabelScreen(
   ctx: CanvasRenderingContext2D,
   pos: Vec2,
   layout: PaintedLayout,
-  t: number,
-  label?: string,
+  label: string,
 ): void {
   const p = worldToPainted(pos, layout);
-  const pulse = 1 + Math.sin(t * 4 + pos.x) * 0.06;
   ctx.save();
-  ctx.strokeStyle = `rgba(228, 192, 104, ${0.55 + Math.sin(t * 3) * 0.15})`;
-  ctx.lineWidth = 2.5;
+  ctx.fillStyle = 'rgba(44, 29, 20, 0.82)';
+  ctx.strokeStyle = '#c89b3c';
+  ctx.lineWidth = 1;
+  const tw = ctx.measureText(label).width + 12;
+  ctx.fillRect(p.x - tw / 2, p.y - 42, tw, 18);
+  ctx.strokeRect(p.x - tw / 2, p.y - 42, tw, 18);
+  ctx.fillStyle = '#f3e6cb';
+  ctx.font = '11px Cinzel, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, p.x, p.y - 28);
+  ctx.restore();
+}
+
+/** Sprite in inn world space (applyInnCameraTransform must be active). */
+export function drawSpriteEntityWorld(
+  ctx: CanvasRenderingContext2D,
+  e: Entity,
+  assets: GameAssets,
+  pixelsPerUnit: number,
+  mutations: string[],
+  time: number,
+  attackLunge = 0,
+): void {
+  const img = spriteForEntity(assets, e);
+  const isBoss = e.isEnemy && e.maxHp > 100;
+  const showMutFx = e.isPlayer || e.id === 'player';
+  let baseHpx = isBoss ? 120 : 88;
+  if (showMutFx) baseHpx *= mutationSizeScale(mutations);
+  const h = baseHpx / pixelsPerUnit;
+  const w = (img.width / img.height) * h;
+  const bob = e.isEnemy ? (Math.sin(time * 4 + e.pos.x) * 2) / pixelsPerUnit : (Math.sin(time * 5 + e.pos.y) * 3) / pixelsPerUnit;
+  const flip = Math.cos(e.facing) < 0 ? -1 : 1;
+  const lunge = (attackLunge * 12 * flip) / pixelsPerUnit;
+
+  drawContactShadowWorld(ctx, e.pos.x + lunge * 0.3, e.pos.y, w * 0.55, (isBoss ? 16 : 11) / pixelsPerUnit);
+
+  ctx.save();
+  ctx.translate(e.pos.x + lunge, e.pos.y + bob);
+  if (isBoss) drawBossAura(ctx, time);
+  if (e.invuln > 0) ctx.globalAlpha = 0.55 + Math.sin(time * 24) * 0.25;
+  const strongest = showMutFx ? pickStrongestMutation(mutations) : null;
+  if (strongest) drawStrongestMutationGlow(ctx, strongest, time, w * pixelsPerUnit, h * pixelsPerUnit);
+  ctx.scale(flip, 1);
+  if (strongest) ctx.filter = mutationColorFilter(strongest, time);
+  ctx.drawImage(img, -w / 2, -h, w, h);
+  ctx.filter = 'none';
+  ctx.restore();
+}
+
+function drawContactShadowWorld(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): void {
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.beginPath();
-  ctx.ellipse(p.x, p.y, 34 * pulse, 14 * pulse, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  if (label) {
-    ctx.fillStyle = 'rgba(44, 29, 20, 0.82)';
-    ctx.strokeStyle = '#c89b3c';
-    ctx.lineWidth = 1;
-    const tw = ctx.measureText(label).width + 12;
-    ctx.fillRect(p.x - tw / 2, p.y - 42, tw, 18);
-    ctx.strokeRect(p.x - tw / 2, p.y - 42, tw, 18);
-    ctx.fillStyle = '#f3e6cb';
-    ctx.font = '11px Cinzel, Georgia, serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(label, p.x, p.y - 28);
-  }
+  ctx.ellipse(x, y, w, h / 4, 0, 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 }
 
@@ -482,73 +543,33 @@ export function drawPainterlyCharacter(): void {}
 
 export function drawGlowingPortal(): void {}
 
-/** Scrolling inn hall — world paint space inside a single camera translate (DR-111, DR-112). */
-export function drawInnScrollingHall(
+/**
+ * Painted inn hub background in world space (ctx must have applyInnCameraTransform active).
+ * Image is pinned so INN_HALL.danceCenter sits at the artwork center — same frame as station rings.
+ */
+export function drawInnHubBackgroundWorld(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement | null,
-  hall: InnWorldPaint,
+  pixelsPerUnit: number,
+  hall: Pick<InnWorldPaint, 'minX' | 'minY' | 'width' | 'height'>,
   t: number,
 ): void {
+  const pad = 4;
   ctx.fillStyle = '#1a1008';
-  ctx.fillRect(hall.minX, hall.minY, hall.width, hall.height);
-  const center = worldToPainted(INN_HALL.danceCenter, INN_PAINTED_LAYOUT);
+  ctx.fillRect(hall.minX - pad, hall.minY - pad, hall.width + pad * 2, hall.height + pad * 2);
   if (img) {
     ctx.save();
     if (t > 0) {
       ctx.globalAlpha = 0.97 + Math.sin(t * 7) * 0.02;
       ctx.filter = `brightness(${1 + Math.sin(t * 5.3) * 0.04})`;
     }
-    const imgW = Math.max(hall.width, 1920);
-    const imgH = Math.max(hall.height, 1080);
-    ctx.drawImage(img, center.x - imgW / 2, center.y - imgH / 2, imgW, imgH);
+    const worldW = img.naturalWidth / pixelsPerUnit;
+    const worldH = img.naturalHeight / pixelsPerUnit;
+    const ox = INN_HALL.danceCenter.x - worldW / 2;
+    const oy = INN_HALL.danceCenter.y - worldH / 2;
+    ctx.drawImage(img, ox, oy, worldW, worldH);
     ctx.restore();
   }
-  const grad = ctx.createLinearGradient(0, hall.minY, 0, hall.maxY);
-  grad.addColorStop(0, 'rgba(30, 18, 12, 0.55)');
-  grad.addColorStop(0.35, 'rgba(44, 29, 20, 0.12)');
-  grad.addColorStop(1, 'rgba(10, 6, 4, 0.72)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(hall.minX, hall.minY, hall.width, hall.height);
-
-  const dc = center;
-  ctx.save();
-  ctx.translate(dc.x, dc.y);
-  const floorG = ctx.createRadialGradient(0, 0, 8, 0, 0, 120);
-  floorG.addColorStop(0, '#5a3a28');
-  floorG.addColorStop(0.45, '#4a3020');
-  floorG.addColorStop(1, 'rgba(44, 32, 24, 0)');
-  ctx.fillStyle = floorG;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 110, 48, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(200, 155, 60, 0.65)';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 95, 42, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(228, 192, 104, 0.35)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 72, 32, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2 + t * 0.15;
-    const lx = Math.cos(a) * 88;
-    const ly = Math.sin(a) * 38 - 4;
-    const flick = 0.7 + Math.sin(t * 5 + i) * 0.3;
-    ctx.fillStyle = `rgba(255, 180, 80, ${0.45 * flick})`;
-    ctx.beginPath();
-    ctx.arc(lx, ly, 4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  for (let d = 0; d < 5; d++) {
-    const da = t * 0.8 + d * 1.25;
-    ctx.fillStyle = `rgba(240, 220, 180, ${0.35 + Math.sin(da) * 0.15})`;
-    ctx.beginPath();
-    ctx.arc(Math.cos(da) * 22, Math.sin(da * 1.1) * 10 - 6, 3, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
 }
 
 /** Screen-space vignette after the world pass. */
@@ -606,6 +627,25 @@ export function drawTapRipples(ctx: CanvasRenderingContext2D, ripples: TapRipple
   }
 }
 
+export function drawWalkDestinationMarkerWorld(
+  ctx: CanvasRenderingContext2D,
+  world: Vec2,
+  pixelsPerUnit: number,
+  t: number,
+): void {
+  const pulse = 0.85 + Math.sin(t * 6) * 0.15;
+  const r = (14 * pulse) / pixelsPerUnit;
+  ctx.save();
+  ctx.strokeStyle = `rgba(255, 200, 120, ${0.75 * pulse})`;
+  ctx.fillStyle = 'rgba(255, 160, 80, 0.22)';
+  ctx.lineWidth = 2 / pixelsPerUnit;
+  ctx.beginPath();
+  ctx.arc(world.x, world.y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
 export function drawWalkDestinationMarker(
   ctx: CanvasRenderingContext2D,
   world: Vec2,
@@ -613,15 +653,13 @@ export function drawWalkDestinationMarker(
   t: number,
 ): void {
   const p = worldToPainted(world, layout);
-  const sx = p.x;
-  const sy = p.y;
   const pulse = 0.85 + Math.sin(t * 6) * 0.15;
   ctx.save();
   ctx.strokeStyle = `rgba(255, 200, 120, ${0.75 * pulse})`;
   ctx.fillStyle = 'rgba(255, 160, 80, 0.22)';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.arc(sx, sy, 14 * pulse, 0, Math.PI * 2);
+  ctx.arc(p.x, p.y, 14 * pulse, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
   ctx.restore();

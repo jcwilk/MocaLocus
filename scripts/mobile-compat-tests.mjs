@@ -83,6 +83,47 @@ async function main() {
       path: path.join(artifactsDir, 'v033-test-desktop-1280x720.png'),
       type: 'png',
     });
+
+    await page.evaluate(() => {
+      const g = window.__MOCALOCUS__;
+      g.bootstrapDemoSave();
+      g.scene = 'inn';
+      g.overlay = null;
+    });
+    const hubCams = [
+      { x: 22, y: 12, file: 'v033-hub-start-1280x720.png' },
+      { x: 14, y: 12, file: 'v033-hub-walked-west-1280x720.png' },
+      { x: 32, y: 12, file: 'v033-hub-walked-east-1280x720.png' },
+    ];
+    for (const cam of hubCams) {
+      await page.evaluate((c) => {
+        const g = window.__MOCALOCUS__;
+        g.innCam = { x: c.x, y: c.y };
+        g.innPlayerPos = { x: c.x, y: 12 };
+        g.render();
+      }, cam);
+      await page.screenshot({ path: path.join(artifactsDir, cam.file), type: 'png' });
+    }
+    const hubLock = await page.evaluate(() => {
+      const g = window.__MOCALOCUS__;
+      const west = { x: 14, y: 12 };
+      const east = { x: 32, y: 12 };
+      const start = { x: 22, y: 12 };
+      const driftWE = g.hubMarkerRelativeDriftPx(west, east);
+      const driftStartEast = g.hubMarkerRelativeDriftPx(start, east);
+      const dcDelta = g.hubWorldScreenDelta({ x: 22, y: 12 }, west, east);
+      const expectedDx = -(east.x - west.x) * 44;
+      return { driftWE, driftStartEast, dcDelta, expectedDx };
+    });
+    if (hubLock.driftWE > 0.001 || hubLock.driftStartEast > 0.001) {
+      console.error('Inn hub ring/background relative drift detected (px)', hubLock);
+      failed = true;
+    }
+    if (Math.abs(hubLock.dcDelta.x - hubLock.expectedDx) > 0.01) {
+      console.error('Dance-floor screen delta does not match scaled world offset', hubLock);
+      failed = true;
+    }
+
     assertClean('desktop', consoleErrors, pageErrors);
     await context.close();
   }

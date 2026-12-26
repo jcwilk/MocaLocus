@@ -18,10 +18,48 @@ export const INN_PAINTED_LAYOUT: PaintedLayout = {
 
 /** Camera-follow layout: anchor tracks smoothed hall camera (DR-112). */
 export function innLayoutForCamera(cam: Vec2): PaintedLayout {
+  return innLayoutForView(cam, 1280, 720);
+}
+
+/**
+ * Inn hub layout for the current viewport — one shared mapping for background art and entities.
+ * screen = anchorScreen + (world - cam) scaled by pixelsPerUnit (with depth skew on Y).
+ */
+export function innLayoutForView(cam: Vec2, viewW: number, viewH: number): PaintedLayout {
+  const refW = 1280;
+  const refH = 720;
+  const uiScale = viewW / refW;
   return {
-    ...INN_PAINTED_LAYOUT,
     anchorWorld: { x: cam.x, y: cam.y },
+    anchorScreen: {
+      x: viewW / 2,
+      y: INN_PAINTED_LAYOUT.anchorScreen.y * (viewH / refH),
+    },
+    pixelsPerUnit: INN_PAINTED_LAYOUT.pixelsPerUnit * uiScale,
+    depthSkew: INN_PAINTED_LAYOUT.depthSkew,
   };
+}
+
+/** Apply the inn hub world→screen transform; draw subsequent primitives in world units. */
+export function applyInnCameraTransform(
+  ctx: CanvasRenderingContext2D,
+  cam: Vec2,
+  viewW: number,
+  viewH: number,
+): PaintedLayout {
+  const layout = innLayoutForView(cam, viewW, viewH);
+  const ppu = layout.pixelsPerUnit;
+  const shear = layout.depthSkew * ppu;
+  const { x: cx, y: cy } = layout.anchorScreen;
+  ctx.setTransform(
+    ppu,
+    shear,
+    0,
+    ppu,
+    cx - ppu * cam.x,
+    cy - ppu * cam.y - shear * cam.x,
+  );
+  return layout;
 }
 
 /** Scrollable hall bounds in fixed painted pixel space (DR-111 / DR-112). */
@@ -32,6 +70,16 @@ export interface InnWorldPaint {
   maxY: number;
   width: number;
   height: number;
+}
+
+/** World-space bounds for inn backdrop fill (not separate from entity space). */
+export function innWorldHallBounds(): Pick<InnWorldPaint, 'minX' | 'minY' | 'width' | 'height'> {
+  const pad = 8;
+  const minX = INN_HALL.minX - pad;
+  const minY = INN_HALL.minY - pad;
+  const maxX = INN_HALL.maxX + pad;
+  const maxY = INN_HALL.maxY + pad;
+  return { minX, minY, width: maxX - minX, height: maxY - minY };
 }
 
 export function innWorldPaintExtents(): InnWorldPaint {
@@ -69,15 +117,23 @@ export function innWorldPaintExtents(): InnWorldPaint {
   };
 }
 
-/** Top-left of the viewport in painted pixel space; clamped to hall extents. */
+/** @deprecated Inn hub uses applyInnCameraTransform / innLayoutForView instead. */
 export function innCameraPixelOffset(cam: Vec2, viewW: number, viewH: number): Vec2 {
-  const focus = worldToPainted(cam, INN_PAINTED_LAYOUT);
-  const hall = innWorldPaintExtents();
-  let x = focus.x - viewW / 2;
-  let y = focus.y - viewH / 2;
-  x = Math.max(hall.minX, Math.min(hall.maxX - viewW, x));
-  y = Math.max(hall.minY, Math.min(hall.maxY - viewH, y));
-  return { x, y };
+  const focus = worldToPainted(cam, innLayoutForView(cam, viewW, viewH));
+  return { x: focus.x - viewW / 2, y: focus.y - viewH / 2 };
+}
+
+/** Expected screen-space drift between two camera positions for a fixed world point (0 px = locked). */
+export function innHubScreenDeltaForWorldPoint(
+  world: Vec2,
+  camA: Vec2,
+  camB: Vec2,
+  viewW: number,
+  viewH: number,
+): Vec2 {
+  const a = worldToPainted(world, innLayoutForView(camA, viewW, viewH));
+  const b = worldToPainted(world, innLayoutForView(camB, viewW, viewH));
+  return { x: b.x - a.x, y: b.y - a.y };
 }
 
 export const WILDS_PAINTED_LAYOUT: PaintedLayout = {
