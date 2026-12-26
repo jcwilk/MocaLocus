@@ -228,7 +228,8 @@ export function drawHubPartyBar(
   const a = h.assets;
   const margin = 12;
   const stripBottom = opts.stripBottom ?? margin;
-  const partyH = 78;
+  const gridParty = h.width < 680;
+  const partyH = gridParty ? 128 : 78;
   const partyW = Math.min(Math.max(h.width - margin * 2, 280), 920);
   const pbx = (h.width - partyW) / 2;
   const pby = h.height - stripBottom - partyH;
@@ -245,65 +246,75 @@ export function drawHubPartyBar(
 
   const members = [h.player, ...h.party.filter((c) => c.id !== 'player')].slice(0, 4);
   const innerPadL = 10;
-  const innerPadR = 20;
+  const innerPadR = 10;
   const contentW = partyW - innerPadL - innerPadR;
-  const slotW = contentW / Math.max(members.length, 1);
+  const cols = gridParty ? 2 : Math.max(members.length, 1);
+  const rows = gridParty ? 2 : 1;
+  const slotW = contentW / cols;
+  const slotH = (partyH - 16) / rows;
+
   members.forEach((c, i) => {
-    const slotX = pbx + innerPadL + slotW * i;
-    const slotRight = slotX + slotW - 2;
-    const cy = pby + partyH / 2 + 4;
+    const col = gridParty ? i % 2 : i;
+    const row = gridParty ? Math.floor(i / 2) : 0;
+    const slotX = pbx + innerPadL + slotW * col;
+    const slotRight = slotX + slotW - 6;
+    const rowTop = pby + 8 + row * slotH;
+    const cy = rowTop + slotH / 2;
+    const portraitR = gridParty ? 20 : 22;
     const img =
       c.id === 'player' || c.species === 'rainbow_goblin'
         ? (a?.portraitHero ?? null)
         : (a?.portraitCompanion ?? null);
-    drawPortraitCircle(ctx, img, slotX + 22, cy - 6, 22, c.name[0] ?? '?');
+    drawPortraitCircle(ctx, img, slotX + 22, cy - 2, portraitR, c.name[0] ?? '?');
     const ent = h.entities.find((e) => e.id === c.id);
     const hp = Math.round(ent?.hp ?? maxHpFromStats(c));
     const mhp = Math.round(ent?.maxHp ?? maxHpFromStats(c));
     const mana = Math.round(ent?.mana ?? maxManaFromStats(c));
     const mmana = Math.round(ent?.maxMana ?? maxManaFromStats(c));
     const textX = slotX + 50;
-    const statColW = 46;
-    const barW = Math.max(56, slotRight - textX - statColW - 6);
+    const statColW = 44;
+    const barW = Math.max(48, slotRight - textX - statColW - 4);
     ctx.fillStyle = INK;
-    ctx.font = '600 12px Cinzel, Georgia, serif';
+    ctx.font = gridParty ? '600 11px Cinzel, Georgia, serif' : '600 12px Cinzel, Georgia, serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(truncateText(ctx, c.name.split(' ')[0] ?? 'Hero', barW + statColW), textX, pby + 22);
+    const nameY = rowTop + (gridParty ? 18 : 22);
+    ctx.fillText(truncateText(ctx, c.name.split(' ')[0] ?? 'Hero', barW + statColW), textX, nameY);
     if (i === h.activeIndex) {
       ctx.fillStyle = '#7a5a20';
       ctx.font = '8px Cinzel, Georgia, serif';
-      ctx.fillText('CONTROLLING', textX, pby + 34);
+      ctx.fillText('CONTROLLING', textX, nameY + 11);
     }
-    drawStatBar(ctx, textX, pby + 42, barW, 7, hp / mhp, '#c0392b');
-    drawStatBar(ctx, textX, pby + 54, barW, 6, mana / mmana, '#2a9d8f');
+    const barTop = rowTop + (gridParty ? 34 : 42);
+    drawStatBar(ctx, textX, barTop, barW, 7, hp / mhp, '#c0392b');
+    drawStatBar(ctx, textX, barTop + 12, barW, 6, mana / mmana, '#2a9d8f');
     ctx.fillStyle = INK_MUTED;
     ctx.font = '9px "Source Serif 4", Georgia, serif';
     ctx.textAlign = 'right';
-    ctx.fillText(`${hp}/${mhp}`, slotRight, pby + 49);
-    ctx.fillText(`${mana}/${mmana}`, slotRight, pby + 60);
+    ctx.fillText(`${hp}/${mhp}`, slotRight, barTop + 5);
+    ctx.fillText(`${mana}/${mmana}`, slotRight, barTop + 17);
     ctx.textAlign = 'left';
     regions.push(
-      touchHitRegion(`party_member_${c.id}`, slotX, pby + 6, slotW - 4, partyH - 12),
+      touchHitRegion(`party_member_${c.id}`, slotX, rowTop, slotW - 4, slotH - 2),
     );
   });
 
-  const compact = h.width < 760;
-  let pausePillX = pbx - 118;
-  let pausePillY = pby + partyH / 2 - 16;
+  const pauseTouchH = 44;
+  let pausePillX = Math.max(margin, pbx);
+  let pausePillY = Math.max(margin, pby - pauseTouchH - 6);
   if (opts.showPausePill) {
-    const pw = compact ? 112 : 108;
-    const ph = compact ? 44 : 32;
-    pausePillX = compact ? pbx + partyW - pw - 8 : pbx - pw - 10;
-    pausePillY = compact ? pby + 6 : pby + partyH / 2 - ph / 2;
+    const pw = Math.min(128, partyW - 16);
+    const ph = pauseTouchH;
+    pausePillX = Math.max(margin, pbx);
+    pausePillY = Math.max(margin, pby - ph - 6);
     ctx.fillStyle = 'rgba(22, 18, 14, 0.92)';
-    roundRectPath(ctx, pausePillX, pausePillY, pw, ph, compact ? 8 : ph / 2);
+    roundRectPath(ctx, pausePillX, pausePillY, pw, ph, 8);
     ctx.fill();
     ctx.strokeStyle = GOLD;
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.fillStyle = '#e4c068';
-    const iconX = pausePillX + (compact ? 16 : 14);
+    const iconX = pausePillX + 16;
     const iconY = pausePillY + ph / 2;
     ctx.fillRect(iconX, iconY - 7, 4, 14);
     ctx.fillRect(iconX + 8, iconY - 7, 4, 14);
@@ -311,12 +322,13 @@ export function drawHubPartyBar(
     ctx.font = 'bold 11px Cinzel, Georgia, serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('PAUSED', pausePillX + (compact ? 40 : 32), pausePillY + ph / 2);
+    ctx.fillText('PAUSED', pausePillX + 40, pausePillY + ph / 2);
     regions.push(touchHitRegion('combat_pause_toggle', pausePillX, pausePillY, pw, ph));
   } else if (opts.showPauseControl) {
-    const pw = 44;
-    const ph = 44;
-    pausePillX = pbx + partyW - pw - 6;
+    const labelPause = h.width >= 720;
+    const pw = labelPause ? 100 : pauseTouchH;
+    const ph = pauseTouchH;
+    pausePillX = Math.max(margin, pbx + partyW - pw);
     pausePillY = pby + partyH / 2 - ph / 2;
     ctx.fillStyle = 'rgba(22, 18, 14, 0.88)';
     roundRectPath(ctx, pausePillX, pausePillY, pw, ph, 8);
@@ -325,8 +337,16 @@ export function drawHubPartyBar(
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.fillStyle = '#e4c068';
-    ctx.fillRect(pausePillX + 13, pausePillY + 12, 4, 20);
-    ctx.fillRect(pausePillX + 23, pausePillY + 12, 4, 20);
+    const barX = labelPause ? pausePillX + 12 : pausePillX + 13;
+    ctx.fillRect(barX, pausePillY + 12, 4, 20);
+    ctx.fillRect(barX + 10, pausePillY + 12, 4, 20);
+    if (labelPause) {
+      ctx.fillStyle = PARCHMENT;
+      ctx.font = 'bold 10px Cinzel, Georgia, serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('PAUSE', barX + 22, pausePillY + ph / 2);
+    }
     regions.push(touchHitRegion('combat_pause_toggle', pausePillX, pausePillY, pw, ph));
   }
 
@@ -374,9 +394,12 @@ export function drawHubPartyBar(
   };
 }
 
-function drawVersionBadge(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+function drawVersionBadge(ctx: CanvasRenderingContext2D, h: { width: number; height: number }): void {
+  const pad = h.width < 520 ? 8 : 12;
   ctx.font = '10px Cinzel, Georgia, serif';
   const tw = ctx.measureText(GAME_VERSION).width + 14;
+  const x = h.width - tw - pad;
+  const y = pad + 44;
   ctx.fillStyle = 'rgba(22, 18, 14, 0.82)';
   roundRectPath(ctx, x, y, tw, 22, 6);
   ctx.fill();
@@ -416,41 +439,24 @@ export function drawInnHud(
   ctx.textAlign = 'center';
   ctx.fillText(h.width < 520 ? 'Tap · Esc menu' : 'Save F5 · Menu Esc', h.width - menuW / 2 - pad, pad + 22);
 
-  drawVersionBadge(ctx, pad, h.height - 28);
-
-  const hintH = 36;
-  const hintY = h.height - 78 - hintH - 8;
-  const hintW = Math.min(h.width - pad * 2, 640);
-  const hintX = (h.width - hintW) / 2;
-  drawWoodGoldFrame(ctx, hintX, hintY, hintW, hintH);
-  drawParchmentInset(ctx, hintX, hintY, hintW, hintH);
-  ctx.fillStyle = INK_MUTED;
-  ctx.font = '12px "Source Serif 4", Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(truncateText(ctx, h.hint, hintW - 16), h.width / 2, hintY + hintH / 2);
+  drawVersionBadge(ctx, h);
 
   drawHubPartyBar(ctx, h, regions, { stripBottom: pad });
 }
 
 export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regions: UiRegion[]): void {
   const pad = h.width < 520 ? 8 : 12;
-  const compact = h.width < 900;
+  const gridParty = h.width < 680;
   if (!h.conflictOverlayOpen) {
-    if (h.paused) {
-      drawHubPartyBar(ctx, h, regions, {
-        showPausePill: true,
-        showQueue: true,
-        stripBottom: pad + 46 + 10,
-      });
-    } else if (compact) {
-      drawHubPartyBar(ctx, h, regions, {
-        showPauseControl: true,
-        stripBottom: pad,
-      });
-    }
+    const stripBottom = h.paused ? pad + 46 + 10 : pad;
+    drawHubPartyBar(ctx, h, regions, {
+      showPausePill: h.paused,
+      showPauseControl: !h.paused,
+      showQueue: h.paused,
+      stripBottom: gridParty && h.paused ? stripBottom + 52 : stripBottom,
+    });
   }
-  drawVersionBadge(ctx, pad, h.height - 28);
+  drawVersionBadge(ctx, h);
 
   const q = h.quests.find((qu) => qu.active);
   const questLine = q ? `Quest: ${q.title}` : 'Quest: —';

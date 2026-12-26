@@ -1,4 +1,4 @@
-export const GAME_VERSION = 'v0.3.3';
+export const GAME_VERSION = 'v0.3.4';
 
 export interface ViewportMetrics {
   width: number;

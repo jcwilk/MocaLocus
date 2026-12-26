@@ -21,21 +21,75 @@ export function innLayoutForCamera(cam: Vec2): PaintedLayout {
   return innLayoutForView(cam, 1280, 720);
 }
 
+/** Hub art pixels (env-inn-hub.jpg). */
+export const INN_HUB_ART_PX = { width: 1280, height: 720 };
+
+/**
+ * Uniform pixels-per-unit for the inn hub on this viewport.
+ * Uses max(width, height) scale so the painted JPEG always covers the view in world units (no edge voids).
+ */
+export function innHubPixelsPerUnit(viewW: number, viewH: number): number {
+  const refW = INN_HUB_ART_PX.width;
+  const refH = INN_HUB_ART_PX.height;
+  const scale = Math.max(viewW / refW, viewH / refH);
+  return INN_PAINTED_LAYOUT.pixelsPerUnit * scale;
+}
+
+export interface InnHubBackgroundWorld {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  width: number;
+  height: number;
+}
+
+/** Painted inn JPEG footprint in world coordinates (centered on INN_HALL.danceCenter). */
+export function innHubBackgroundWorldBounds(pixelsPerUnit: number): InnHubBackgroundWorld {
+  const worldW = INN_HUB_ART_PX.width / pixelsPerUnit;
+  const worldH = INN_HUB_ART_PX.height / pixelsPerUnit;
+  const ox = INN_HALL.danceCenter.x - worldW / 2;
+  const oy = INN_HALL.danceCenter.y - worldH / 2;
+  return {
+    minX: ox,
+    minY: oy,
+    maxX: ox + worldW,
+    maxY: oy + worldH,
+    width: worldW,
+    height: worldH,
+  };
+}
+
+/** Clamp smoothed hall camera so no viewport edge shows outside the painted inn image. */
+export function clampInnCamera(cam: Vec2, viewW: number, viewH: number, ppu = innHubPixelsPerUnit(viewW, viewH)): Vec2 {
+  const bg = innHubBackgroundWorldBounds(ppu);
+  const halfViewW = viewW / (2 * ppu);
+  const halfViewH = viewH / (2 * ppu);
+  const cx =
+    bg.maxX - bg.minX <= halfViewW * 2
+      ? (bg.minX + bg.maxX) / 2
+      : Math.max(bg.minX + halfViewW, Math.min(bg.maxX - halfViewW, cam.x));
+  const cy =
+    bg.maxY - bg.minY <= halfViewH * 2
+      ? (bg.minY + bg.maxY) / 2
+      : Math.max(bg.minY + halfViewH, Math.min(bg.maxY - halfViewH, cam.y));
+  return { x: cx, y: cy };
+}
+
 /**
  * Inn hub layout for the current viewport — one shared mapping for background art and entities.
  * screen = anchorScreen + (world - cam) scaled by pixelsPerUnit (with depth skew on Y).
  */
 export function innLayoutForView(cam: Vec2, viewW: number, viewH: number): PaintedLayout {
-  const refW = 1280;
-  const refH = 720;
-  const uiScale = viewW / refW;
+  const refH = INN_HUB_ART_PX.height;
+  const ppu = innHubPixelsPerUnit(viewW, viewH);
   return {
     anchorWorld: { x: cam.x, y: cam.y },
     anchorScreen: {
       x: viewW / 2,
       y: INN_PAINTED_LAYOUT.anchorScreen.y * (viewH / refH),
     },
-    pixelsPerUnit: INN_PAINTED_LAYOUT.pixelsPerUnit * uiScale,
+    pixelsPerUnit: ppu,
     depthSkew: INN_PAINTED_LAYOUT.depthSkew,
   };
 }

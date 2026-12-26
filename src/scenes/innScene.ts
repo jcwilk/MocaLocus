@@ -30,6 +30,17 @@ export const INN_HALL = {
   danceCenter: { x: 22, y: 12 } as Vec2,
 };
 
+/**
+ * Walkable floor interior inside the painted inn walls (world coords matching hub JPEG at 44ppu @ 1280w).
+ * Tighter than INN_HALL so the hero cannot walk into the bed alcove or past wall paint into void space.
+ */
+export const INN_WALK_FLOOR = {
+  minX: 9.2,
+  maxX: 35.2,
+  minY: 5.8,
+  maxY: 17.4,
+};
+
 /** Stations around the central dance floor (DR-113). */
 export const INN_INTERACTABLES: InnInteractable[] = [
   { zone: 'portal', pos: { x: 7, y: 12 }, radius: 1.5, label: 'Portal to the Wilds' },
@@ -41,7 +52,7 @@ export const INN_INTERACTABLES: InnInteractable[] = [
 
 export function clampInnPos(pos: Vec2): Vec2 {
   return {
-    x: Math.max(INN_HALL.minX, Math.min(INN_HALL.maxX, pos.x)),
-    y: Math.max(INN_HALL.minY, Math.min(INN_HALL.maxY, pos.y)),
+    x: Math.max(INN_WALK_FLOOR.minX, Math.min(INN_WALK_FLOOR.maxX, pos.x)),
+    y: Math.max(INN_WALK_FLOOR.minY, Math.min(INN_WALK_FLOOR.maxY, pos.y)),
   };
 }
