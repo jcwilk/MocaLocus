@@ -47,8 +47,17 @@ export const INN_INTERACTABLES: InnInteractable[] = [
   { zone: 'portal', pos: { x: 9.6, y: 12 }, radius: 2.25, label: 'Portal to the Wilds' },
   { zone: 'quest_board', pos: { x: 14, y: 8.2 }, radius: 1.4, label: 'Quest Board' },
   { zone: 'magic_bench', pos: { x: 30, y: 8.2 }, radius: 1.5, label: 'Magic Item Bench' },
-  { zone: 'party_camp', pos: { x: 30, y: 15 }, radius: 1.8, label: 'Party Camp' },
+  { zone: 'party_camp', pos: { x: 30, y: 15 }, radius: 1.8, label: 'Party Roster' },
   { zone: 'arena', pos: { x: 14, y: 15 }, radius: 1.8, label: 'Sparring Ring' },
+];
+
+/** Home positions for recruitable adventurers visible in the hub (v0.5.0). */
+export const INN_NPC_HOME: { id: string; pos: Vec2 }[] = [
+  { id: 'npc_ember', pos: { x: 17.2, y: 9.8 } },
+  { id: 'npc_boulder', pos: { x: 17.4, y: 14.6 } },
+  { id: 'npc_fenn', pos: { x: 26.8, y: 9.6 } },
+  { id: 'npc_prism', pos: { x: 26.4, y: 14.4 } },
+  { id: 'npc_granite', pos: { x: 22, y: 8.6 } },
 ];
 
 export function clampInnPos(pos: Vec2): Vec2 {

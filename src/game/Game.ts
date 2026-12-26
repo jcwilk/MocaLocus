@@ -13,6 +13,7 @@ import type {
   GameSnapshot,
   Quest,
   SpeciesId,
+  Stance,
   StatKey,
   Vec2,
 } from './types.ts';
@@ -21,6 +22,7 @@ import {
   clampInnPos,
   INN_HALL,
   INN_INTERACTABLES,
+  INN_NPC_HOME,
 } from '../scenes/innScene.ts';
 import { drawClickableButton, pointInRegion, type UiRegion } from './uiRegions.ts';
 import {
@@ -35,17 +37,18 @@ import {
   applyGhostResurrectionMutations,
   ghostDimensionLoss,
   goldFromRunLoot,
-  partyWiped,
   xpEarnedSinceRunStart,
 } from './runLoop.ts';
 import { getGameAssets, loadGameAssets, type GameAssets } from '../render/assets.ts';
 import {
+  drawCompanionInspectCard,
   drawConflictOverlay,
   drawCharacterPanel,
   drawCombatHud,
   drawGameMenuOverlay,
   drawGhostDimensionOverlay,
   drawInnHud,
+  drawPartyRosterOverlay,
   drawParchmentPanel,
   drawQuestBoardTimber,
   drawRunSummaryOverlay,
@@ -99,6 +102,16 @@ import {
   spawnEnemy,
   updateCombat,
 } from './combat.ts';
+import {
+  canSwitchToPartyIndex,
+  clampPartySwitchIndex,
+  dismissCompanion,
+  recruitCompanion,
+  setCompanionStance,
+  shouldEnterGhostDimension,
+  syncEntitiesFullHp,
+  trailingFormationTargets,
+} from './party.ts';
 
 const RANDOM_HERO_NAMES = [
   'Pip',
@@ -131,6 +144,8 @@ type Overlay =
   | 'merchant_gear'
   | 'merchant_parts'
   | 'recruit'
+  | 'party_roster'
+  | 'companion_inspect'
   | 'species'
   | 'conflict'
   | 'socket_swapper'
@@ -206,6 +221,9 @@ export class Game {
   walkOnArrive: (() => void) | null = null;
   tapRipples: TapRippleFx[] = [];
   saveToastTimer = 0;
+  innCompanionPos: Record<string, Vec2> = {};
+  stanceFocusCompanionId: string | null = null;
+  recruitInspectId: string | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -265,10 +283,18 @@ export class Game {
 
     if (this.scene === 'inn') {
       const world = this.screenToWorld(mx, my);
+      this.addTapRipple(mx, my);
+      for (const n of INN_NPCS) {
+        const pos = this.innNpcWorldPos(n.id);
+        if (Math.hypot(pos.x - world.x, pos.y - world.y) < 0.95) {
+          this.recruitInspectId = n.id;
+          this.overlay = 'companion_inspect';
+          return;
+        }
+      }
       const hit = INN_INTERACTABLES.find(
         (z) => Math.hypot(z.pos.x - world.x, z.pos.y - world.y) < z.radius + 0.55,
       );
-      this.addTapRipple(mx, my);
       if (hit) {
         this.queueWalkTo(hit.pos, () => this.handleInnZone(hit.zone));
       } else {
@@ -442,14 +468,48 @@ export class Game {
       this.finalizeReturnToInn();
       return;
     }
+    if (id === 'open_party_roster') {
+      this.overlay = 'party_roster';
+      return;
+    }
+    if (id.startsWith('stance_')) {
+      const stance = id.replace('stance_', '') as Stance;
+      if (stance === 'attack' || stance === 'defend' || stance === 'heal') {
+        setCompanionStance(
+          this.companions,
+          this.partyIds,
+          stance,
+          this.stanceFocusCompanionId,
+        );
+      }
+      return;
+    }
+    if (id.startsWith('roster_recruit_') || id.startsWith('inspect_recruit_')) {
+      const cid = id.split('_').pop()!;
+      const c = this.companions.find((x) => x.id === cid);
+      if (c) this.applyRecruit(c);
+      return;
+    }
+    if (id.startsWith('roster_dismiss_') || id.startsWith('inspect_dismiss_')) {
+      const cid = id.split('_').pop()!;
+      const c = this.companions.find((x) => x.id === cid);
+      if (c) this.applyDismiss(c);
+      return;
+    }
     if (id.startsWith('party_member_')) {
       const memberId = id.replace('party_member_', '');
       if (this.scene === 'wilds') {
         const party = this.getPartyCharacters();
         const idx = party.findIndex((c) => c.id === memberId);
-        if (idx >= 0) this.activePartyIndex = idx;
-      } else {
-        this.showCharacter = true;
+        if (idx >= 0) {
+          this.activePartyIndex = clampPartySwitchIndex(
+            idx,
+            party,
+            this.entities,
+            this.activePartyIndex,
+          );
+        }
+        if (memberId !== 'player') this.stanceFocusCompanionId = memberId;
       }
       return;
     }
@@ -644,7 +704,9 @@ export class Game {
       },
     ];
     this.scene = 'inn';
-    this.hint = 'Welcome to Abobatheosis Inn';
+    this.partyIds = [];
+    this.innCompanionPos = {};
+    this.hint = 'Welcome to Abobatheosis Inn — tap adventurers to recruit';
   }
 
   initCreate(): void {
@@ -658,8 +720,17 @@ export class Game {
 
   loadSnapshot(s: GameSnapshot): void {
     this.player = s.player;
-    this.companions = s.companions;
-    this.partyIds = s.partyIds;
+    this.companions =
+      s.companions?.length > 0
+        ? s.companions
+        : INN_NPCS.map((n) => createNpcCompanion(n.id, n.name, n.species, this.player.level));
+    this.partyIds = s.partyIds ?? [];
+    for (const id of this.partyIds) {
+      const c = this.companions.find((x) => x.id === id);
+      if (c) c.recruited = true;
+    }
+    this.innCompanionPos = {};
+    for (const id of this.partyIds) this.ensureInnCompanionPos(id);
     this.quests = s.quests;
     this.inventoryParts = s.inventoryParts;
     this.inventoryGems = s.inventoryGems;
@@ -792,6 +863,21 @@ export class Game {
     this.innCam.y += (this.innPlayerPos.y - this.innCam.y) * camLerp;
     this.innCam = clampInnCamera(this.innCam, this.viewW, this.viewH);
 
+    const recruits = this.partyIds
+      .map((id) => this.companions.find((c) => c.id === id))
+      .filter((c): c is Companion => !!c);
+    const trail = trailingFormationTargets(this.innPlayerPos, recruits.length);
+    recruits.forEach((c, i) => {
+      this.ensureInnCompanionPos(c.id);
+      const pos = this.innCompanionPos[c.id]!;
+      const target = trail[i] ?? this.innPlayerPos;
+      const follow = Math.min(1, dt * 4.5);
+      pos.x += (target.x - pos.x) * follow;
+      pos.y += (target.y - pos.y) * follow;
+      const clamped = clampInnPos(pos);
+      this.innCompanionPos[c.id] = clamped;
+    });
+
     if (!this.overlay && this.input.consumePress('e')) {
       const hit = INN_INTERACTABLES.find(
         (z) =>
@@ -830,7 +916,7 @@ export class Game {
         this.socketSelectedGem = null;
         break;
       case 'party_camp':
-        this.showCharacter = true;
+        this.overlay = 'party_roster';
         break;
       case 'merchant_gear':
         this.overlay = 'merchant_gear';
@@ -848,7 +934,7 @@ export class Game {
         this.hint = 'Friendly duel won! +Social progress, +1 skill point';
         break;
       case 'recruit':
-        this.showCharacter = true;
+        this.overlay = 'party_roster';
         break;
       case 'rest':
         this.hint = 'Rested and healed (cosmetic)';
@@ -865,15 +951,47 @@ export class Game {
     }
   }
 
-  toggleRecruit(c: Companion): void {
-    if (this.partyIds.includes(c.id)) {
-      this.partyIds = this.partyIds.filter((id) => id !== c.id);
-    } else if (this.partyIds.length < 3) {
-      this.partyIds.push(c.id);
-      c.recruited = true;
-      c.level = this.player.level;
-    }
+  applyRecruit(c: Companion): void {
+    this.partyIds = recruitCompanion(c, this.partyIds, this.player.level);
+    this.ensureInnCompanionPos(c.id);
     this.overlay = null;
+    this.recruitInspectId = null;
+    this.hint = `${c.name} joined the party`;
+  }
+
+  applyDismiss(c: Companion): void {
+    this.partyIds = dismissCompanion(c, this.partyIds);
+    if (this.stanceFocusCompanionId === c.id) this.stanceFocusCompanionId = null;
+    this.overlay = null;
+    this.recruitInspectId = null;
+    this.hint = `${c.name} left the party`;
+  }
+
+  toggleRecruit(c: Companion): void {
+    if (this.partyIds.includes(c.id)) this.applyDismiss(c);
+    else this.applyRecruit(c);
+  }
+
+  ensureInnCompanionPos(id: string): void {
+    if (!this.innCompanionPos[id]) {
+      const home = INN_NPC_HOME.find((n) => n.id === id);
+      this.innCompanionPos[id] = home ? { ...home.pos } : { ...this.innPlayerPos };
+    }
+  }
+
+  restorePartyAtInn(): void {
+    const party = this.getPartyCharacters();
+    syncEntitiesFullHp(party, this.entities);
+    if (this.activePartyIndex >= party.length) this.activePartyIndex = 0;
+  }
+
+  innNpcWorldPos(id: string): Vec2 {
+    if (this.partyIds.includes(id)) {
+      this.ensureInnCompanionPos(id);
+      return this.innCompanionPos[id] ?? this.innPlayerPos;
+    }
+    const home = INN_NPC_HOME.find((n) => n.id === id);
+    return home ? home.pos : this.innPlayerPos;
   }
 
   wildsArrivalPos(): Vec2 {
@@ -914,6 +1032,7 @@ export class Game {
       });
       this.entities.push(ent);
     });
+    syncEntitiesFullHp(party, this.entities);
     const spawnRng = mulberry32(this.wildsSeed ^ 0xdeadbeef);
     for (const cl of this.wildsMap.clearings) {
       if (cl.id === this.wildsMap.arrivalId) continue;
@@ -1008,6 +1127,7 @@ export class Game {
     this.objectiveComplete = false;
     this.ghostLossSnapshot = null;
     this.entities = [];
+    this.restorePartyAtInn();
     this.hint = 'Resurrected at Abobatheosis Inn — HP and mana restored';
     this.quests.forEach((q) => {
       if (q.completed) q.active = false;
@@ -1031,7 +1151,8 @@ export class Game {
     this.objectiveComplete = false;
     this.runLoot = 0;
     this.entities = [];
-    this.hint = 'Back at Abobatheosis Inn — loot banked, ready for the next portal';
+    this.restorePartyAtInn();
+    this.hint = 'Back at Abobatheosis Inn — loot banked, companions healed';
     this.quests.forEach((q) => {
       if (q.completed) q.active = false;
     });
@@ -1062,7 +1183,14 @@ export class Game {
       }
     }
     for (let i = 1; i <= 4; i++) {
-      if (this.input.consumePress(String(i))) this.activePartyIndex = Math.min(i - 1, this.getPartyCharacters().length - 1);
+      if (this.input.consumePress(String(i))) {
+        this.activePartyIndex = clampPartySwitchIndex(
+          i - 1,
+          this.getPartyCharacters(),
+          this.entities,
+          this.activePartyIndex,
+        );
+      }
     }
     if (!this.paused) this.runTimer += dt;
 
@@ -1127,13 +1255,21 @@ export class Game {
     this.clampWildsMovement();
     this.checkObjectiveProgress();
 
+    const livingParty = this.getPartyCharacters();
+    if (!canSwitchToPartyIndex(this.activePartyIndex, livingParty, this.entities)) {
+      const next = livingParty.findIndex((_, idx) =>
+        canSwitchToPartyIndex(idx, livingParty, this.entities),
+      );
+      if (next >= 0) this.activePartyIndex = next;
+    }
+
     const arrival = this.wildsArrivalPos();
     if (this.explorationDone && Math.hypot(this.wildsPlayerPos.x - arrival.x, this.wildsPlayerPos.y - arrival.y) < 2.4) {
       if (this.input.consumePress('e')) this.openRunSummary();
     }
 
-    const partyHp = this.entities.filter((e) => !e.isEnemy).map((e) => e.hp);
-    if (partyWiped(partyHp)) this.enterGhostDimension();
+    const allies = this.entities.filter((e) => !e.isEnemy);
+    if (shouldEnterGhostDimension(allies)) this.enterGhostDimension();
 
     const cq = this.quests.find((q) => q.kind === 'personal_conflict' && q.active && !q.completed);
     if (cq && Math.hypot(this.wildsPlayerPos.x - 14, this.wildsPlayerPos.y - 10) < 2.5) {
@@ -1244,6 +1380,8 @@ export class Game {
             }
           : null,
       prefersTouch: this.input.prefersPointer || this.viewW < 720,
+      wildsPartyChrome: this.scene === 'wilds',
+      stanceFocusCompanionId: this.stanceFocusCompanionId,
       hideTopHudChrome:
         this.showCharacter ||
         this.overlay === 'socket_swapper' ||
@@ -1252,6 +1390,8 @@ export class Game {
         this.overlay === 'menu' ||
         this.overlay === 'merchant_gear' ||
         this.overlay === 'recruit' ||
+        this.overlay === 'party_roster' ||
+        this.overlay === 'companion_inspect' ||
         this.overlay === 'species' ||
         this.overlay === 'ghost_dimension' ||
         this.overlay === 'run_summary',
@@ -1704,6 +1844,13 @@ export class Game {
       this.player.mutationIds,
       this.time,
     );
+    for (const n of INN_NPCS) {
+      const comp = this.companions.find((c) => c.id === n.id);
+      if (!comp) continue;
+      const npos = this.innNpcWorldPos(n.id);
+      const fakeNpc = characterToEntity(comp, npos);
+      drawSpriteEntityWorld(ctx, fakeNpc, assets, ppu, comp.mutationIds, this.time + 0.3);
+    }
     if (this.walkTarget) {
       drawWalkDestinationMarkerWorld(ctx, this.walkTarget, ppu, this.time);
     }
@@ -1721,6 +1868,26 @@ export class Game {
       if (near && z.label) {
         drawInnStationLabelScreen(ctx, z.pos, layout, z.label, w);
       }
+    }
+    for (const n of INN_NPCS) {
+      const comp = this.companions.find((c) => c.id === n.id);
+      if (!comp) continue;
+      const npos = this.innNpcWorldPos(n.id);
+      const recruited = this.partyIds.includes(n.id);
+      const sp = worldToPainted({ x: npos.x, y: npos.y - 0.9 }, layout);
+      ctx.save();
+      ctx.font = '600 11px Cinzel, Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(22, 18, 14, 0.82)';
+      const label = comp.name.split(' ')[0] ?? comp.name;
+      const tw = ctx.measureText(label).width + 16;
+      ctx.fillRect(sp.x - tw / 2, sp.y - 12, tw, 22);
+      ctx.strokeStyle = recruited ? '#c89b3c' : '#5a9a62';
+      ctx.lineWidth = recruited ? 2 : 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#f4e8ce';
+      ctx.fillText(label, sp.x, sp.y + 2);
+      ctx.restore();
     }
     drawTapRipples(ctx, this.tapRipples);
     drawInnViewportVignette(ctx, w, h);
@@ -1805,6 +1972,29 @@ export class Game {
     const h = this.viewH;
     if (this.overlay === 'quest_board') {
       drawQuestBoardTimber(ctx, this.hudBase(), regions);
+    }
+    if (this.overlay === 'party_roster') {
+      drawPartyRosterOverlay(
+        ctx,
+        { ...this.hudBase(), partyIds: this.partyIds, companions: this.companions },
+        regions,
+      );
+    }
+    if (this.overlay === 'companion_inspect' && this.recruitInspectId) {
+      const c = this.companions.find((x) => x.id === this.recruitInspectId);
+      if (c) {
+        ctx.fillStyle = 'rgba(12, 8, 16, 0.35)';
+        ctx.fillRect(0, 0, w, h);
+        drawCompanionInspectCard(
+          ctx,
+          c,
+          this.partyIds.includes(c.id),
+          this.player.level,
+          w,
+          h,
+          regions,
+        );
+      }
     }
     if (this.overlay === 'recruit') {
       const pw = Math.min(560, w - 24);
@@ -2049,6 +2239,52 @@ export class Game {
   }
 
   /** Samples at mid-height — counts pixels matching the hub backdrop fill (#2c1d14) outside the JPEG. */
+  /** Playwright / debug: party roster, stances, and entity vitals. */
+  debugPartyState(): {
+    partyIds: string[];
+    activePartyIndex: number;
+    stances: Record<string, Stance>;
+    entityHp: Record<string, number>;
+  } {
+    const stances: Record<string, Stance> = {};
+    for (const c of this.companions) stances[c.id] = c.stance;
+    const entityHp: Record<string, number> = {};
+    for (const e of this.entities) entityHp[e.id] = e.hp;
+    return {
+      partyIds: [...this.partyIds],
+      activePartyIndex: this.activePartyIndex,
+      stances,
+      entityHp,
+    };
+  }
+
+  debugRecruitCompanion(id: string): boolean {
+    const c = this.companions.find((x) => x.id === id);
+    if (!c) return false;
+    this.applyRecruit(c);
+    return true;
+  }
+
+  debugDismissCompanion(id: string): boolean {
+    const c = this.companions.find((x) => x.id === id);
+    if (!c) return false;
+    this.applyDismiss(c);
+    return true;
+  }
+
+  debugSetCompanionStance(id: string, stance: Stance): boolean {
+    if (stance !== 'attack' && stance !== 'defend' && stance !== 'heal') return false;
+    setCompanionStance(this.companions, this.partyIds, stance, id);
+    return true;
+  }
+
+  debugKoCompanion(id: string): boolean {
+    const ent = this.entities.find((e) => e.id === id);
+    if (!ent || ent.isEnemy) return false;
+    ent.hp = 0;
+    return true;
+  }
+
   hubVoidEdgePixelCount(): number {
     const w = this.viewW;
     const h = this.viewH;

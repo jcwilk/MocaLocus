@@ -117,7 +117,7 @@ export function updateCombat(
     if (c.id === activeId) continue;
     const ent = entities.find((e) => e.id === c.id);
     if (!ent || ent.hp <= 0) continue;
-    aiCompanion(ent, entities, c.stance, dt);
+    aiCompanion(ent, entities, c.stance, activeId, dt);
   }
 
   for (const e of entities) {
@@ -159,31 +159,100 @@ export function updateCombat(
   maybeChaosTerrainShift();
 }
 
-function aiCompanion(ent: Entity, all: Entity[], stance: Stance, dt: number): void {
+function aiCompanion(
+  ent: Entity,
+  all: Entity[],
+  stance: Stance,
+  controlledId: string,
+  dt: number,
+): void {
   const enemies = all.filter((e) => e.isEnemy && e.hp > 0);
-  const friend = all.find((e) => e.isPlayer && e.hp > 0) ?? ent;
+  const allies = all.filter((e) => !e.isEnemy && e.hp > 0);
+  const hero =
+    all.find((e) => e.id === controlledId && e.hp > 0) ??
+    all.find((e) => e.isPlayer && e.hp > 0) ??
+    ent;
+
   if (stance === 'heal') {
-    if (ent.mana > 5 && friend.hp < friend.maxHp * 0.7) {
-      ent.mana -= 5 * dt;
-      healEntity(friend, 12 * dt);
+    const healTargets = allies
+      .filter((a) => a.hp < a.maxHp * 0.92)
+      .sort((a, b) => {
+        const pri = (e: Entity) => (e.id === controlledId ? -1 : e.hp / e.maxHp);
+        return pri(a) - pri(b);
+      });
+    const needy = healTargets[0];
+    if (needy && ent.mana > 4) {
+      const dNeed = Math.hypot(needy.pos.x - ent.pos.x, needy.pos.y - ent.pos.y);
+      if (dNeed > 1.3) {
+        ent.pos.x += ((needy.pos.x - ent.pos.x) / dNeed) * 2.4 * dt;
+        ent.pos.y += ((needy.pos.y - ent.pos.y) / dNeed) * 2.4 * dt;
+      }
+      ent.mana -= 6 * dt;
+      healEntity(needy, 18 * dt);
+    } else if (hero) {
+      ent.pos.x += (hero.pos.x - ent.pos.x) * 2 * dt;
+      ent.pos.y += (hero.pos.y - ent.pos.y) * 2 * dt;
     }
-    ent.pos.x += (friend.pos.x - ent.pos.x) * 0.5 * dt;
-    ent.pos.y += (friend.pos.y - ent.pos.y) * 0.5 * dt;
+    const poke = nearestEnemy(enemies, ent);
+    if (poke && Math.hypot(poke.pos.x - ent.pos.x, poke.pos.y - ent.pos.y) < 1.1) {
+      poke.hp -= 3 * dt * 60;
+    }
     return;
   }
-  const target = enemies[0];
-  if (!target) return;
+
+  if (stance === 'defend' && hero) {
+    const threat = nearestEnemy(enemies, hero);
+    if (threat) {
+      const midX = (hero.pos.x + threat.pos.x) / 2;
+      const midY = (hero.pos.y + threat.pos.y) / 2;
+      const dx = midX - ent.pos.x;
+      const dy = midY - ent.pos.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      ent.pos.x += (dx / dist) * 2.2 * dt;
+      ent.pos.y += (dy / dist) * 2.2 * dt;
+      const td = Math.hypot(threat.pos.x - ent.pos.x, threat.pos.y - ent.pos.y);
+      if (td < 1.5) {
+        threat.facing = Math.atan2(ent.pos.y - threat.pos.y, ent.pos.x - threat.pos.x);
+        ent.facing = Math.atan2(threat.pos.y - ent.pos.y, threat.pos.x - ent.pos.x);
+        if (Math.random() < 0.035) threat.hp -= 5;
+      }
+    } else {
+      ent.pos.x += (hero.pos.x - ent.pos.x) * 2.5 * dt;
+      ent.pos.y += (hero.pos.y - ent.pos.y) * 2.5 * dt;
+    }
+    return;
+  }
+
+  const target = nearestEnemy(enemies, ent) ?? enemies[0];
+  if (!target) {
+    if (hero) {
+      ent.pos.x += (hero.pos.x - ent.pos.x) * 1.2 * dt;
+      ent.pos.y += (hero.pos.y - ent.pos.y) * 1.2 * dt;
+    }
+    return;
+  }
   const dx = target.pos.x - ent.pos.x;
   const dy = target.pos.y - ent.pos.y;
   const dist = Math.hypot(dx, dy);
-  const speed = stance === 'defend' ? 1.5 : 2.8;
-  if (dist > 1) {
-    ent.pos.x += (dx / dist) * speed * dt;
-    ent.pos.y += (dy / dist) * speed * dt;
+  ent.facing = Math.atan2(dy, dx);
+  if (dist > 1.05) {
+    ent.pos.x += (dx / dist) * 3.1 * dt;
+    ent.pos.y += (dy / dist) * 3.1 * dt;
   }
-  if (dist < 1.4 && Math.random() < 0.02) {
-    target.hp -= stance === 'defend' ? 4 : 10;
+  if (dist < 1.45) {
+    const rate = stance === 'attack' ? 0.045 : 0.02;
+    if (Math.random() < rate) target.hp -= stance === 'attack' ? 12 : 6;
   }
+}
+
+function nearestEnemy(enemies: Entity[], from: Entity): Entity | undefined {
+  return enemies
+    .slice()
+    .sort(
+      (a, b) =>
+        Math.hypot(a.pos.x - from.pos.x, a.pos.y - from.pos.y) -
+        Math.hypot(b.pos.x - from.pos.x, b.pos.y - from.pos.y),
+    )[0];
 }
 
 function nearestPlayerSide(entities: Entity[], from: Entity): Entity | undefined {

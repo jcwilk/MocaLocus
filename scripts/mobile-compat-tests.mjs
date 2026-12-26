@@ -35,6 +35,8 @@ async function checkPauseOverlap(page) {
     const g = window.__MOCALOCUS__;
     const pause = g.uiRegions.find((r) => r.id === 'combat_pause_toggle');
     const party = g.uiRegions.filter((r) => r.id.startsWith('party_member_'));
+    const stances = g.uiRegions.filter((r) => r.id.startsWith('stance_'));
+    const menu = g.uiRegions.find((r) => r.id === 'open_menu');
     if (!pause || pause.x < 12) {
       return { ok: false, reason: 'missing or misplaced pause control', pause };
     }
@@ -46,7 +48,21 @@ async function checkPauseOverlap(page) {
         return { ok: false, reason: `pause overlaps ${slot.id}`, pause, slot };
       }
     }
-    return { ok: true, pause };
+    for (const s of stances) {
+      if (s.h < 36) return { ok: false, reason: 'stance target too short', s };
+      for (const slot of party) {
+        if (overlap(s, slot)) {
+          return { ok: false, reason: `stance overlaps ${slot.id}`, s, slot };
+        }
+      }
+      if (pause && overlap(s, pause)) {
+        return { ok: false, reason: 'stance overlaps pause', s, pause };
+      }
+      if (menu && overlap(s, menu)) {
+        return { ok: false, reason: 'stance overlaps menu', s, menu };
+      }
+    }
+    return { ok: true, pause, stanceCount: stances.length };
   });
 }
 

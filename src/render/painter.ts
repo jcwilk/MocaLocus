@@ -1,6 +1,7 @@
 import type { Entity, Vec2 } from '../game/types.ts';
 import type { GameAssets } from './assets.ts';
 import { INN_HALL } from '../scenes/innScene.ts';
+import { drawImageCover } from './imageFit.ts';
 import {
   type InnWorldPaint,
   type PaintedLayout,
@@ -41,7 +42,7 @@ export function drawFullBleedEnv(
     ctx.globalAlpha = 0.97 + Math.sin(lanternFlicker * 7) * 0.02;
     ctx.filter = `brightness(${1 + Math.sin(lanternFlicker * 5.3) * 0.04})`;
   }
-  ctx.drawImage(img, 0, 0, w, h);
+  drawImageCover(ctx, img, w, h);
   ctx.restore();
   const vig = ctx.createRadialGradient(w / 2, h / 2, h * 0.2, w / 2, h / 2, h * 0.85);
   vig.addColorStop(0, 'rgba(0,0,0,0)');
@@ -637,6 +638,7 @@ export function drawInnHubBackgroundWorld(
       ctx.globalAlpha = 0.97 + Math.sin(t * 7) * 0.02;
       ctx.filter = `brightness(${1 + Math.sin(t * 5.3) * 0.04})`;
     }
+    // One ppu for both axes — preserves JPEG aspect in world space (no stretch).
     const worldW = img.naturalWidth / pixelsPerUnit;
     const worldH = img.naturalHeight / pixelsPerUnit;
     const ox = INN_HALL.danceCenter.x - worldW / 2;

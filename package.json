@@ -1,14 +1,14 @@
 {
   "name": "mocalocus",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.5.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "screenshots": "node scripts/capture-screenshots.mjs",
-    "test": "tsx scripts/run-loop-tests.ts && node scripts/mobile-compat-tests.mjs"
+    "test": "tsx scripts/run-loop-tests.ts && tsx scripts/party-orders-tests.ts && tsx scripts/image-fit-tests.ts && node scripts/mobile-compat-tests.mjs"
   },
   "devDependencies": {
     "playwright": "^1.57.0",
