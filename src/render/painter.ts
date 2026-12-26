@@ -555,7 +555,7 @@ export function drawInnHubBackgroundWorld(
   t: number,
 ): void {
   const pad = 4;
-  ctx.fillStyle = '#1a1008';
+  ctx.fillStyle = '#2c1d14';
   ctx.fillRect(hall.minX - pad, hall.minY - pad, hall.width + pad * 2, hall.height + pad * 2);
   if (img) {
     ctx.save();

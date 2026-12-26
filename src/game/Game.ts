@@ -37,6 +37,9 @@ import {
 } from '../render/hud.ts';
 import {
   applyInnCameraTransform,
+  clampInnCamera,
+  innHubBackgroundWorldBounds,
+  innHubPixelsPerUnit,
   innHubScreenDeltaForWorldPoint,
   innLayoutForView,
   innWorldHallBounds,
@@ -598,9 +601,7 @@ export class Game {
     const camLerp = Math.min(1, dt * 5);
     this.innCam.x += (this.innPlayerPos.x - this.innCam.x) * camLerp;
     this.innCam.y += (this.innPlayerPos.y - this.innCam.y) * camLerp;
-    const margin = 6;
-    this.innCam.x = Math.max(INN_HALL.minX + margin, Math.min(INN_HALL.maxX - margin, this.innCam.x));
-    this.innCam.y = Math.max(INN_HALL.minY + margin, Math.min(INN_HALL.maxY - margin, this.innCam.y));
+    this.innCam = clampInnCamera(this.innCam, this.viewW, this.viewH);
 
     if (!this.overlay && this.input.consumePress('e')) {
       const hit = INN_INTERACTABLES.find(
@@ -614,11 +615,7 @@ export class Game {
         (z) =>
           Math.hypot(z.pos.x - this.innPlayerPos.x, z.pos.y - this.innPlayerPos.y) < z.radius + 0.5,
       );
-      this.hint = near
-        ? `${near.label} — Tap ring or [E]`
-        : this.input.prefersPointer
-          ? 'Tap floor to walk · WASD still works'
-          : 'WASD explore the hall';
+      this.hint = near ? `${near.label} — Tap ring or [E]` : '';
     }
     this.updateTapRipples(dt);
   }
@@ -1019,6 +1016,7 @@ export class Game {
     const ctx = this.ctx;
     const w = this.viewW;
     const h = this.viewH;
+    this.innCam = clampInnCamera(this.innCam, w, h);
     const assets = this.assets ?? getGameAssets();
     if (!assets) {
       ctx.fillStyle = '#2c1d14';
@@ -1352,5 +1350,45 @@ export class Game {
   /** Screen delta for a world anchor when the camera moves (for parallax lock tests). */
   hubWorldScreenDelta(world: Vec2, camA: Vec2, camB: Vec2): Vec2 {
     return innHubScreenDeltaForWorldPoint(world, camA, camB, this.viewW, this.viewH);
+  }
+
+  /** Extreme clamped hall camera poses for screenshot regression tests. */
+  hubInnCameraExtents(): { west: Vec2; east: Vec2; center: Vec2 } {
+    const ppu = innHubPixelsPerUnit(this.viewW, this.viewH);
+    const bg = innHubBackgroundWorldBounds(ppu);
+    const halfW = this.viewW / (2 * ppu);
+    const halfH = this.viewH / (2 * ppu);
+    const y = INN_HALL.danceCenter.y;
+    const west: Vec2 = {
+      x: bg.maxX - bg.minX <= halfW * 2 ? (bg.minX + bg.maxX) / 2 : bg.minX + halfW,
+      y: bg.maxY - bg.minY <= halfH * 2 ? (bg.minY + bg.maxY) / 2 : y,
+    };
+    const east: Vec2 = {
+      x: bg.maxX - bg.minX <= halfW * 2 ? (bg.minX + bg.maxX) / 2 : bg.maxX - halfW,
+      y: west.y,
+    };
+    const center: Vec2 = { x: (bg.minX + bg.maxX) / 2, y: (bg.minY + bg.maxY) / 2 };
+    return { west, east, center };
+  }
+
+  /** Samples at mid-height — counts pixels matching the hub backdrop fill (#2c1d14) outside the JPEG. */
+  hubVoidEdgePixelCount(): number {
+    const w = this.viewW;
+    const h = this.viewH;
+    const ctx = this.ctx;
+    const dpr = this.canvas.width / w;
+    const sample = (sx: number, sy: number): [number, number, number] => {
+      const d = ctx.getImageData(Math.floor(sx * dpr), Math.floor(sy * dpr), 1, 1).data;
+      return [d[0], d[1], d[2]];
+    };
+    const isBackdropFill = (rgb: [number, number, number]) =>
+      Math.abs(rgb[0] - 44) < 6 && Math.abs(rgb[1] - 29) < 6 && Math.abs(rgb[2] - 20) < 6;
+    const midY = Math.floor(h * 0.46);
+    let count = 0;
+    for (let x = 0; x < 16; x++) {
+      if (isBackdropFill(sample(x, midY))) count++;
+      if (isBackdropFill(sample(w - 1 - x, midY))) count++;
+    }
+    return count;
   }
 }
