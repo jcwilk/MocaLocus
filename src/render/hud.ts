@@ -77,6 +77,29 @@ function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: num
   return `${s}…`;
 }
 
+function wrapHudLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number,
+): string[] {
+  const words = text.split(/\s+/);
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width > maxWidth && line) {
+      lines.push(line);
+      line = word;
+      if (lines.length >= maxLines) return lines;
+    } else {
+      line = test;
+    }
+  }
+  if (line && lines.length < maxLines) lines.push(line);
+  return lines.length ? lines : [text];
+}
+
 /** Two-line spare-part label for narrow bench chips (e.g. "Prism" / "Head"). */
 function drawBenchPartLabel(
   ctx: CanvasRenderingContext2D,
@@ -601,17 +624,14 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
     drawVersionBadge(ctx, h);
   }
 
+  const menu = h.hideTopHudChrome ? null : menuButtonRect(h);
+  const menuBottom = menu ? menu.y + menu.h : pad;
+  const ry = menuBottom + 8;
+  const rxx = pad;
+  const rw = h.width - pad * 2;
+
   const objKind = h.wildsObjectiveKind;
-  const questLine = objKind
-    ? truncateText(
-        ctx,
-        `${h.wildsObjectiveDone ? '✓ ' : ''}${objectiveLabel(objKind)}`,
-        h.width < 520 ? 180 : 260,
-      )
-    : (() => {
-        const q = h.quests.find((qu) => qu.active);
-        return q ? `Quest: ${q.title}` : 'Quest: —';
-      })();
+  const objectivePrefix = h.wildsObjectiveDone ? '✓ ' : '';
   const mins = Math.floor(h.runTimer / 60);
   const secs = Math.floor(h.runTimer % 60)
     .toString()
@@ -620,28 +640,50 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
   const subLine = `Run ${runNo} · ${mins}:${secs} · Loot ${h.runLoot}`;
   const seedLine =
     h.wildsSeed !== undefined ? `Seed ${(h.wildsSeed & 0xffff).toString(16).padStart(4, '0')}` : '';
+
+  const innerW = rw - 20;
   ctx.font = '11px Cinzel, Georgia, serif';
-  const menu = h.hideTopHudChrome ? null : menuButtonRect(h);
-  const measureLines = [questLine, subLine, seedLine].filter(Boolean);
-  let ribbonW = 28;
-  for (const line of measureLines) {
-    ribbonW = Math.max(ribbonW, ctx.measureText(line).width + 28);
+  let objectiveLines: string[] = [];
+  if (objKind) {
+    objectiveLines = wrapHudLines(
+      ctx,
+      `${objectivePrefix}${objectiveLabel(objKind)}`,
+      innerW,
+      2,
+    );
+  } else {
+    const q = h.quests.find((qu) => qu.active);
+    const questLine = q ? `Quest: ${q.title}` : 'Quest: —';
+    objectiveLines = [truncateText(ctx, questLine, innerW)];
   }
-  const rw = Math.min(ribbonW, menu ? menu.w + 8 : ribbonW);
-  const rxx = menu ? Math.max(pad, menu.x + menu.w - rw) : h.width - rw - pad;
-  const ry = menu ? menu.y + menu.h + 8 : pad;
-  const ribbonH = seedLine ? 62 : 50;
+
+  ctx.font = '10px "Source Serif 4", Georgia, serif';
+  const contentH =
+    10 +
+    objectiveLines.length * 14 +
+    16 +
+    12 +
+    (seedLine ? 14 : 0) +
+    10;
+  const ribbonH = Math.max(56, contentH);
+
   drawWoodGoldFrame(ctx, rxx, ry, rw, ribbonH);
   drawParchmentInset(ctx, rxx, ry, rw, ribbonH);
   ctx.fillStyle = INK;
   ctx.textAlign = 'left';
-  ctx.fillText(truncateText(ctx, questLine, rw - 20), rxx + 10, ry + (seedLine ? 22 : 18));
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = '11px Cinzel, Georgia, serif';
+  let textY = ry + 18;
+  for (const line of objectiveLines) {
+    ctx.fillText(line, rxx + 10, textY);
+    textY += 14;
+  }
   ctx.fillStyle = INK_MUTED;
   ctx.font = '10px "Source Serif 4", Georgia, serif';
-  ctx.fillText(subLine, rxx + 10, ry + (seedLine ? 40 : 36));
+  ctx.fillText(subLine, rxx + 10, textY + 4);
   if (seedLine) {
     ctx.globalAlpha = 0.72;
-    ctx.fillText(seedLine, rxx + 10, ry + 54);
+    ctx.fillText(seedLine, rxx + 10, textY + 18);
     ctx.globalAlpha = 1;
   }
 }

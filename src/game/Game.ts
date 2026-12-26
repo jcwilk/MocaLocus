@@ -26,12 +26,12 @@ import { drawClickableButton, pointInRegion, type UiRegion } from './uiRegions.t
 import {
   generateWildsMap,
   mulberry32,
-  nextWildsSeed,
   objectiveLabel,
   type WildsMap,
 } from '../scenes/wildsScene.ts';
 import { MUTATIONS } from './mutations.ts';
 import {
+  advanceRunForNextPortal,
   applyGhostResurrectionMutations,
   ghostDimensionLoss,
   goldFromRunLoot,
@@ -152,7 +152,7 @@ export class Game {
   inventoryGems = [...GEM_POOL];
   runLoot = 0;
   wildsSeed = 42;
-  runNumber = 0;
+  runNumber = 1;
   completedRuns = 0;
   wildsMap!: WildsMap;
   explorationDone = false;
@@ -665,7 +665,7 @@ export class Game {
     this.inventoryGems = s.inventoryGems;
     this.runLoot = s.runLoot;
     this.wildsSeed = s.wildsSeed;
-    this.runNumber = s.runNumber ?? 0;
+    this.runNumber = Math.max(1, s.runNumber ?? 1);
     this.completedRuns = s.completedRuns ?? 0;
     this.explorationDone = s.explorationDone;
     this.scene = s.scene === 'wilds' ? 'inn' : s.scene;
@@ -886,13 +886,13 @@ export class Game {
     return obj ? { ...obj.center } : { x: 22, y: 16 };
   }
 
-  beginNewWildsRun(): void {
-    this.wildsSeed = nextWildsSeed(this.wildsSeed);
-    this.runNumber += 1;
+  prepareNextRunAfterFinish(): void {
+    const next = advanceRunForNextPortal(this.runNumber, this.wildsSeed);
+    this.runNumber = next.runNumber;
+    this.wildsSeed = next.wildsSeed;
   }
 
   startWilds(): void {
-    this.beginNewWildsRun();
     this.scene = 'wilds';
     this.overlay = null;
     this.wildsMap = generateWildsMap(this.wildsSeed, this.runNumber);
@@ -1001,8 +1001,7 @@ export class Game {
   }
 
   resurrectFromGhostDimension(): void {
-    this.runNumber += 1;
-    this.wildsSeed = nextWildsSeed(this.wildsSeed);
+    this.prepareNextRunAfterFinish();
     this.scene = 'inn';
     this.overlay = null;
     this.explorationDone = false;
@@ -1025,6 +1024,7 @@ export class Game {
     const goldKept = goldFromRunLoot(this.runLoot);
     this.player.gold += goldKept;
     this.completedRuns += 1;
+    this.prepareNextRunAfterFinish();
     this.scene = 'inn';
     this.overlay = null;
     this.explorationDone = false;

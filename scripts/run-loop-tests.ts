@@ -3,9 +3,11 @@ import {
   generateWildsMap,
   mapSignature,
   objectiveKindForRun,
+  OBJECTIVE_KINDS,
   nextWildsSeed,
 } from '../src/scenes/wildsScene.ts';
 import {
+  advanceRunForNextPortal,
   applyGhostResurrectionMutations,
   ghostDimensionLoss,
   goldFromRunLoot,
@@ -23,11 +25,35 @@ function testSeededLayoutsDiffer(): void {
 }
 
 function testObjectiveRotation(): void {
-  const kinds = new Set<string>();
+  assert.equal(objectiveKindForRun(1), OBJECTIVE_KINDS[0]);
+  assert.equal(objectiveKindForRun(2), OBJECTIVE_KINDS[1]);
+  assert.equal(objectiveKindForRun(3), OBJECTIVE_KINDS[2]);
+  assert.equal(objectiveKindForRun(4), OBJECTIVE_KINDS[0]);
   for (let run = 1; run <= 9; run++) {
-    kinds.add(objectiveKindForRun(run, 42));
+    assert.equal(objectiveKindForRun(run), OBJECTIVE_KINDS[(run - 1) % 3]);
   }
-  assert.equal(kinds.size, 3, 'objective rotation should hit all three kinds');
+}
+
+function testSequentialRunNumbers(): void {
+  let runNumber = 1;
+  let wildsSeed = 42;
+
+  assert.equal(objectiveKindForRun(runNumber), 'beacon');
+  // Enter wilds — counters unchanged
+  assert.equal(runNumber, 1);
+
+  ({ runNumber, wildsSeed } = advanceRunForNextPortal(runNumber, wildsSeed));
+  assert.equal(runNumber, 2);
+  assert.equal(objectiveKindForRun(runNumber), 'relic');
+  // Enter wilds again — still 2
+  assert.equal(runNumber, 2);
+
+  ({ runNumber, wildsSeed } = advanceRunForNextPortal(runNumber, wildsSeed));
+  assert.equal(runNumber, 3);
+  assert.equal(objectiveKindForRun(runNumber), 'guardian');
+
+  ({ runNumber, wildsSeed } = advanceRunForNextPortal(runNumber, wildsSeed));
+  assert.equal(runNumber, 4);
 }
 
 function testGhostKeepsXpClearsLoot(): void {
@@ -60,6 +86,7 @@ function testPartyWipe(): void {
 
 testSeededLayoutsDiffer();
 testObjectiveRotation();
+testSequentialRunNumbers();
 testGhostKeepsXpClearsLoot();
 testReturnBanking();
 testPartyWipe();

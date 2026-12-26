@@ -24,8 +24,11 @@ export interface WildsMap {
 
 export const OBJECTIVE_KINDS: WildsObjectiveKind[] = ['beacon', 'relic', 'guardian'];
 
-export function objectiveKindForRun(runNumber: number, seed: number): WildsObjectiveKind {
-  const idx = Math.abs((runNumber * 31 + seed) % OBJECTIVE_KINDS.length);
+/** Cycles beacon → relic → guardian on consecutive run numbers (1-based). */
+export function objectiveKindForRun(runNumber: number, _seed = 0): WildsObjectiveKind {
+  const idx =
+    (((runNumber - 1) % OBJECTIVE_KINDS.length) + OBJECTIVE_KINDS.length) %
+    OBJECTIVE_KINDS.length;
   return OBJECTIVE_KINDS[idx]!;
 }
 

@@ -1,5 +1,6 @@
 import type { Character } from './types.ts';
 import { DEFAULT_STARTING_MUTATIONS } from './mutations.ts';
+import { nextWildsSeed } from '../scenes/wildsScene.ts';
 
 export interface RunLootLedger {
   runLoot: number;
@@ -58,4 +59,15 @@ export function applyGhostResurrectionMutations(
 
 export function partyWiped(partyHp: number[]): boolean {
   return partyHp.length > 0 && partyHp.every((hp) => hp <= 0);
+}
+
+/** Advance counters once when a wilds run ends (return portal or ghost resurrection). */
+export function advanceRunForNextPortal(
+  runNumber: number,
+  wildsSeed: number,
+): { runNumber: number; wildsSeed: number } {
+  return {
+    runNumber: runNumber + 1,
+    wildsSeed: nextWildsSeed(wildsSeed),
+  };
 }
