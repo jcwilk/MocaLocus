@@ -326,10 +326,10 @@ export function drawHubPartyBar(
     regions.push(touchHitRegion('combat_pause_toggle', pausePillX, pausePillY, pw, ph));
   } else if (opts.showPauseControl) {
     const labelPause = h.width >= 720;
-    const pw = labelPause ? 100 : pauseTouchH;
+    const pw = labelPause ? Math.min(100, partyW - 16) : pauseTouchH;
     const ph = pauseTouchH;
-    pausePillX = Math.max(margin, pbx + partyW - pw);
-    pausePillY = pby + partyH / 2 - ph / 2;
+    pausePillX = Math.max(margin, pbx);
+    pausePillY = Math.max(margin, pby - ph - 6);
     ctx.fillStyle = 'rgba(22, 18, 14, 0.88)';
     roundRectPath(ctx, pausePillX, pausePillY, pw, ph, 8);
     ctx.fill();

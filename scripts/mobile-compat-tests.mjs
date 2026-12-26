@@ -28,6 +28,28 @@ async function bootPage(browser, viewport, touch) {
   return { context, page, consoleErrors, pageErrors };
 }
 
+async function checkPauseOverlap(page) {
+  return page.evaluate(() => {
+    const overlap = (a, b) =>
+      a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    const g = window.__MOCALOCUS__;
+    const pause = g.uiRegions.find((r) => r.id === 'combat_pause_toggle');
+    const party = g.uiRegions.filter((r) => r.id.startsWith('party_member_'));
+    if (!pause || pause.x < 12) {
+      return { ok: false, reason: 'missing or misplaced pause control', pause };
+    }
+    if (pause.h < 44) {
+      return { ok: false, reason: 'pause touch target too short', pause };
+    }
+    for (const slot of party) {
+      if (overlap(pause, slot)) {
+        return { ok: false, reason: `pause overlaps ${slot.id}`, pause, slot };
+      }
+    }
+    return { ok: true, pause };
+  });
+}
+
 async function startPreview() {
   const previewServer = await preview({
     root,
@@ -110,6 +132,67 @@ async function main() {
       await page.screenshot({ path: path.join(artifactsDir, cam.file), type: 'png' });
     }
 
+    await page.evaluate(() => {
+      const g = window.__MOCALOCUS__;
+      g.bootstrapDemoSave();
+      g.scene = 'inn';
+      g.overlay = null;
+      g.showCharacter = false;
+      g.innPlayerPos = { x: 22, y: 12 };
+      g.innCam = { x: 22, y: 12 };
+      g.render();
+    });
+    await page.keyboard.down('a');
+    for (let i = 0; i < 90; i++) {
+      await page.evaluate(() => {
+        const g = window.__MOCALOCUS__;
+        g.tick(0.05);
+        g.render();
+      });
+    }
+    await page.keyboard.up('a');
+    const portalReach = await page.evaluate(() => {
+      const g = window.__MOCALOCUS__;
+      return {
+        playerX: g.innPlayerPos.x,
+        hint: g.hint,
+        scene: g.scene,
+      };
+    });
+    if (portalReach.playerX > 9.55 || !portalReach.hint.includes('Portal to the Wilds')) {
+      console.error('Desktop walk-west did not reach portal interact range', portalReach);
+      failed = true;
+    }
+    await page.keyboard.press('e');
+    await page.evaluate(() => window.__MOCALOCUS__.tick(0.05));
+    const afterPortal = await page.evaluate(() => window.__MOCALOCUS__.scene);
+    if (afterPortal !== 'wilds') {
+      console.error('Pressing E at west portal did not enter Wilds', { afterPortal, portalReach });
+      failed = true;
+    }
+
+    await page.evaluate(() => {
+      const g = window.__MOCALOCUS__;
+      g.bootstrapDemoSave();
+      g.scene = 'inn';
+      g.overlay = null;
+    });
+    const portalTap = await page.evaluate(() => {
+      const g = window.__MOCALOCUS__;
+      const screen = g.portalScreenCenter();
+      g.handleScenePointerTap(screen.x, screen.y);
+      for (let i = 0; i < 160; i++) g.tick(0.05);
+      return g.scene;
+    });
+    if (portalTap !== 'wilds') {
+      console.error('Tap portal walk did not transition to Wilds', portalTap);
+      failed = true;
+    }
+    await page.screenshot({
+      path: path.join(artifactsDir, 'v035-wilds-after-portal-1280x720.png'),
+      type: 'png',
+    });
+
     const hubLock = await page.evaluate(() => {
       const g = window.__MOCALOCUS__;
       const { west, east, center: start } = g.hubInnCameraExtents();
@@ -134,17 +217,27 @@ async function main() {
       window.__MOCALOCUS__.render();
     });
     await page.screenshot({
-      path: path.join(artifactsDir, 'v034-combat-paused-1280x720.png'),
+      path: path.join(artifactsDir, 'v035-combat-paused-1280x720.png'),
       type: 'png',
     });
-    const pauseLayout = await page.evaluate(() => {
+    const pausePaused = await checkPauseOverlap(page);
+    if (!pausePaused.ok) {
+      console.error('Desktop combat paused pause pill layout', pausePaused);
+      failed = true;
+    }
+
+    await page.evaluate(() => {
       const g = window.__MOCALOCUS__;
-      const pause = g.uiRegions.find((r) => r.id === 'combat_pause_toggle');
-      const versionY = 12 + 44;
-      return { pause, versionY, paused: g.paused };
+      g.paused = false;
+      g.render();
     });
-    if (!pauseLayout.pause || pauseLayout.pause.x < 12) {
-      console.error('Desktop combat pause control misplaced', pauseLayout);
+    await page.screenshot({
+      path: path.join(artifactsDir, 'v035-combat-running-1280x720.png'),
+      type: 'png',
+    });
+    const pauseRunning = await checkPauseOverlap(page);
+    if (!pauseRunning.ok) {
+      console.error('Desktop combat running PAUSE button overlaps party', pauseRunning);
       failed = true;
     }
 
@@ -235,23 +328,33 @@ async function main() {
       console.error('Portrait UI regions clip viewport', clip);
       failed = true;
     }
+
+    await page.evaluate(() => {
+      const g = window.__MOCALOCUS__;
+      g.screenshotWildsCombat();
+      g.paused = false;
+      g.render();
+    });
+    const portraitRunningPause = await checkPauseOverlap(page);
+    if (!portraitRunningPause.ok) {
+      console.error('Portrait running PAUSE overlaps party', portraitRunningPause);
+      failed = true;
+    }
   });
 
   await mobileScenario(
     'android-landscape-running',
     { width: 915, height: 412 },
-    'v034-combat-running-915x412.png',
+    'v035-combat-running-915x412.png',
     async (page) => {
       await page.evaluate(() => {
         window.__MOCALOCUS__.screenshotWildsCombat();
         window.__MOCALOCUS__.paused = false;
         window.__MOCALOCUS__.render();
       });
-      const pauseBtn = await page.evaluate(() =>
-        window.__MOCALOCUS__.uiRegions.find((r) => r.id === 'combat_pause_toggle'),
-      );
-      if (!pauseBtn || pauseBtn.x < 12) {
-        console.error('Landscape running pause control missing or clipped', pauseBtn);
+      const pauseLayout = await checkPauseOverlap(page);
+      if (!pauseLayout.ok) {
+        console.error('Landscape running pause control overlaps party', pauseLayout);
         failed = true;
       }
     },

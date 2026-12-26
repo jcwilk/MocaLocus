@@ -583,7 +583,14 @@ export class Game {
       const dx = this.walkTarget.x - this.innPlayerPos.x;
       const dy = this.walkTarget.y - this.innPlayerPos.y;
       const d = Math.hypot(dx, dy);
-      if (d < 0.22) {
+      const destZone = INN_INTERACTABLES.find(
+        (z) => Math.hypot(z.pos.x - this.walkTarget!.x, z.pos.y - this.walkTarget!.y) < 0.08,
+      );
+      const withinDestZone =
+        destZone &&
+        Math.hypot(destZone.pos.x - this.innPlayerPos.x, destZone.pos.y - this.innPlayerPos.y) <
+          destZone.radius;
+      if (d < 0.22 || (this.walkOnArrive && withinDestZone)) {
         const done = this.walkOnArrive;
         this.walkTarget = null;
         this.walkOnArrive = null;
@@ -1350,6 +1357,13 @@ export class Game {
   /** Screen delta for a world anchor when the camera moves (for parallax lock tests). */
   hubWorldScreenDelta(world: Vec2, camA: Vec2, camB: Vec2): Vec2 {
     return innHubScreenDeltaForWorldPoint(world, camA, camB, this.viewW, this.viewH);
+  }
+
+  /** Playwright: painted portal anchor in current inn view (tap-to-walk target). */
+  portalScreenCenter(): Vec2 {
+    const portal = INN_INTERACTABLES.find((z) => z.zone === 'portal');
+    if (!portal) return { x: this.viewW / 2, y: this.viewH / 2 };
+    return worldToPainted(portal.pos, innLayoutForView(this.innCam, this.viewW, this.viewH));
   }
 
   /** Extreme clamped hall camera poses for screenshot regression tests. */

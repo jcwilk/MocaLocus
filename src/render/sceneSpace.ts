@@ -228,10 +228,10 @@ export function worldToPainted(pos: Vec2, layout: PaintedLayout): Vec2 {
 export function paintedToWorld(sx: number, sy: number, layout: PaintedLayout): Vec2 {
   const rx = sx - layout.anchorScreen.x;
   const ry = sy - layout.anchorScreen.y;
-  const skew = layout.depthSkew * layout.pixelsPerUnit;
   const scale = layout.pixelsPerUnit;
-  const dx = (rx * scale - ry * skew) / (scale * scale + skew * skew);
-  const dy = (ry - dx * skew) / scale;
+  const skew = layout.depthSkew;
+  const dx = rx / scale;
+  const dy = ry / scale - skew * dx;
   return {
     x: layout.anchorWorld.x + dx,
     y: layout.anchorWorld.y + dy,
