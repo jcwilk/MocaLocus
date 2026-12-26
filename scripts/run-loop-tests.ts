@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import {
+  generateWildsMap,
+  mapSignature,
+  objectiveKindForRun,
+  OBJECTIVE_KINDS,
+  nextWildsSeed,
+} from '../src/scenes/wildsScene.ts';
+import {
+  advanceRunForNextPortal,
+  applyGhostResurrectionMutations,
+  ghostDimensionLoss,
+  goldFromRunLoot,
+  partyWiped,
+  xpEarnedSinceRunStart,
+} from '../src/game/runLoop.ts';
+import type { Character } from '../src/game/types.ts';
+
+function testSeededLayoutsDiffer(): void {
+  const a = generateWildsMap(42, 1);
+  const b = generateWildsMap(99, 1);
+  const c = generateWildsMap(42, 2);
+  assert.notEqual(mapSignature(a), mapSignature(b), 'different seeds should differ');
+  assert.notEqual(mapSignature(a), mapSignature(c), 'same seed different runNumber should differ');
+}
+
+function testObjectiveRotation(): void {
+  assert.equal(objectiveKindForRun(1), OBJECTIVE_KINDS[0]);
+  assert.equal(objectiveKindForRun(2), OBJECTIVE_KINDS[1]);
+  assert.equal(objectiveKindForRun(3), OBJECTIVE_KINDS[2]);
+  assert.equal(objectiveKindForRun(4), OBJECTIVE_KINDS[0]);
+  for (let run = 1; run <= 9; run++) {
+    assert.equal(objectiveKindForRun(run), OBJECTIVE_KINDS[(run - 1) % 3]);
+  }
+}
+
+function testSequentialRunNumbers(): void {
+  let runNumber = 1;
+  let wildsSeed = 42;
+
+  assert.equal(objectiveKindForRun(runNumber), 'beacon');
+  // Enter wilds — counters unchanged
+  assert.equal(runNumber, 1);
+
+  ({ runNumber, wildsSeed } = advanceRunForNextPortal(runNumber, wildsSeed));
+  assert.equal(runNumber, 2);
+  assert.equal(objectiveKindForRun(runNumber), 'relic');
+  // Enter wilds again — still 2
+  assert.equal(runNumber, 2);
+
+  ({ runNumber, wildsSeed } = advanceRunForNextPortal(runNumber, wildsSeed));
+  assert.equal(runNumber, 3);
+  assert.equal(objectiveKindForRun(runNumber), 'guardian');
+
+  ({ runNumber, wildsSeed } = advanceRunForNextPortal(runNumber, wildsSeed));
+  assert.equal(runNumber, 4);
+}
+
+function testGhostKeepsXpClearsLoot(): void {
+  const player = {
+    xp: 120,
+    mutationIds: ['fire_touched', 'extra_arm'],
+  } as Character;
+  const runStartXp = 100;
+  assert.equal(xpEarnedSinceRunStart(player, runStartXp), 20);
+  const loss = ghostDimensionLoss(8, player.mutationIds, ['fire_touched']);
+  assert.equal(loss.goldLostValue, goldFromRunLoot(8));
+  assert.deepEqual(loss.chaosMutationsLost, ['extra_arm']);
+  const after = applyGhostResurrectionMutations(player.mutationIds, ['fire_touched']);
+  assert.deepEqual(after, ['fire_touched']);
+}
+
+function testReturnBanking(): void {
+  let gold = 50;
+  const runLoot = 10;
+  gold += goldFromRunLoot(runLoot);
+  assert.equal(gold, 100);
+  const nextSeed = nextWildsSeed(42);
+  assert.notEqual(nextSeed, 42);
+}
+
+function testPartyWipe(): void {
+  assert.equal(partyWiped([0, 0, 0]), true);
+  assert.equal(partyWiped([0, 5]), false);
+}
+
+testSeededLayoutsDiffer();
+testObjectiveRotation();
+testSequentialRunNumbers();
+testGhostKeepsXpClearsLoot();
+testReturnBanking();
+testPartyWipe();
+
+console.log('run-loop unit tests passed');

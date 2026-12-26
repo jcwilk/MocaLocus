@@ -222,6 +222,74 @@ export function drawReturnPortalRing(
   ctx.stroke();
   ctx.setLineDash([]);
   drawPortalParticles(ctx, p, t, 1.1);
+  ctx.fillStyle = 'rgba(180, 255, 230, 0.92)';
+  ctx.font = 'bold 11px Cinzel, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Return Portal', p.x, p.y - 28);
+  ctx.restore();
+}
+
+const BEACON_LABEL = '#f4e4bc';
+
+export function drawChaosBeacon(
+  ctx: CanvasRenderingContext2D,
+  pos: Vec2,
+  layout: PaintedLayout,
+  t: number,
+  active: boolean,
+): void {
+  const p = worldToPainted(pos, layout);
+  const pulse = 1 + Math.sin(t * 4) * 0.15;
+  ctx.save();
+  const g = ctx.createRadialGradient(p.x, p.y - 40, 4, p.x, p.y - 40, 52 * pulse);
+  g.addColorStop(0, active ? 'rgba(200, 120, 255, 0.95)' : 'rgba(120, 180, 255, 0.85)');
+  g.addColorStop(0.45, 'rgba(80, 40, 140, 0.55)');
+  g.addColorStop(1, 'rgba(20, 10, 40, 0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y - 40, 50 * pulse, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(228, 192, 104, 0.9)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(p.x, p.y - 70);
+  ctx.lineTo(p.x, p.y - 18);
+  ctx.stroke();
+  ctx.fillStyle = BEACON_LABEL;
+  ctx.font = 'bold 10px Cinzel, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Chaos Beacon', p.x, p.y - 76);
+  ctx.restore();
+}
+
+export function drawRelicPedestal(
+  ctx: CanvasRenderingContext2D,
+  pos: Vec2,
+  layout: PaintedLayout,
+  t: number,
+  collected: boolean,
+): void {
+  const p = worldToPainted(pos, layout);
+  ctx.save();
+  ctx.fillStyle = '#3e281b';
+  ctx.fillRect(p.x - 22, p.y - 8, 44, 14);
+  if (!collected) {
+    const bob = Math.sin(t * 3) * 4;
+    const g = ctx.createRadialGradient(p.x, p.y - 32 + bob, 2, p.x, p.y - 32 + bob, 28);
+    g.addColorStop(0, 'rgba(255, 230, 140, 0.95)');
+    g.addColorStop(1, 'rgba(180, 120, 40, 0.2)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y - 32 + bob, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(228, 192, 104, 0.95)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(244, 228, 188, 0.92)';
+  ctx.font = '10px Cinzel, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(collected ? 'Relic recovered' : 'Lost Relic', p.x, p.y - 48);
   ctx.restore();
 }
 
