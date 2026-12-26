@@ -1148,9 +1148,12 @@ export class Game {
       depthSkew: 0.32,
     };
     ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, Math.max(36, ppu * 1.1), 0, Math.PI * 2);
-    ctx.clip();
+    const fullBody = scale >= 0.85;
+    if (!fullBody) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(40, ppu * 1.85), 0, Math.PI * 2);
+      ctx.clip();
+    }
     drawSpriteEntity(ctx, fake, assets, previewLayout, [], this.time);
     ctx.restore();
   }
@@ -1203,11 +1206,24 @@ export class Game {
       ctx.fillStyle = '#2c1d14';
       ctx.font = 'bold 18px Cinzel, Georgia, serif';
       ctx.fillText('Character Creation', leftX, yL + 16);
-      yL += 28;
-      const previewSlotH = 52;
-      const previewCy = yL + previewSlotH / 2;
-      this.drawCreatePreviewSprite(ctx, leftX + leftColW / 2, previewCy, vw, vh, 0.65);
-      yL += previewSlotH + 4;
+      const titleBottom = yL + 22;
+      yL = titleBottom + 10;
+      const previewSlotH = 58;
+      const previewTop = yL;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(leftX, previewTop, leftColW, previewSlotH);
+      ctx.clip();
+      this.drawCreatePreviewSprite(
+        ctx,
+        leftX + leftColW / 2,
+        previewTop + previewSlotH / 2 + 6,
+        vw,
+        vh,
+        0.52,
+      );
+      ctx.restore();
+      yL = previewTop + previewSlotH + 6;
       const specH = 40;
       const arrowPad = 44;
       drawClickableButton(ctx, leftX, yL, 40, specH, '◀', 'create_species_prev', 'dark', regions);
@@ -1271,15 +1287,18 @@ export class Game {
       const leftColW = splitX - contentLeft - 10;
       const rightLeft = splitX + 10;
       const rightColW = px + pw - inset - rightLeft;
+      const previewTop = py + 20;
+      const previewBottom = innerBottom - 12;
       const previewCx = rightLeft + rightColW / 2;
-      const previewCy = py + ph * 0.46;
+      const previewCy = (previewTop + previewBottom) / 2;
       ctx.save();
       ctx.beginPath();
-      ctx.rect(rightLeft, py + 44, rightColW, ph - 56);
+      ctx.rect(rightLeft, previewTop, rightColW, previewBottom - previewTop);
       ctx.clip();
       this.drawCreatePreviewSprite(ctx, previewCx, previewCy, vw, vh, 0.92);
       ctx.restore();
 
+      const leftColCx = contentLeft + leftColW / 2;
       let y = py + 24;
       ctx.textAlign = 'left';
       ctx.fillStyle = '#2c1d14';
@@ -1298,12 +1317,14 @@ export class Game {
         'dark',
         regions,
       );
+      ctx.fillStyle = '#2c1a0e';
       ctx.font = '600 15px Cinzel, Georgia, serif';
-      ctx.fillText(sp.label, contentLeft + 52, y + 26);
+      ctx.textAlign = 'center';
+      ctx.fillText(sp.label, leftColCx, y + 26);
       y += btnH + 6;
       ctx.font = '12px "Source Serif 4", Georgia, serif';
       ctx.fillStyle = '#5a3d28';
-      ctx.fillText(truncateCreateDesc(ctx, sp.desc, leftColW - 8), contentLeft, y + 12);
+      ctx.fillText(truncateCreateDesc(ctx, sp.desc, leftColW - 16), leftColCx, y + 12);
       y += 28;
       y = this.drawCreateNameButtons(ctx, regions, contentLeft, y, leftColW, btnH);
       y += 10;
@@ -1319,14 +1340,16 @@ export class Game {
         'dark',
         regions,
       );
-      ctx.fillStyle = '#2c1d14';
+      ctx.fillStyle = '#2c1a0e';
       ctx.font = '13px "Source Serif 4", Georgia, serif';
-      ctx.fillText(`Palette ${this.createPalette}`, contentLeft + 52, y + 28);
+      ctx.textAlign = 'center';
+      ctx.fillText(`Palette ${this.createPalette}`, leftColCx, y + 28);
       y += btnH + 10;
       this.drawCreateStatRows(ctx, regions, contentLeft, y, leftColW, false, 40, 44);
       const beginY = innerBottom - btnH;
-      ctx.fillStyle = '#2c1d14';
+      ctx.fillStyle = '#2c1a0e';
       ctx.font = '600 12px Cinzel, Georgia, serif';
+      ctx.textAlign = 'left';
       ctx.fillText(`Points left: ${this.createPointsLeft}`, contentLeft, beginY - 10);
       drawClickableButton(
         ctx,

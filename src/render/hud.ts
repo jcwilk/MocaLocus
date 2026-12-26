@@ -769,19 +769,35 @@ export function drawCharacterPanel(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = PARCHMENT;
-  ctx.font = landscape ? 'bold 16px Cinzel, Georgia, serif' : 'bold 22px Cinzel, Georgia, serif';
-  ctx.fillText('Character', leftX + 16, innerY + 26);
+  const closeLeft = x + w - 108;
   const portraitR = landscape ? 22 : 36;
   const portraitCx = leftX + 16 + portraitR;
-  const portraitCy = innerY + (landscape ? 62 : 76);
-  drawPortraitCircle(ctx, a?.portraitHero ?? null, portraitCx, portraitCy, portraitR, 'H');
+  const portraitCy = innerY + (landscape ? 62 : stackPanels ? 88 : 76);
   const nameX = portraitCx + portraitR + 12;
-  const nameColW = leftX + panelW - nameX - 12;
-  ctx.font = landscape ? '13px "Source Serif 4", Georgia, serif' : '16px "Source Serif 4", Georgia, serif';
-  ctx.fillText(truncateText(ctx, p.name, nameColW), nameX, innerY + (landscape ? 46 : 62));
+  const nameColW = closeLeft - nameX - 12;
+  if (stackPanels && !landscape) {
+    ctx.font = 'bold 10px Cinzel, Georgia, serif';
+    ctx.fillStyle = 'rgba(244, 232, 206, 0.75)';
+    ctx.fillText('CHARACTER', leftX + 16, innerY + 22);
+    ctx.fillStyle = PARCHMENT;
+    ctx.font = '17px "Source Serif 4", Georgia, serif';
+    ctx.fillText(truncateText(ctx, p.name, closeLeft - leftX - 28), leftX + 16, innerY + 42);
+    drawPortraitCircle(ctx, a?.portraitHero ?? null, portraitCx, portraitCy, portraitR, 'H');
+  } else {
+    ctx.font = landscape ? 'bold 16px Cinzel, Georgia, serif' : 'bold 22px Cinzel, Georgia, serif';
+    ctx.fillText('Character', leftX + 16, innerY + 26);
+    drawPortraitCircle(ctx, a?.portraitHero ?? null, portraitCx, portraitCy, portraitR, 'H');
+    ctx.font = landscape ? '13px "Source Serif 4", Georgia, serif' : '16px "Source Serif 4", Georgia, serif';
+    ctx.fillText(truncateText(ctx, p.name, nameColW), nameX, innerY + (landscape ? 46 : 62));
+  }
   ctx.fillStyle = 'rgba(244, 232, 206, 0.75)';
   ctx.font = '11px Cinzel, Georgia, serif';
-  ctx.fillText(p.species.replace(/_/g, ' '), nameX, innerY + (landscape ? 62 : 80));
+  const speciesX = stackPanels && !landscape ? leftX + 16 : nameX;
+  ctx.fillText(
+    p.species.replace(/_/g, ' '),
+    speciesX,
+    innerY + (landscape ? 62 : stackPanels ? 58 : 80),
+  );
 
   const stats: [string, number][] = [
     ['HP', maxHpFromStats(p)],
@@ -1078,6 +1094,27 @@ function drawEquippedSocketsColumn(
   return y;
 }
 
+function drawSpareGemIcon(
+  ctx: CanvasRenderingContext2D,
+  gx: number,
+  gy: number,
+  size: number,
+  color: string,
+): void {
+  ctx.strokeStyle = GOLD;
+  ctx.strokeRect(gx, gy, size, size);
+  ctx.fillStyle = color;
+  const cx = gx + size / 2;
+  const pad = Math.max(3, Math.floor(size * 0.12));
+  ctx.beginPath();
+  ctx.moveTo(cx, gy + pad);
+  ctx.lineTo(gx + size - pad, gy + size / 2);
+  ctx.lineTo(cx, gy + size - pad);
+  ctx.lineTo(gx + pad, gy + size / 2);
+  ctx.closePath();
+  ctx.fill();
+}
+
 function drawSpareInventoryColumn(
   ctx: CanvasRenderingContext2D,
   h: HudContext,
@@ -1087,6 +1124,7 @@ function drawSpareInventoryColumn(
   colW: number,
   bottomY: number,
   compact: boolean,
+  landscape: boolean,
 ): void {
   const parts = h.inventoryParts ?? PART_POOL;
   const gems = h.inventoryGems ?? GEM_POOL;
@@ -1118,33 +1156,25 @@ function drawSpareInventoryColumn(
   ctx.font = 'bold 10px Cinzel, Georgia, serif';
   ctx.fillText('Spare gems', rightX, y);
   y += compact ? 14 : 16;
-  const gemCols = stackGemCols(colW, compact);
-  const gemGap = 8;
-  const gemCell = Math.floor((colW - gemGap * (gemCols - 1)) / gemCols);
-  const gemRowH = gemCell + 18;
+  const gemIcon = landscape ? 32 : 36;
+  const gemCellH = landscape ? 46 : 54;
+  const gemGap = 10;
+  const gemCols = Math.max(2, Math.min(3, Math.floor((colW + gemGap) / (gemIcon + 56))));
+  const slotW = Math.floor((colW - gemGap * (gemCols - 1)) / gemCols);
   let gemGridBottom = y;
   gems.slice(0, 6).forEach((gem, i) => {
-    const gx = rightX + (i % gemCols) * (gemCell + gemGap);
-    const gy = y + Math.floor(i / gemCols) * gemRowH;
-    gemGridBottom = Math.max(gemGridBottom, gy + gemCell + 16);
-    ctx.strokeStyle = GOLD;
-    ctx.strokeRect(gx, gy, gemCell, gemCell);
-    ctx.fillStyle = gem.color;
-    const cx = gx + gemCell / 2;
-    ctx.beginPath();
-    ctx.moveTo(cx, gy + 4);
-    ctx.lineTo(gx + gemCell - 4, gy + gemCell / 2);
-    ctx.lineTo(cx, gy + gemCell - 4);
-    ctx.lineTo(gx + 4, gy + gemCell / 2);
-    ctx.closePath();
-    ctx.fill();
+    const slotX = rightX + (i % gemCols) * (slotW + gemGap);
+    const slotY = y + Math.floor(i / gemCols) * gemCellH;
+    const iconX = slotX + Math.floor((slotW - gemIcon) / 2);
+    drawSpareGemIcon(ctx, iconX, slotY, gemIcon, gem.color);
+    gemGridBottom = Math.max(gemGridBottom, slotY + gemCellH);
     ctx.font = '8px "Source Serif 4", Georgia, serif';
     ctx.fillStyle = PARCHMENT;
     ctx.textAlign = 'center';
-    ctx.fillText(truncateText(ctx, gem.name, gemCell), gx + gemCell / 2, gy + gemCell + 12);
-    regions.push(touchHitRegion(`inv_gem_${gem.id}`, gx, gy, gemCell, gemCell));
+    ctx.fillText(truncateText(ctx, gem.name, slotW), slotX + slotW / 2, slotY + gemIcon + 12);
+    regions.push(touchHitRegion(`inv_gem_${gem.id}`, iconX, slotY, gemIcon, gemIcon));
   });
-  const swapY = Math.min(bottomY - 44, gemGridBottom + 12);
+  const swapY = Math.min(bottomY - 48, gemGridBottom + 10);
   drawClickableButton(
     ctx,
     rightX,
@@ -1156,11 +1186,6 @@ function drawSpareInventoryColumn(
     'bright',
     regions,
   );
-}
-
-function stackGemCols(colW: number, compact: boolean): number {
-  if (colW < 170) return 2;
-  return compact ? 2 : 3;
 }
 
 export function drawSocketSwapper(
@@ -1211,10 +1236,21 @@ export function drawSocketSwapper(
       w - 24,
       frameBottom,
       true,
+      false,
     );
   } else {
     drawEquippedSocketsColumn(ctx, h, regions, leftX, frameTop, colW, frameBottom - 4, landscape);
-    drawSpareInventoryColumn(ctx, h, regions, rightX, frameTop, colW, frameBottom - 4, landscape);
+    drawSpareInventoryColumn(
+      ctx,
+      h,
+      regions,
+      rightX,
+      frameTop,
+      colW,
+      frameBottom - 4,
+      landscape,
+      landscape,
+    );
   }
 }
 
@@ -1250,21 +1286,23 @@ export function drawConflictOverlay(
 
   if (landscape) {
     const gridLeft = px + Math.floor(panelW * 0.44);
-    const textMaxW = gridLeft - textX - 10;
+    const textMaxW = Math.min(panelW * 0.42 - 20, gridLeft - textX - 10);
+    ctx.fillStyle = INK;
     ctx.font = 'bold 13px Cinzel, Georgia, serif';
-    ctx.fillText('Personal Conflict —', textX, py + 24);
-    ctx.fillText('The Stolen Recipe', textX, py + 40);
+    ctx.textAlign = 'left';
+    ctx.fillText('Personal Conflict —', textX, py + 28);
+    ctx.fillText(truncateText(ctx, 'The Stolen Recipe', textMaxW), textX, py + 44);
     ctx.fillStyle = INK_MUTED;
     ctx.font = 'italic 11px "Source Serif 4", Georgia, serif';
-    ctx.fillText('"You stole my recipe!"', textX, py + 58);
+    ctx.fillText('"You stole my recipe!"', textX, py + 62);
     ctx.fillText(
       truncateText(ctx, '"Prove it!" Ember snarls, flour on her apron.', textMaxW),
       textX,
-      py + 72,
+      py + 76,
     );
     ctx.fillStyle = INK;
     ctx.font = '11px "Source Serif 4", Georgia, serif';
-    ctx.fillText('How will you settle this?', textX, py + 90);
+    ctx.fillText('How will you settle this?', textX, py + 94);
     const gridTop = py + 14;
     const gridW = px + panelW - 16 - gridLeft;
     const btnH = 38;
