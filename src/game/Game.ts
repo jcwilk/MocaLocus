@@ -14,6 +14,7 @@ import type {
   Quest,
   SpeciesId,
   StatKey,
+  Vec2,
 } from './types.ts';
 import { GEM_POOL, PART_POOL } from './items.ts';
 import {
@@ -21,7 +22,7 @@ import {
   INN_HALL,
   INN_INTERACTABLES,
 } from '../scenes/innScene.ts';
-import { pointInRegion, type UiRegion } from './uiRegions.ts';
+import { drawClickableButton, pointInRegion, type UiRegion } from './uiRegions.ts';
 import { generateWildsMap, type WildsMap } from '../scenes/wildsScene.ts';
 import { getGameAssets, loadGameAssets, type GameAssets } from '../render/assets.ts';
 import {
@@ -35,20 +36,24 @@ import {
   type HudContext,
 } from '../render/hud.ts';
 import {
-  innCameraPixelOffset,
-  innWorldPaintExtents,
+  applyInnCameraTransform,
+  innHubScreenDeltaForWorldPoint,
+  innLayoutForView,
+  innWorldHallBounds,
   INN_PAINTED_LAYOUT,
   paintedDepthKey,
   paintedToWorld,
-  WILDS_PAINTED_LAYOUT,
+  wildsLayoutForViewport,
   worldToPainted,
 } from '../render/sceneSpace.ts';
+import { applyCanvasViewport } from './viewport.ts';
 import {
   drawFullBleedEnv,
   drawInnDanceFloorLabel,
   drawInnViewportVignette,
-  drawInnFloorRing,
-  drawInnScrollingHall,
+  drawInnStationLabelScreen,
+  drawInnFloorRingWorld,
+  drawInnHubBackgroundWorld,
   drawPauseCanvasFx,
   drawPickups,
   drawPortalParticles,
@@ -56,8 +61,13 @@ import {
   drawReturnPortalRing,
   drawSlashArcs,
   drawSpriteEntity,
+  drawTapRipples,
+  drawSpriteEntityWorld,
+  drawWalkDestinationMarker,
+  drawWalkDestinationMarkerWorld,
   drawWildsAmbience,
   drawWindupTelegraph,
+  type TapRippleFx,
   type FxProjectile,
   type FxSlash,
   type PickupOrb,
@@ -134,6 +144,11 @@ export class Game {
   attackLunge = 0;
   queuedAim: { x: number; y: number } | null = null;
   queuedAttack = false;
+  viewW = 1280;
+  viewH = 720;
+  walkTarget: Vec2 | null = null;
+  walkOnArrive: (() => void) | null = null;
+  tapRipples: TapRippleFx[] = [];
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -141,7 +156,7 @@ export class Game {
     if (!ctx) throw new Error('No canvas context');
     this.ctx = ctx;
     this.input = new Input();
-    this.input.attach(canvas);
+    this.input.attach(canvas, () => ({ width: this.viewW, height: this.viewH }));
     const auto = loadAutosave();
     if (auto?.player) {
       this.loadSnapshot(auto);
@@ -151,6 +166,8 @@ export class Game {
     }
     this.resize();
     window.addEventListener('resize', () => this.resize());
+    window.visualViewport?.addEventListener('resize', () => this.resize());
+    window.visualViewport?.addEventListener('scroll', () => this.resize());
     void loadGameAssets().then((a) => {
       this.assets = a;
       this.assetsReady = true;
@@ -158,20 +175,81 @@ export class Game {
   }
 
   resize(): void {
-    const w = 1280;
-    const h = 720;
-    this.canvas.width = w;
-    this.canvas.height = h;
-    this.cam.x = w / 2;
-    this.cam.y = h / 2;
+    const m = applyCanvasViewport(this.canvas, this.ctx);
+    this.viewW = m.width;
+    this.viewH = m.height;
+    this.cam.x = m.width / 2;
+    this.cam.y = m.height / 2;
+  }
+
+  wildsLayout() {
+    return wildsLayoutForViewport(this.viewW, this.viewH);
   }
 
   screenToWorld(sx: number, sy: number): { x: number; y: number } {
     if (this.scene === 'wilds') {
-      return paintedToWorld(sx, sy, WILDS_PAINTED_LAYOUT);
+      return paintedToWorld(sx, sy, this.wildsLayout());
     }
-    const camPx = innCameraPixelOffset(this.innCam, this.canvas.width, this.canvas.height);
-    return paintedToWorld(sx + camPx.x, sy + camPx.y, INN_PAINTED_LAYOUT);
+    return paintedToWorld(sx, sy, innLayoutForView(this.innCam, this.viewW, this.viewH));
+  }
+
+  addTapRipple(sx: number, sy: number): void {
+    this.tapRipples.push({ x: sx, y: sy, life: 0.55, maxLife: 0.55 });
+  }
+
+  queueWalkTo(target: Vec2, onArrive?: () => void): void {
+    this.walkTarget = { ...target };
+    this.walkOnArrive = onArrive ?? null;
+  }
+
+  handleScenePointerTap(mx: number, my: number): void {
+    if (this.overlay && this.overlay !== 'menu') return;
+    if (this.showCharacter) return;
+
+    if (this.scene === 'inn') {
+      const world = this.screenToWorld(mx, my);
+      const hit = INN_INTERACTABLES.find(
+        (z) => Math.hypot(z.pos.x - world.x, z.pos.y - world.y) < z.radius + 0.55,
+      );
+      this.addTapRipple(mx, my);
+      if (hit) {
+        this.queueWalkTo(hit.pos, () => this.handleInnZone(hit.zone));
+      } else {
+        this.queueWalkTo(clampInnPos(world));
+      }
+      return;
+    }
+
+    if (this.scene === 'wilds') {
+      const layout = this.wildsLayout();
+      const world = paintedToWorld(mx, my, layout);
+      const enemies = this.entities.filter((e) => e.isEnemy && e.hp > 0);
+      let enemyHit: (typeof enemies)[0] | undefined;
+      for (const e of enemies) {
+        const p = worldToPainted(e.pos, layout);
+        if (Math.hypot(p.x - mx, p.y - my) < 40) {
+          enemyHit = e;
+          break;
+        }
+      }
+      this.addTapRipple(mx, my);
+      if (this.paused) {
+        if (enemyHit) {
+          this.queuedAim = { ...enemyHit.pos };
+          this.queuedAttack = true;
+        } else {
+          this.queuedAim = world;
+        }
+        return;
+      }
+      if (enemyHit) {
+        this.queueWalkTo(enemyHit.pos, () => {
+          this.queuedAim = { ...enemyHit!.pos };
+        });
+        return;
+      }
+      this.queueWalkTo(world);
+    }
   }
 
   acceptQuest(index: number): void {
@@ -248,8 +326,24 @@ export class Game {
     if (id === 'conflict_mutation') this.resolveConflict('mutation');
     if (id === 'conflict_bribe') this.resolveConflict('bribe');
     if (id === 'conflict_friend') this.resolveConflict('friend');
+    if (id === 'combat_pause_toggle') {
+      if (this.paused && this.queuedAttack) this.fireQueuedAttack();
+      this.paused = !this.paused;
+      return;
+    }
+    if (id === 'combat_queue_action') {
+      this.queuedAttack = true;
+      return;
+    }
     if (id.startsWith('party_member_')) {
-      this.showCharacter = true;
+      const memberId = id.replace('party_member_', '');
+      if (this.scene === 'wilds') {
+        const party = this.getPartyCharacters();
+        const idx = party.findIndex((c) => c.id === memberId);
+        if (idx >= 0) this.activePartyIndex = idx;
+      } else {
+        this.showCharacter = true;
+      }
       return;
     }
     if (id === 'socket_swap_in') {
@@ -316,19 +410,33 @@ export class Game {
     if (this.input.consumeClick()) {
       const mx = this.input.mouseX;
       const my = this.input.mouseY;
-      for (const r of this.uiRegions) {
-        if (pointInRegion(mx, my, r)) {
-          this.handleUiAction(r.id);
+      const priority = [
+        'combat_pause_toggle',
+        'combat_queue_action',
+        'overlay_close',
+        'character_close',
+        'socket_close',
+        'socket_swap_in',
+      ];
+      let consumed = false;
+      for (const pid of priority) {
+        const pr = this.uiRegions.find((r) => r.id === pid && pointInRegion(mx, my, r));
+        if (pr) {
+          this.handleUiAction(pr.id);
+          consumed = true;
           break;
         }
       }
-      if (!this.overlay && this.scene === 'inn') {
-        const world = this.screenToWorld(mx, my);
-        const hit = INN_INTERACTABLES.find(
-          (z) => Math.hypot(z.pos.x - world.x, z.pos.y - world.y) < z.radius + 0.35,
-        );
-        if (hit) this.handleInnZone(hit.zone);
+      if (!consumed) {
+        for (const r of this.uiRegions) {
+          if (pointInRegion(mx, my, r)) {
+            this.handleUiAction(r.id);
+            consumed = true;
+            break;
+          }
+        }
       }
+      if (!consumed) this.handleScenePointerTap(mx, my);
     }
   }
 
@@ -467,7 +575,23 @@ export class Game {
   }
 
   updateInn(dt: number): void {
-    const move = this.input.movement;
+    let move = this.input.movement;
+    if (this.walkTarget && !(move.x || move.y)) {
+      const dx = this.walkTarget.x - this.innPlayerPos.x;
+      const dy = this.walkTarget.y - this.innPlayerPos.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 0.22) {
+        const done = this.walkOnArrive;
+        this.walkTarget = null;
+        this.walkOnArrive = null;
+        done?.();
+      } else {
+        move = { x: dx / d, y: dy / d };
+      }
+    } else if (move.x || move.y) {
+      this.walkTarget = null;
+      this.walkOnArrive = null;
+    }
     this.innPlayerPos.x += move.x * 3.5 * dt;
     this.innPlayerPos.y += move.y * 3.5 * dt;
     this.innPlayerPos = clampInnPos(this.innPlayerPos);
@@ -490,8 +614,19 @@ export class Game {
         (z) =>
           Math.hypot(z.pos.x - this.innPlayerPos.x, z.pos.y - this.innPlayerPos.y) < z.radius + 0.5,
       );
-      this.hint = near ? `${near.label} — [E] or click station ring` : 'WASD explore the hall';
+      this.hint = near
+        ? `${near.label} — Tap ring or [E]`
+        : this.input.prefersPointer
+          ? 'Tap floor to walk · WASD still works'
+          : 'WASD explore the hall';
     }
+    this.updateTapRipples(dt);
+  }
+
+  updateTapRipples(dt: number): void {
+    this.tapRipples = this.tapRipples
+      .map((r) => ({ ...r, life: r.life - dt }))
+      .filter((r) => r.life > 0);
   }
 
   handleInnZone(zone: string): void {
@@ -626,7 +761,27 @@ export class Game {
       this.wildsPlayerPos = { ...activeEnt.pos };
     }
     const aim = this.screenToWorld(this.input.mouseX, this.input.mouseY);
-    const move = this.input.movement;
+    let move = this.input.movement;
+    if (!this.paused && this.walkTarget && !(move.x || move.y)) {
+      const party = this.getPartyCharacters();
+      const activeChar = party[this.activePartyIndex] ?? this.player;
+      const activeEnt = this.entities.find((e) => e.id === activeChar.id);
+      const pos = activeEnt?.pos ?? this.wildsPlayerPos;
+      const dx = this.walkTarget.x - pos.x;
+      const dy = this.walkTarget.y - pos.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 0.28) {
+        const done = this.walkOnArrive;
+        this.walkTarget = null;
+        this.walkOnArrive = null;
+        done?.();
+      } else {
+        move = { x: dx / d, y: dy / d };
+      }
+    } else if (move.x || move.y) {
+      this.walkTarget = null;
+      this.walkOnArrive = null;
+    }
     updateCombat(
       this.entities,
       activeChar.id,
@@ -680,6 +835,7 @@ export class Game {
     if (this.entities.filter((e) => e.isEnemy).length === 0 && this.runLoot > 5) {
       pickupMana(this.entities[0]!, 20);
     }
+    this.updateTapRipples(dt);
   }
 
   returnToInn(): void {
@@ -718,7 +874,7 @@ export class Game {
     const ctx = this.ctx;
     const regions: UiRegion[] = [];
     ctx.fillStyle = '#120818';
-    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.fillRect(0, 0, this.viewW, this.viewH);
     if (this.scene === 'create') {
       this.renderCreate();
       return;
@@ -737,8 +893,8 @@ export class Game {
 
   hudBase(): HudContext {
     return {
-      width: this.canvas.width,
-      height: this.canvas.height,
+      width: this.viewW,
+      height: this.viewH,
       player: this.player,
       party: this.getPartyCharacters() as Companion[],
       activeIndex: this.activePartyIndex,
@@ -764,7 +920,7 @@ export class Game {
       conflictOverlayOpen: this.overlay === 'conflict',
       dialogueAnchor:
         this.overlay === 'conflict' && this.scene === 'wilds'
-          ? worldToPainted({ x: 14, y: 10 }, WILDS_PAINTED_LAYOUT)
+          ? worldToPainted({ x: 14, y: 10 }, this.wildsLayout())
           : null,
     };
   }
@@ -861,8 +1017,8 @@ export class Game {
 
   renderInn(regions: UiRegion[]): void {
     const ctx = this.ctx;
-    const w = this.canvas.width;
-    const h = this.canvas.height;
+    const w = this.viewW;
+    const h = this.viewH;
     const assets = this.assets ?? getGameAssets();
     if (!assets) {
       ctx.fillStyle = '#2c1d14';
@@ -873,32 +1029,42 @@ export class Game {
       ctx.fillText('Loading painterly art…', w / 2, h / 2);
       return;
     }
-    const camPx = innCameraPixelOffset(this.innCam, w, h);
-    const hall = innWorldPaintExtents();
+    const hall = innWorldHallBounds();
     ctx.save();
-    ctx.translate(-camPx.x, -camPx.y);
-    drawInnScrollingHall(ctx, assets.envInnHub, hall, this.time);
-    drawInnDanceFloorLabel(ctx, INN_PAINTED_LAYOUT);
+    const layout = applyInnCameraTransform(ctx, this.innCam, w, h);
+    const ppu = layout.pixelsPerUnit;
+    drawInnHubBackgroundWorld(ctx, assets.envInnHub, ppu, hall, this.time);
+    for (const z of INN_INTERACTABLES) {
+      drawInnFloorRingWorld(ctx, z.pos, ppu, this.time);
+    }
+    const fakePlayer = characterToEntity(this.player, this.innPlayerPos);
+    drawSpriteEntityWorld(
+      ctx,
+      fakePlayer,
+      assets,
+      ppu,
+      this.player.mutationIds,
+      this.time,
+    );
+    if (this.walkTarget) {
+      drawWalkDestinationMarkerWorld(ctx, this.walkTarget, ppu, this.time);
+    }
+    ctx.restore();
+
+    drawInnDanceFloorLabel(ctx, layout);
     const portal = INN_INTERACTABLES.find((z) => z.zone === 'portal');
     if (portal) {
-      drawPortalParticles(ctx, worldToPainted(portal.pos, INN_PAINTED_LAYOUT), this.time);
+      drawPortalParticles(ctx, worldToPainted(portal.pos, layout), this.time);
     }
     for (const z of INN_INTERACTABLES) {
       const near =
         Math.hypot(z.pos.x - this.innPlayerPos.x, z.pos.y - this.innPlayerPos.y) <
         z.radius + 0.6;
-      drawInnFloorRing(ctx, z.pos, INN_PAINTED_LAYOUT, this.time, near ? z.label : undefined);
+      if (near && z.label) {
+        drawInnStationLabelScreen(ctx, z.pos, layout, z.label);
+      }
     }
-    const fakePlayer = characterToEntity(this.player, this.innPlayerPos);
-    drawSpriteEntity(
-      ctx,
-      fakePlayer,
-      assets,
-      INN_PAINTED_LAYOUT,
-      this.player.mutationIds,
-      this.time,
-    );
-    ctx.restore();
+    drawTapRipples(ctx, this.tapRipples);
     drawInnViewportVignette(ctx, w, h);
     const partyForBar = this.getPartyCharacters().slice(1) as Companion[];
     drawInnHud(ctx, { ...this.hudBase(), party: partyForBar, hint: this.hint }, regions);
@@ -906,8 +1072,9 @@ export class Game {
 
   renderWilds(regions: UiRegion[]): void {
     const ctx = this.ctx;
-    const w = this.canvas.width;
-    const h = this.canvas.height;
+    const w = this.viewW;
+    const h = this.viewH;
+    const wildsLayout = this.wildsLayout();
     const assets = this.assets ?? getGameAssets();
     if (!assets) {
       ctx.fillStyle = '#1a2838';
@@ -917,11 +1084,11 @@ export class Game {
     drawFullBleedEnv(ctx, assets.envWildsClearing, w, h, 0);
     drawWildsAmbience(ctx, w, h, this.time);
     if (this.explorationDone) {
-      drawReturnPortalRing(ctx, { x: 8, y: 8 }, WILDS_PAINTED_LAYOUT, this.time);
+      drawReturnPortalRing(ctx, { x: 8, y: 8 }, wildsLayout, this.time);
     }
-    drawPickups(ctx, this.pickups, WILDS_PAINTED_LAYOUT, this.time);
-    drawProjectiles(ctx, this.projectiles, WILDS_PAINTED_LAYOUT);
-    drawSlashArcs(ctx, this.slashes, WILDS_PAINTED_LAYOUT);
+    drawPickups(ctx, this.pickups, wildsLayout, this.time);
+    drawProjectiles(ctx, this.projectiles, wildsLayout);
+    drawSlashArcs(ctx, this.slashes, wildsLayout);
 
     const sorted = [...this.entities].sort(
       (a, b) => paintedDepthKey(a.pos) - paintedDepthKey(b.pos),
@@ -932,20 +1099,24 @@ export class Game {
           ? this.player.mutationIds
           : (this.companions.find((c) => c.id === e.id)?.mutationIds ?? []);
       const lunge = e.id === this.getPartyCharacters()[this.activePartyIndex]?.id ? this.attackLunge : 0;
-      drawSpriteEntity(ctx, e, assets, WILDS_PAINTED_LAYOUT, muts, this.time, lunge);
+      drawSpriteEntity(ctx, e, assets, wildsLayout, muts, this.time, lunge);
     }
     for (const e of this.entities) {
       if (e.windup) {
-        drawWindupTelegraph(ctx, e, WILDS_PAINTED_LAYOUT, this.time, this.paused);
+        drawWindupTelegraph(ctx, e, wildsLayout, this.time, this.paused);
       }
     }
+    if (this.walkTarget) {
+      drawWalkDestinationMarker(ctx, this.walkTarget, wildsLayout, this.time);
+    }
+    drawTapRipples(ctx, this.tapRipples);
 
     if (this.paused) {
       const party = this.getPartyCharacters();
       const active = party[this.activePartyIndex] ?? this.player;
       const activeEnt = this.entities.find((en) => en.id === active.id);
       const from = activeEnt
-        ? worldToPainted(activeEnt.pos, WILDS_PAINTED_LAYOUT)
+        ? worldToPainted(activeEnt.pos, wildsLayout)
         : { x: w / 2, y: h / 2 };
       drawPauseCanvasFx(
         ctx,
@@ -954,7 +1125,7 @@ export class Game {
         this.input.mouseX,
         this.input.mouseY,
         this.queuedAim,
-        WILDS_PAINTED_LAYOUT,
+        wildsLayout,
         this.queuedAttack,
       );
     }
@@ -965,40 +1136,55 @@ export class Game {
   renderOverlays(regions: UiRegion[]): void {
     if (!this.overlay) return;
     const ctx = this.ctx;
-    const w = this.canvas.width;
-    const h = this.canvas.height;
+    const w = this.viewW;
+    const h = this.viewH;
     if (this.overlay === 'quest_board') {
       drawQuestBoardTimber(ctx, this.hudBase(), regions);
     }
     if (this.overlay === 'recruit') {
-      drawParchmentPanel(ctx, w / 2 - 280, h / 2 - 180, 560, 360);
+      const pw = Math.min(560, w - 24);
+      const ph = Math.min(360, h - 48);
+      const px = (w - pw) / 2;
+      const py = (h - ph) / 2;
+      drawParchmentPanel(ctx, px, py, pw, ph);
       ctx.fillStyle = '#f4d58d';
       ctx.font = 'bold 22px Cinzel';
       ctx.textAlign = 'center';
-      ctx.fillText('Recruit Companions (max 3)', w / 2, h / 2 - 140);
+      ctx.fillText('Recruit Companions (max 3)', w / 2, py + 40);
       this.companions.forEach((c, i) => {
         ctx.fillStyle = '#ddd';
         ctx.font = '14px "Source Serif 4"';
-        ctx.fillText(`${i + 1}. ${c.name} — ${c.species}`, w / 2, h / 2 - 100 + i * 28);
+        ctx.fillText(`${i + 1}. ${c.name} — ${c.species}`, w / 2, py + 80 + i * 28);
       });
+      drawClickableButton(ctx, px + pw - 100, py + 12, 88, 44, 'Close', 'overlay_close', 'dark', regions);
     }
     if (this.overlay === 'species' && this.player.gold >= SPECIES_CHANGE_COST) {
-      drawParchmentPanel(ctx, w / 2 - 200, h / 2 - 100, 400, 200);
+      const pw = Math.min(400, w - 24);
+      const ph = Math.min(200, h - 48);
+      const px = (w - pw) / 2;
+      const py = (h - ph) / 2;
+      drawParchmentPanel(ctx, px, py, pw, ph);
       ctx.fillStyle = '#f4e4bc';
       ctx.font = '16px "Source Serif 4"';
       ctx.textAlign = 'center';
-      ctx.fillText(`Species-Change Machine (${SPECIES_CHANGE_COST} gold)`, w / 2, h / 2 - 60);
-      ctx.fillText('Press 1-5 to pick species', w / 2, h / 2 - 30);
+      ctx.fillText(`Species-Change Machine (${SPECIES_CHANGE_COST} gold)`, w / 2, py + 40);
+      ctx.fillText('Tap a species row or press 1-5', w / 2, py + 70);
+      drawClickableButton(ctx, px + pw - 100, py + 12, 88, 44, 'Close', 'overlay_close', 'dark', regions);
     }
     if (this.overlay === 'conflict') {
       drawConflictOverlay(ctx, this.hudBase(), regions);
     }
     if (this.overlay === 'merchant_gear') {
-      drawParchmentPanel(ctx, w / 2 - 220, h / 2 - 120, 440, 200);
+      const pw = Math.min(440, w - 24);
+      const ph = Math.min(200, h - 48);
+      const px = (w - pw) / 2;
+      const py = (h - ph) / 2;
+      drawParchmentPanel(ctx, px, py, pw, ph);
       ctx.fillStyle = '#f4e4bc';
       ctx.textAlign = 'center';
       ctx.font = '16px Cinzel';
-      ctx.fillText('Merchant — Consumables (25 gold)', w / 2, h / 2 - 80);
+      ctx.fillText('Merchant — Consumables (25 gold)', w / 2, py + 40);
+      drawClickableButton(ctx, px + pw - 100, py + 12, 88, 44, 'Close', 'overlay_close', 'dark', regions);
     }
   }
 
@@ -1144,5 +1330,27 @@ export class Game {
     this.overlay = null;
     this.innPlayerPos = { x: 22, y: 14 };
     this.innCam = { x: 22, y: 12 };
+  }
+
+  /**
+   * Max screen-space drift (px) between dance floor and quest-board ring across two camera poses.
+   * Must be 0 when background and rings share one world transform.
+   */
+  hubMarkerRelativeDriftPx(camA: Vec2, camB: Vec2): number {
+    const rel = (cam: Vec2) => {
+      const layout = innLayoutForView(cam, this.viewW, this.viewH);
+      const dc = worldToPainted(INN_HALL.danceCenter, layout);
+      const quest = INN_INTERACTABLES.find((z) => z.zone === 'quest_board');
+      const qp = quest ? worldToPainted(quest.pos, layout) : dc;
+      return { x: dc.x - qp.x, y: dc.y - qp.y };
+    };
+    const a = rel(camA);
+    const b = rel(camB);
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  /** Screen delta for a world anchor when the camera moves (for parallax lock tests). */
+  hubWorldScreenDelta(world: Vec2, camA: Vec2, camB: Vec2): Vec2 {
+    return innHubScreenDeltaForWorldPoint(world, camA, camB, this.viewW, this.viewH);
   }
 }

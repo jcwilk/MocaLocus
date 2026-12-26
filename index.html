@@ -3,8 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#2a1a3d" />
+    <link rel="manifest" href="./manifest.webmanifest" />
     <meta name="description" content="MocaLocus — Roguelike action RPG" />
     <link rel="apple-touch-icon" href="/pwa-192.png" />
     <title>MocaLocus</title>
@@ -17,12 +18,21 @@
         width: 100%;
         height: 100%;
         overflow: hidden;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-tap-highlight-color: transparent;
         background: radial-gradient(ellipse at 50% 40%, #3e281b 0%, #1a1008 55%, #0c0604 100%);
       }
-      #app { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+      #app { width: 100%; height: 100%; display: flex; align-items: stretch; justify-content: stretch; }
       canvas#game {
         display: block;
+        width: 100%;
+        height: 100%;
         image-rendering: auto;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
         cursor: crosshair;
         box-shadow: 0 12px 48px rgba(0, 0, 0, 0.65), 0 0 0 2px #c89b3c;
       }
