@@ -34,6 +34,7 @@ export interface HudContext {
   pendingSwapPartId?: string | null;
   pendingSwapGemId?: string | null;
   conflictOverlayOpen?: boolean;
+  prefersTouch?: boolean;
 }
 
 const WOOD = '#2c1d14';
@@ -200,6 +201,72 @@ export function drawParchmentPanel(
   drawParchmentInset(ctx, x, y, w, h);
 }
 
+/** Top-right menu chip with a real touch target (≥44px). */
+export function drawMenuButton(
+  ctx: CanvasRenderingContext2D,
+  h: { width: number; height: number },
+  regions: UiRegion[],
+): void {
+  const pad = h.width < 520 ? 8 : 12;
+  const menuW = Math.max(88, Math.min(168, h.width * 0.3));
+  const menuH = 44;
+  const mx = h.width - menuW - pad;
+  const my = pad;
+  drawWoodGoldFrame(ctx, mx, my, menuW, menuH);
+  drawParchmentInset(ctx, mx, my, menuW, menuH);
+  ctx.fillStyle = INK;
+  ctx.font = 'bold 12px Cinzel, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const label = h.width < 720 ? 'MENU' : 'MENU (Esc)';
+  ctx.fillText(label, mx + menuW / 2, my + menuH / 2);
+  regions.push(touchHitRegion('open_menu', mx, my, menuW, menuH));
+}
+
+/** Pause / game menu modal. */
+export function drawGameMenuOverlay(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext,
+  regions: UiRegion[],
+  saveFlash: boolean,
+): void {
+  const w = h.width;
+  const ht = h.height;
+  ctx.fillStyle = 'rgba(12, 8, 16, 0.55)';
+  ctx.fillRect(0, 0, w, ht);
+
+  const mw = Math.min(360, w - 32);
+  const mh = Math.min(340, ht - 48);
+  const mx = (w - mw) / 2;
+  const my = (ht - mh) / 2;
+  drawParchmentPanel(ctx, mx, my, mw, mh);
+  ctx.fillStyle = INK;
+  ctx.font = 'bold 22px Cinzel, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Game Menu', w / 2, my + 36);
+  if (saveFlash) {
+    ctx.fillStyle = '#2a6b3a';
+    ctx.font = '600 13px Cinzel, Georgia, serif';
+    ctx.fillText('Saved!', w / 2, my + 56);
+  }
+
+  const btnW = mw - 48;
+  const btnH = 44;
+  let by = my + (saveFlash ? 68 : 52);
+  const items: { id: string; label: string; style?: 'gold' | 'dark' | 'danger' }[] = [
+    { id: 'menu_resume', label: 'Resume' },
+    { id: 'menu_character', label: 'Character Sheet' },
+    { id: 'menu_save', label: 'Save Game' },
+    { id: 'menu_new_hero', label: 'New Hero', style: 'danger' },
+  ];
+  for (const item of items) {
+    drawClickableButton(ctx, mx + 24, by, btnW, btnH, item.label, item.id, item.style ?? 'gold', regions);
+    by += btnH + 10;
+  }
+  drawClickableButton(ctx, mx + mw - 108, my + 8, 96, 44, 'Close', 'menu_close', 'dark', regions);
+  regions.push({ id: 'menu_backdrop', x: 0, y: 0, w, h: ht });
+}
+
 export type HubPartyBarLayout = {
   partyX: number;
   partyY: number;
@@ -229,7 +296,15 @@ export function drawHubPartyBar(
   const margin = 12;
   const stripBottom = opts.stripBottom ?? margin;
   const gridParty = h.width < 680;
-  const partyH = gridParty ? 128 : 78;
+  const membersPreview = [h.player, ...h.party.filter((c) => c.id !== 'player')].slice(0, 4);
+  const gridRows = gridParty ? Math.ceil(membersPreview.length / 2) : 1;
+  const partyH = gridParty
+    ? gridRows <= 1
+      ? 74
+      : gridRows === 2
+        ? 110
+        : 128
+    : 78;
   const partyW = Math.min(Math.max(h.width - margin * 2, 280), 920);
   const pbx = (h.width - partyW) / 2;
   const pby = h.height - stripBottom - partyH;
@@ -325,8 +400,7 @@ export function drawHubPartyBar(
     ctx.fillText('PAUSED', pausePillX + 40, pausePillY + ph / 2);
     regions.push(touchHitRegion('combat_pause_toggle', pausePillX, pausePillY, pw, ph));
   } else if (opts.showPauseControl) {
-    const labelPause = h.width >= 720;
-    const pw = labelPause ? Math.min(100, partyW - 16) : pauseTouchH;
+    const pw = Math.min(120, partyW - 16);
     const ph = pauseTouchH;
     pausePillX = Math.max(margin, pbx);
     pausePillY = Math.max(margin, pby - ph - 6);
@@ -337,16 +411,14 @@ export function drawHubPartyBar(
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.fillStyle = '#e4c068';
-    const barX = labelPause ? pausePillX + 12 : pausePillX + 13;
+    const barX = pausePillX + 12;
     ctx.fillRect(barX, pausePillY + 12, 4, 20);
     ctx.fillRect(barX + 10, pausePillY + 12, 4, 20);
-    if (labelPause) {
-      ctx.fillStyle = PARCHMENT;
-      ctx.font = 'bold 10px Cinzel, Georgia, serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('PAUSE', barX + 22, pausePillY + ph / 2);
-    }
+    ctx.fillStyle = PARCHMENT;
+    ctx.font = 'bold 10px Cinzel, Georgia, serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('PAUSE', barX + 22, pausePillY + ph / 2);
     regions.push(touchHitRegion('combat_pause_toggle', pausePillX, pausePillY, pw, ph));
   }
 
@@ -355,9 +427,11 @@ export function drawHubPartyBar(
   let queueW = partyW;
   let queueH = 0;
   if (opts.showQueue) {
+    const defaultQueue = h.prefersTouch
+      ? 'Tap to queue your next action'
+      : 'Click to queue your next action';
     const qLabel =
-      h.queuedLabel ??
-      (h.queuedAttack ? 'Queued: Basic attack' : 'Click to queue your next action');
+      h.queuedLabel ?? (h.queuedAttack ? 'Queued: Basic attack' : defaultQueue);
     ctx.font = 'bold 14px Cinzel, Georgia, serif';
     queueH = 46;
     queueW = Math.min(h.width - margin * 2, Math.max(partyW, ctx.measureText(qLabel).width + 80));
@@ -431,13 +505,7 @@ export function drawInnHud(
   ctx.font = '12px "Source Serif 4", Georgia, serif';
   ctx.fillText(`Social: ${h.player.socialClass}`, pad + 76, pad + 50);
 
-  const menuW = Math.min(160, h.width * 0.38);
-  drawWoodGoldFrame(ctx, h.width - menuW - pad, pad, menuW, 36);
-  drawParchmentInset(ctx, h.width - menuW - pad, pad, menuW, 36);
-  ctx.fillStyle = INK;
-  ctx.font = '11px Cinzel, Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(h.width < 520 ? 'Tap · Esc menu' : 'Save F5 · Menu Esc', h.width - menuW / 2 - pad, pad + 22);
+  drawMenuButton(ctx, h, regions);
 
   drawVersionBadge(ctx, h);
 
@@ -447,6 +515,7 @@ export function drawInnHud(
 export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regions: UiRegion[]): void {
   const pad = h.width < 520 ? 8 : 12;
   const gridParty = h.width < 680;
+  drawMenuButton(ctx, h, regions);
   if (!h.conflictOverlayOpen) {
     const stripBottom = h.paused ? pad + 46 + 10 : pad;
     drawHubPartyBar(ctx, h, regions, {
@@ -468,15 +537,38 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
   ctx.font = '11px Cinzel, Georgia, serif';
   const ribbonW =
     Math.max(ctx.measureText(questLine).width, ctx.measureText(subLine).width) + 28;
-  const rx = h.width - ribbonW - 12;
-  drawWoodGoldFrame(ctx, rx, 10, ribbonW, 50);
-  drawParchmentInset(ctx, rx, 10, ribbonW, 50);
+  const menuClearance = pad + 48;
+  const rx = Math.max(pad, h.width - ribbonW - pad);
+  const ry = h.width < 520 ? menuClearance : 10;
+  const ribbonMaxW = h.width - pad * 2;
+  const rw = Math.min(ribbonW, ribbonMaxW);
+  drawWoodGoldFrame(ctx, Math.max(pad, rx), ry, rw, 50);
+  const rxx = Math.max(pad, rx);
+  drawParchmentInset(ctx, rxx, ry, rw, 50);
   ctx.fillStyle = INK;
   ctx.textAlign = 'left';
-  ctx.fillText(truncateText(ctx, questLine, ribbonW - 20), rx + 10, 28);
+  ctx.fillText(truncateText(ctx, questLine, rw - 20), rxx + 10, ry + 18);
   ctx.fillStyle = INK_MUTED;
   ctx.font = '10px "Source Serif 4", Georgia, serif';
-  ctx.fillText(subLine, rx + 10, 46);
+  ctx.fillText(subLine, rxx + 10, ry + 36);
+}
+
+/** Vertical space reserved at bottom for the party strip (modal fitting). */
+export function hubPartyStripReserved(
+  h: { width: number; height: number },
+  memberCount = 4,
+): number {
+  const margin = 12;
+  const gridParty = h.width < 680;
+  const rows = gridParty ? Math.ceil(Math.min(memberCount, 4) / 2) : 1;
+  const partyH = gridParty
+    ? rows <= 1
+      ? 74
+      : rows === 2
+        ? 110
+        : 128
+    : 78;
+  return margin + partyH + margin;
 }
 
 export function drawQuestBoardTimber(
@@ -486,11 +578,13 @@ export function drawQuestBoardTimber(
 ): void {
   const w = h.width;
   const ht = h.height;
+  const bottomReserve = hubPartyStripReserved(h);
   const boardW = Math.min(860, w - 24);
-  const boardH = Math.min(420, ht - 48);
+  const boardH = Math.min(420, ht - 24 - bottomReserve);
   const bx = (w - boardW) / 2;
-  const by = (ht - boardH) / 2;
-  const stackCards = boardW < 520;
+  const by = Math.max(12, (ht - bottomReserve - boardH) / 2);
+  const stackCards = boardW < 520 || ht < 520;
+  const headerH = 52;
   const timber = '#2a1810';
   ctx.fillStyle = timber;
   roundRectPath(ctx, bx, by, boardW, boardH, 10);
@@ -513,17 +607,24 @@ export function drawQuestBoardTimber(
     ctx.lineTo(cx + sx * corner, cy);
     ctx.stroke();
   }
-  ctx.fillStyle = '#f4dc9c';
-  ctx.font = 'bold 28px Cinzel, Georgia, serif';
+  ctx.fillStyle = INK;
+  ctx.font = stackCards ? 'bold 22px Cinzel, Georgia, serif' : 'bold 26px Cinzel, Georgia, serif';
   ctx.textAlign = 'center';
-  ctx.fillText('QUEST BOARD', w / 2, by + 42);
+  ctx.fillText('QUEST BOARD', w / 2, by + headerH - 14);
+  const closeW = 88;
+  const closeH = 44;
+  const closeX = bx + boardW - closeW - 12;
+  const closeY = by + 10;
+  drawClickableButton(ctx, closeX, closeY, closeW, closeH, 'Close', 'overlay_close', 'dark', regions);
 
   const cards = h.quests.slice(0, 3);
+  const cardTop = by + headerH + 4;
   const cardW = stackCards ? boardW - 56 : (boardW - 80) / 3;
+  const stackSlotH = stackCards ? (boardH - headerH - 16) / 3 : boardH - headerH - 24;
   cards.forEach((quest, i) => {
     const cx = stackCards ? bx + 28 : bx + 28 + i * (cardW + 12);
-    const cy = stackCards ? by + 58 + i * (boardH / 3 - 8) : by + 58;
-    const ch = stackCards ? boardH / 3 - 24 : boardH - 88;
+    const cy = stackCards ? cardTop + i * stackSlotH : cardTop;
+    const ch = stackCards ? stackSlotH - 12 : boardH - headerH - 28;
     drawParchmentInset(ctx, cx - 4, cy - 4, cardW + 8, ch + 8);
     const kindLabel =
       quest.kind === 'personal_conflict' ? 'Personal Conflict' : 'Exploration';
@@ -558,11 +659,12 @@ export function drawQuestBoardTimber(
     ctx.font = '11px "Source Serif 4", Georgia, serif';
     ctx.fillStyle = INK;
     ctx.textAlign = 'left';
-    ctx.fillText('🪙 Gold  ·  💎 Gem  ·  ⭐ Fame', cx + 12, cy + ch - 48);
+    const rewardsY = cy + ch - 58;
+    ctx.fillText('🪙 Gold  ·  💎 Gem  ·  ⭐ Fame', cx + 12, rewardsY);
     const btnW = Math.max(96, 44);
-    const btnH = Math.max(30, 44);
+    const btnH = 44;
     const btnX = cx + (cardW - btnW) / 2;
-    const btnY = cy + ch - 36;
+    const btnY = cy + ch - btnH - 8;
     const active = quest.active;
     if (active) {
       ctx.fillStyle = INK_MUTED;
@@ -573,7 +675,6 @@ export function drawQuestBoardTimber(
       drawClickableButton(ctx, btnX, btnY, btnW, btnH, 'Accept', `quest_accept_${i}`, 'gold', regions);
     }
   });
-  drawClickableButton(ctx, bx + boardW - 100, by + 12, 88, 28, 'Close', 'overlay_close', 'dark', regions);
 }
 
 function mutationIconColor(mid: string): string {
@@ -588,18 +689,37 @@ export function drawCharacterPanel(
   h: HudContext,
   regions: UiRegion[],
 ): void {
-  const w = Math.min(960, h.width - 32);
-  const ht = Math.min(560, h.height - 32);
+  const bottomReserve = hubPartyStripReserved(h);
+  const topHud = h.width < 520 ? 56 : 44;
+  const maxH = h.height - bottomReserve - topHud - 16;
+  const stackPanels = h.width < 640 || h.height > h.width;
+  const w = Math.min(stackPanels ? h.width - 20 : 960, h.width - 20);
+  const ht = Math.min(stackPanels ? maxH : 560, maxH);
   const x = (h.width - w) / 2;
-  const y = (h.height - ht) / 2;
-  const panelW = (w - 36) / 2;
+  const y = Math.max(topHud + 4, (h.height - bottomReserve - ht) / 2);
+  const panelW = stackPanels ? w - 24 : (w - 36) / 2;
   const leftX = x + 12;
-  const rightX = leftX + panelW + 12;
+  const rightX = stackPanels ? leftX : leftX + panelW + 12;
   const innerY = y + 12;
-  const innerH = ht - 24;
+  const charH = stackPanels ? Math.min(ht * 0.52, 300) : ht - 24;
+  const magicH = stackPanels ? ht - charH - 36 : ht - 24;
+  const magicY = stackPanels ? innerY + charH + 12 : innerY;
 
-  drawDarkOrnateFrame(ctx, leftX, innerY, panelW, innerH);
-  drawDarkOrnateFrame(ctx, rightX, innerY, panelW, innerH);
+  drawDarkOrnateFrame(ctx, leftX, innerY, panelW, charH);
+  drawDarkOrnateFrame(ctx, rightX, magicY, panelW, stackPanels ? magicH : ht - 24);
+
+  const closeY = stackPanels ? y + 6 : y + 8;
+  drawClickableButton(
+    ctx,
+    x + w - 108,
+    closeY,
+    96,
+    44,
+    'Close',
+    'character_close',
+    'dark',
+    regions,
+  );
 
   const p = h.player;
   const a = h.assets;
@@ -635,10 +755,12 @@ export function drawCharacterPanel(
   ctx.fillStyle = PARCHMENT;
   ctx.font = 'bold 13px Cinzel, Georgia, serif';
   ctx.fillText('Chaos Mutations', leftX + 20, innerY + 248);
+  const mutStart = innerY + 248;
+  const mutRow = stackPanels ? 22 : 26;
   p.mutationIds.forEach((mid, i) => {
     const m = MUTATIONS[mid];
     if (!m) return;
-    const rowY = innerY + 262 + i * 26;
+    const rowY = mutStart + i * mutRow;
     ctx.fillStyle = mutationIconColor(mid);
     ctx.beginPath();
     ctx.arc(leftX + 28, rowY, 8, 0, Math.PI * 2);
@@ -652,18 +774,22 @@ export function drawCharacterPanel(
 
   ctx.fillStyle = PARCHMENT;
   ctx.font = 'bold 15px Cinzel, Georgia, serif';
-  ctx.fillText('Magic Item', rightX + 20, innerY + 32);
+  ctx.fillText('Magic Item', rightX + 20, magicY + 32);
   ctx.font = '14px "Source Serif 4", Georgia, serif';
-  ctx.fillText(p.magicItem.name, rightX + 20, innerY + 54);
+  ctx.fillText(p.magicItem.name, rightX + 20, magicY + 54);
   ctx.fillStyle = 'rgba(244, 232, 206, 0.75)';
-  ctx.fillText(`Damage ${damageFromItem(p.magicItem).toFixed(0)} · ${p.magicItem.rarity}`, rightX + 20, innerY + 72);
+  ctx.fillText(
+    `Damage ${damageFromItem(p.magicItem).toFixed(0)} · ${p.magicItem.rarity}`,
+    rightX + 20,
+    magicY + 72,
+  );
 
   ctx.fillStyle = PARCHMENT;
   ctx.font = 'bold 12px Cinzel, Georgia, serif';
-  ctx.fillText('Part Sockets', rightX + 20, innerY + 100);
+  ctx.fillText('Part Sockets', rightX + 20, magicY + 100);
   for (let i = 0; i < p.magicItem.partSlots.length; i++) {
     const sx = rightX + 20 + i * 48;
-    const sy = innerY + 108;
+    const sy = magicY + 108;
     ctx.strokeStyle = GOLD;
     ctx.strokeRect(sx, sy, 40, 40);
     const part = p.magicItem.partSlots[i];
@@ -676,10 +802,10 @@ export function drawCharacterPanel(
   }
   ctx.textAlign = 'left';
   ctx.font = 'bold 12px Cinzel, Georgia, serif';
-  ctx.fillText('Gem Sockets', rightX + 20, innerY + 168);
+  ctx.fillText('Gem Sockets', rightX + 20, magicY + 168);
   for (let i = 0; i < p.magicItem.gemSlots.length; i++) {
     const sx = rightX + 20 + i * 40;
-    const sy = innerY + 176;
+    const sy = magicY + 176;
     ctx.strokeStyle = GOLD;
     ctx.strokeRect(sx, sy, 34, 40);
     const gem = p.magicItem.gemSlots[i];
@@ -695,26 +821,16 @@ export function drawCharacterPanel(
     }
   }
 
+  const magicInnerH = stackPanels ? magicH : ht - 24;
   drawClickableButton(
     ctx,
-    rightX + panelW - 148,
-    innerY + innerH - 44,
-    128,
-    32,
+    rightX + 20,
+    magicY + magicInnerH - 48,
+    panelW - 40,
+    44,
     'Socket Swapper',
     'open_socket_swapper',
     'gold',
-    regions,
-  );
-  drawClickableButton(
-    ctx,
-    x + w - 108,
-    y + 8,
-    96,
-    28,
-    'Close',
-    'character_close',
-    'dark',
     regions,
   );
 }
@@ -793,21 +909,41 @@ export function drawSocketSwapper(
   h: HudContext,
   regions: UiRegion[],
 ): void {
-  const w = Math.min(960, h.width - 32);
-  const ht = Math.min(560, h.height - 32);
+  const bottomReserve = hubPartyStripReserved(h);
+  const topHud = 48;
+  const maxH = h.height - bottomReserve - topHud - 8;
+  const stackPanels = h.width < 700 || h.height < 480;
+  const w = Math.min(stackPanels ? h.width - 16 : 960, h.width - 16);
+  const ht = Math.min(stackPanels ? maxH : 560, maxH);
   const x = (h.width - w) / 2;
-  const y = (h.height - ht) / 2;
-  const panelW = (w - 36) / 2;
+  const y = Math.max(topHud, (h.height - bottomReserve - ht) / 2);
+  const panelW = stackPanels ? w - 24 : (w - 36) / 2;
   const leftX = x + 12;
-  const rightX = leftX + panelW + 12;
+  const rightX = stackPanels ? leftX : leftX + panelW + 12;
+  const equippedH = stackPanels ? Math.min(ht * 0.48, 260) : ht - 24;
+  const spareH = stackPanels ? ht - equippedH - 16 : ht - 24;
   const innerY = y + 12;
-  const innerH = ht - 24;
+  const spareY = stackPanels ? innerY + equippedH + 8 : innerY;
+  const innerH = stackPanels ? equippedH : ht - 24;
   const p = h.player;
   const parts = h.inventoryParts ?? PART_POOL;
   const gems = h.inventoryGems ?? GEM_POOL;
+  const nameMax = stackPanels ? panelW - 100 : panelW - 88;
 
   drawDarkOrnateFrame(ctx, leftX, innerY, panelW, innerH);
-  drawDarkOrnateFrame(ctx, rightX, innerY, panelW, innerH);
+  drawDarkOrnateFrame(ctx, rightX, spareY, panelW, stackPanels ? spareH : ht - 24);
+
+  drawClickableButton(
+    ctx,
+    x + w - 108,
+    y + 6,
+    96,
+    44,
+    'Close',
+    'socket_close',
+    'dark',
+    regions,
+  );
 
   ctx.fillStyle = PARCHMENT;
   ctx.font = 'bold 20px Cinzel, Georgia, serif';
@@ -844,7 +980,7 @@ export function drawSocketSwapper(
     ctx.font = '12px "Source Serif 4", Georgia, serif';
     if (part) {
       ctx.fillText(
-        truncateText(ctx, `${part.name} — ${partEffectShort(part)}`, panelW - 88),
+        truncateText(ctx, `${part.name} — ${partEffectShort(part)}`, nameMax),
         sx + 52,
         sy + 25,
       );
@@ -886,7 +1022,7 @@ export function drawSocketSwapper(
       ctx.fillStyle = 'rgba(244,232,206,0.92)';
       ctx.font = '12px "Source Serif 4", Georgia, serif';
       ctx.fillText(
-        truncateText(ctx, `${gem.name} — +${gem.value} ${gem.stat.toUpperCase()}`, panelW - 88),
+        truncateText(ctx, `${gem.name} — +${gem.value} ${gem.stat.toUpperCase()}`, nameMax),
         sx + 52,
         sy + 22,
       );
@@ -904,12 +1040,12 @@ export function drawSocketSwapper(
   ctx.fillStyle = PARCHMENT;
   ctx.font = 'bold 18px Cinzel, Georgia, serif';
   ctx.textAlign = 'left';
-  ctx.fillText('Spare Parts & Gems', rightX + 20, innerY + 32);
-  const partCellW = 120;
+  ctx.fillText('Spare Parts & Gems', rightX + 20, spareY + 32);
+  const partCellW = stackPanels ? panelW / 2 - 16 : 120;
   const partCellH = 72;
   parts.slice(0, 4).forEach((part, i) => {
     const gx = rightX + 20 + (i % 2) * partCellW;
-    const gy = innerY + 48 + Math.floor(i / 2) * partCellH;
+    const gy = spareY + 48 + Math.floor(i / 2) * partCellH;
     ctx.strokeStyle = GOLD;
     ctx.strokeRect(gx, gy, 44, 44);
     ctx.fillStyle = '#c9a0ff';
@@ -919,10 +1055,11 @@ export function drawSocketSwapper(
     ctx.font = '10px "Source Serif 4", Georgia, serif';
     ctx.fillStyle = PARCHMENT;
     ctx.textAlign = 'center';
-    ctx.fillText(truncateText(ctx, part.name, partCellW - 8), gx + 22, gy + 62);
-    regions.push({ id: `inv_part_${part.id}`, x: gx, y: gy, w: 44, h: 44 });
+    const partLabelMax = Math.max(72, partCellW - 12);
+    ctx.fillText(truncateText(ctx, part.name, partLabelMax), gx + 22, gy + 62);
+    regions.push(touchHitRegion(`inv_part_${part.id}`, gx, gy, 44, 44));
   });
-  const gemGridY = innerY + 48 + 2 * partCellH + 8;
+  const gemGridY = spareY + 48 + 2 * partCellH + 8;
   ctx.font = 'bold 12px Cinzel, Georgia, serif';
   ctx.textAlign = 'left';
   ctx.fillText('Spare gems', rightX + 20, gemGridY);
@@ -945,31 +1082,24 @@ export function drawSocketSwapper(
     ctx.fillStyle = PARCHMENT;
     ctx.textAlign = 'center';
     ctx.fillText(truncateText(ctx, gem.name, gemCellW - 8), gx + 18, gy + 54);
-    regions.push({ id: `inv_gem_${gem.id}`, x: gx, y: gy, w: 36, h: 40 });
+    regions.push(touchHitRegion(`inv_gem_${gem.id}`, gx, gy, 36, 40));
   });
 
+  const swapBarY = stackPanels ? spareY + spareH - 48 : innerY + innerH - 44;
   drawClickableButton(
     ctx,
     rightX + 20,
-    innerY + innerH - 44,
-    110,
-    32,
+    swapBarY,
+    stackPanels ? panelW - 40 : 110,
+    44,
     'Swap In',
     'socket_swap_in',
     'bright',
     regions,
   );
-  drawClickableButton(
-    ctx,
-    rightX + 140,
-    innerY + innerH - 44,
-    96,
-    32,
-    'Close',
-    'socket_close',
-    'dark',
-    regions,
-  );
+  if (!stackPanels) {
+    drawClickableButton(ctx, rightX + 140, swapBarY, 96, 44, 'Close', 'socket_close', 'dark', regions);
+  }
 }
 
 /** Personal conflict: wide parchment beneath scene; quote left, options right (DR-120–127). */
@@ -980,26 +1110,32 @@ export function drawConflictOverlay(
 ): void {
   const w = h.width;
   const ht = h.height;
-  const panelW = Math.min(1040, w - 48);
-  const panelH = 200;
+  const bottomReserve = hubPartyStripReserved(h);
+  const stackPortrait = w < 640 || ht > w;
+  const panelW = Math.min(1040, w - 24);
+  const panelH = stackPortrait ? Math.min(420, ht - bottomReserve - 16) : 200;
   const px = (w - panelW) / 2;
-  const py = ht - panelH - 24;
+  const py = stackPortrait
+    ? Math.max(56, ht - bottomReserve - panelH - 8)
+    : ht - panelH - bottomReserve - 8;
 
   drawWoodGoldFrame(ctx, px, py, panelW, panelH, 8);
   drawParchmentInset(ctx, px, py, panelW, panelH);
 
-  const leftW = panelW * 0.52;
+  const leftW = stackPortrait ? panelW : panelW * 0.52;
+  const textX = px + 20;
   ctx.fillStyle = INK;
-  ctx.font = 'bold 18px Cinzel, Georgia, serif';
+  ctx.font = stackPortrait ? 'bold 16px Cinzel, Georgia, serif' : 'bold 18px Cinzel, Georgia, serif';
   ctx.textAlign = 'left';
-  ctx.fillText('Personal Conflict — The Stolen Recipe', px + 24, py + 32);
+  ctx.fillText('Personal Conflict — The Stolen Recipe', textX, py + 30);
   ctx.fillStyle = INK_MUTED;
-  ctx.font = 'italic 15px "Source Serif 4", Georgia, serif';
-  ctx.fillText('"You stole my recipe!"', px + 24, py + 62);
-  ctx.fillText('"Prove it!" Ember snarls, flour on her apron.', px + 24, py + 84);
+  ctx.font = 'italic 14px "Source Serif 4", Georgia, serif';
+  ctx.fillText('"You stole my recipe!"', textX, py + 56);
+  ctx.fillText('"Prove it!" Ember snarls, flour on her apron.', textX, py + 76);
   ctx.font = '13px "Source Serif 4", Georgia, serif';
   ctx.fillStyle = INK;
-  ctx.fillText('How will you settle this?', px + 24, py + 118);
+  const promptY = stackPortrait ? py + 96 : py + 118;
+  ctx.fillText('How will you settle this?', textX, promptY);
 
   const opts: { id: string; text: string; key: string; fight?: boolean }[] = [
     { id: 'conflict_fight', key: '1', text: 'Fight — duel now', fight: true },
@@ -1008,10 +1144,10 @@ export function drawConflictOverlay(
     { id: 'conflict_bribe', key: '4', text: 'Bribe (50 gold)' },
     { id: 'conflict_friend', key: '5', text: 'Talk (Friend)' },
   ];
-  const colX = px + leftW + 8;
-  const btnW = panelW - leftW - 32;
-  let btnY = py + 28;
-  const btnH = 28;
+  const colX = stackPortrait ? px + 16 : px + leftW + 8;
+  const btnW = stackPortrait ? panelW - 32 : panelW - leftW - 32;
+  let btnY = stackPortrait ? py + 112 : py + 28;
+  const btnH = 44;
   for (const o of opts) {
     drawClickableButton(
       ctx,
@@ -1024,6 +1160,6 @@ export function drawConflictOverlay(
       o.fight ? 'danger' : 'gold',
       regions,
     );
-    btnY += btnH + 6;
+    btnY += btnH + 8;
   }
 }

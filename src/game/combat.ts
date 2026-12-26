@@ -62,9 +62,15 @@ export function updateCombat(
   skillR: boolean,
   paused: boolean,
 ): void {
-  if (paused) return;
-
   const active = entities.find((e) => e.id === activeId);
+  if (paused) {
+    if (active && active.stunned <= 0 && (move.x || move.y)) {
+      active.pos.x += move.x * MOVE_SPEED * dt;
+      active.pos.y += move.y * MOVE_SPEED * dt;
+    }
+    return;
+  }
+
   if (active && active.stunned <= 0) {
   const dir = {
       x: aimWorld.x - active.pos.x,
