@@ -1133,6 +1133,7 @@ export class Game {
     _vw: number,
     _vh: number,
     scale = 1,
+    feetAnchor = false,
   ): void {
     const assets = this.assets ?? getGameAssets();
     if (!assets) return;
@@ -1140,7 +1141,9 @@ export class Game {
       createPlayer('Preview', this.createSpecies, this.createPalette, this.createAlloc),
       { x: 9, y: 9 },
     );
-    const ppu = 22 + 10 * Math.max(0.45, Math.min(1, scale));
+    const ppu = feetAnchor
+      ? 14 + 18 * Math.max(0.35, Math.min(0.65, scale))
+      : 22 + 10 * Math.max(0.45, Math.min(1, scale));
     const previewLayout = {
       anchorWorld: { x: 9, y: 9 },
       anchorScreen: { x: cx, y: cy },
@@ -1148,8 +1151,8 @@ export class Game {
       depthSkew: 0.32,
     };
     ctx.save();
-    const fullBody = scale >= 0.85;
-    if (!fullBody) {
+    const fullBody = scale >= 0.85 && !feetAnchor;
+    if (!fullBody && !feetAnchor) {
       ctx.beginPath();
       ctx.arc(cx, cy, Math.max(40, ppu * 1.85), 0, Math.PI * 2);
       ctx.clip();
@@ -1208,8 +1211,9 @@ export class Game {
       ctx.fillText('Character Creation', leftX, yL + 16);
       const titleBottom = yL + 22;
       yL = titleBottom + 10;
-      const previewSlotH = 58;
+      const previewSlotH = 76;
       const previewTop = yL;
+      const previewFeetY = previewTop + previewSlotH - 6;
       ctx.save();
       ctx.beginPath();
       ctx.rect(leftX, previewTop, leftColW, previewSlotH);
@@ -1217,10 +1221,11 @@ export class Game {
       this.drawCreatePreviewSprite(
         ctx,
         leftX + leftColW / 2,
-        previewTop + previewSlotH / 2 + 6,
+        previewFeetY,
         vw,
         vh,
-        0.52,
+        0.5,
+        true,
       );
       ctx.restore();
       yL = previewTop + previewSlotH + 6;
@@ -1370,9 +1375,6 @@ export class Game {
       ctx.font = vw < 420 ? 'bold 20px Cinzel, Georgia, serif' : 'bold 24px Cinzel, Georgia, serif';
       ctx.fillText('Character Creation', vw / 2, y + 20);
       y += titleH + 8;
-      const previewSlotH = 78;
-      this.drawCreatePreviewSprite(ctx, vw / 2, y + previewSlotH / 2, vw, vh, 0.58);
-      y += previewSlotH + 8;
       drawClickableButton(ctx, px + 12, y, 52, btnH, '◀', 'create_species_prev', 'dark', regions);
       drawClickableButton(ctx, px + pw - 64, y, 52, btnH, '▶', 'create_species_next', 'dark', regions);
       ctx.fillStyle = '#2c1d14';
@@ -1392,6 +1394,18 @@ export class Game {
       ctx.fillText(`Look palette ${this.createPalette}`, vw / 2, y + btnH / 2);
       y += btnH + 8;
       this.drawCreateStatRows(ctx, regions, px + 12, y, pw - 24, true, 40, 44);
+      y += 6 * 50 + 4;
+      const previewSlotH = vw < 400 ? 120 : 136;
+      const previewTop = y;
+      const previewFeetY = previewTop + previewSlotH - 10;
+      const previewCx = vw / 2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(px + 12, previewTop, pw - 24, previewSlotH);
+      ctx.clip();
+      this.drawCreatePreviewSprite(ctx, previewCx, previewFeetY, vw, vh, 0.52, true);
+      ctx.restore();
+      y = previewTop + previewSlotH + 6;
       const beginY = innerBottom - btnH;
       ctx.fillStyle = '#2c1d14';
       ctx.font = '600 12px Cinzel, Georgia, serif';

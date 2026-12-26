@@ -529,7 +529,9 @@ export function drawInnHud(
     drawMenuButton(ctx, h, regions);
   }
 
-  drawVersionBadge(ctx, h);
+  if (!h.hideTopHudChrome) {
+    drawVersionBadge(ctx, h);
+  }
 
   drawHubPartyBar(ctx, h, regions, { stripBottom: pad });
 }
@@ -549,7 +551,9 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
       stripBottom: gridParty && h.paused ? stripBottom + 52 : stripBottom,
     });
   }
-  drawVersionBadge(ctx, h);
+  if (!h.hideTopHudChrome) {
+    drawVersionBadge(ctx, h);
+  }
 
   const q = h.quests.find((qu) => qu.active);
   const questLine = q ? `Quest: ${q.title}` : 'Quest: —';
@@ -749,8 +753,8 @@ export function drawCharacterPanel(
   const rightX = stackPanels ? leftX : leftX + panelW + 12;
   const innerY = y + 8;
   const frameH = ht - 16;
-  const charH = stackPanels ? Math.min(frameH * 0.52, frameH - 140) : frameH;
-  const magicH = stackPanels ? frameH - charH - 12 : frameH;
+  const charH = stackPanels ? Math.min(frameH * 0.58, frameH - 120) : frameH;
+  const magicH = stackPanels ? frameH - charH - 10 : frameH;
   const magicY = stackPanels ? innerY + charH + 8 : innerY;
 
   drawDarkOrnateFrame(ctx, leftX, innerY, landscape || stackPanels ? panelW : panelW, charH);
@@ -771,33 +775,38 @@ export function drawCharacterPanel(
   ctx.fillStyle = PARCHMENT;
   const closeLeft = x + w - 108;
   const portraitR = landscape ? 22 : 36;
-  const portraitCx = leftX + 16 + portraitR;
-  const portraitCy = innerY + (landscape ? 62 : stackPanels ? 88 : 76);
+  let portraitCx = leftX + 16 + portraitR;
+  let portraitCy = innerY + (landscape ? 62 : 76);
   const nameX = portraitCx + portraitR + 12;
   const nameColW = closeLeft - nameX - 12;
+  let statStartY = innerY + (landscape ? 96 : 118);
   if (stackPanels && !landscape) {
+    const eyebrowY = innerY + 22;
+    const nameY = eyebrowY + 18;
+    const speciesY = nameY + 20;
     ctx.font = 'bold 10px Cinzel, Georgia, serif';
     ctx.fillStyle = 'rgba(244, 232, 206, 0.75)';
-    ctx.fillText('CHARACTER', leftX + 16, innerY + 22);
+    ctx.fillText('CHARACTER', leftX + 16, eyebrowY);
     ctx.fillStyle = PARCHMENT;
     ctx.font = '17px "Source Serif 4", Georgia, serif';
-    ctx.fillText(truncateText(ctx, p.name, closeLeft - leftX - 28), leftX + 16, innerY + 42);
+    ctx.fillText(truncateText(ctx, p.name, closeLeft - leftX - 28), leftX + 16, nameY);
+    ctx.fillStyle = 'rgba(244, 232, 206, 0.75)';
+    ctx.font = '11px Cinzel, Georgia, serif';
+    ctx.fillText(p.species.replace(/_/g, ' '), leftX + 16, speciesY);
+    portraitCy = speciesY + 10 + portraitR;
+    portraitCx = leftX + 16 + portraitR;
     drawPortraitCircle(ctx, a?.portraitHero ?? null, portraitCx, portraitCy, portraitR, 'H');
+    statStartY = portraitCy + portraitR + 20;
   } else {
     ctx.font = landscape ? 'bold 16px Cinzel, Georgia, serif' : 'bold 22px Cinzel, Georgia, serif';
     ctx.fillText('Character', leftX + 16, innerY + 26);
     drawPortraitCircle(ctx, a?.portraitHero ?? null, portraitCx, portraitCy, portraitR, 'H');
     ctx.font = landscape ? '13px "Source Serif 4", Georgia, serif' : '16px "Source Serif 4", Georgia, serif';
     ctx.fillText(truncateText(ctx, p.name, nameColW), nameX, innerY + (landscape ? 46 : 62));
+    ctx.fillStyle = 'rgba(244, 232, 206, 0.75)';
+    ctx.font = '11px Cinzel, Georgia, serif';
+    ctx.fillText(p.species.replace(/_/g, ' '), nameX, innerY + (landscape ? 62 : 80));
   }
-  ctx.fillStyle = 'rgba(244, 232, 206, 0.75)';
-  ctx.font = '11px Cinzel, Georgia, serif';
-  const speciesX = stackPanels && !landscape ? leftX + 16 : nameX;
-  ctx.fillText(
-    p.species.replace(/_/g, ' '),
-    speciesX,
-    innerY + (landscape ? 62 : stackPanels ? 58 : 80),
-  );
 
   const stats: [string, number][] = [
     ['HP', maxHpFromStats(p)],
@@ -806,7 +815,6 @@ export function drawCharacterPanel(
     ['MAG', p.stats.magic],
     ['CHA', p.stats.charm],
   ];
-  const statStartY = innerY + (landscape ? 96 : 118);
   const statRowH = landscape ? 15 : 20;
   if (landscape) {
     ctx.fillStyle = 'rgba(244, 232, 206, 0.85)';
@@ -832,7 +840,7 @@ export function drawCharacterPanel(
     });
   }
 
-  const mutHeadingY = statStartY + (landscape ? 42 : 108);
+  const mutHeadingY = statStartY + (landscape ? 42 : stats.length * statRowH + 14);
   ctx.fillStyle = PARCHMENT;
   ctx.font = 'bold 12px Cinzel, Georgia, serif';
   ctx.fillText('Chaos Mutations', leftX + 16, mutHeadingY);
@@ -868,11 +876,11 @@ export function drawCharacterPanel(
     magicPanelY + 58,
   );
 
-  let sockY = magicPanelY + 68;
+  let sockY = magicPanelY + (stackPanels ? 62 : 68);
   ctx.font = 'bold 11px Cinzel, Georgia, serif';
   ctx.fillText('Parts', rightX + 16, sockY);
   sockY += 8;
-  const partSize = landscape ? 32 : 40;
+  const partSize = landscape ? 32 : stackPanels ? 36 : 40;
   for (let i = 0; i < p.magicItem.partSlots.length; i++) {
     const sx = rightX + 16 + i * (partSize + 6);
     const sy = sockY;
@@ -1003,23 +1011,25 @@ function drawEquippedSocketsColumn(
   colW: number,
   bottomY: number,
   compact: boolean,
+  landscapeBench = false,
 ): number {
   const p = h.player;
-  const nameMax = colW - 68;
-  const rowH = compact ? 38 : 46;
-  const icon = compact ? 32 : 40;
+  const nameMax = colW - (landscapeBench ? 52 : 68);
+  const rowH = landscapeBench ? 26 : compact ? 38 : 46;
+  const icon = landscapeBench ? 24 : compact ? 32 : 40;
   let y = topY;
   ctx.fillStyle = PARCHMENT;
-  ctx.font = compact ? 'bold 14px Cinzel, Georgia, serif' : 'bold 18px Cinzel, Georgia, serif';
+  ctx.font =
+    landscapeBench ? 'bold 12px Cinzel, Georgia, serif' : compact ? 'bold 14px Cinzel, Georgia, serif' : 'bold 18px Cinzel, Georgia, serif';
   ctx.textAlign = 'left';
   ctx.fillText('Equipped', leftX, y);
-  y += compact ? 16 : 20;
-  ctx.font = '12px "Source Serif 4", Georgia, serif';
+  y += landscapeBench ? 14 : compact ? 16 : 20;
+  ctx.font = landscapeBench ? '10px "Source Serif 4", Georgia, serif' : '12px "Source Serif 4", Georgia, serif';
   ctx.fillText(truncateText(ctx, p.magicItem.name, colW - 8), leftX, y);
-  y += compact ? 18 : 22;
-  ctx.font = 'bold 11px Cinzel, Georgia, serif';
+  y += landscapeBench ? 14 : compact ? 18 : 22;
+  ctx.font = 'bold 10px Cinzel, Georgia, serif';
   ctx.fillText('Part sockets', leftX, y);
-  y += 14;
+  y += landscapeBench ? 10 : 14;
   for (let i = 0; i < p.magicItem.partSlots.length; i++) {
     if (y + icon > bottomY - 48) break;
     const part = p.magicItem.partSlots[i];
@@ -1040,20 +1050,21 @@ function drawEquippedSocketsColumn(
     }
     ctx.textAlign = 'left';
     ctx.fillStyle = 'rgba(244,232,206,0.92)';
-    ctx.font = compact ? '10px "Source Serif 4", Georgia, serif' : '12px "Source Serif 4", Georgia, serif';
+    ctx.font =
+      landscapeBench ? '9px "Source Serif 4", Georgia, serif' : compact ? '10px "Source Serif 4", Georgia, serif' : '12px "Source Serif 4", Georgia, serif';
     ctx.fillText(
       truncateText(ctx, part ? `${part.name} — ${partEffectShort(part)}` : 'Empty', nameMax),
-      leftX + icon + 8,
-      sy + icon / 2 + 4,
+      leftX + icon + 6,
+      sy + icon / 2 + (landscapeBench ? 3 : 4),
     );
     regions.push({ id: `select_part_slot_${i}`, x: leftX, y: sy, w: icon, h: icon });
     y += rowH;
   }
-  y += 4;
-  ctx.font = 'bold 11px Cinzel, Georgia, serif';
+  y += landscapeBench ? 2 : 4;
+  ctx.font = 'bold 10px Cinzel, Georgia, serif';
   ctx.fillStyle = PARCHMENT;
   ctx.fillText('Gem sockets', leftX, y);
-  y += 6;
+  y += landscapeBench ? 4 : 6;
   for (let i = 0; i < p.magicItem.gemSlots.length; i++) {
     if (y + icon > bottomY - (compact ? 36 : 48)) break;
     const gem = p.magicItem.gemSlots[i];
@@ -1077,19 +1088,20 @@ function drawEquippedSocketsColumn(
       ctx.closePath();
       ctx.fill();
       ctx.fillStyle = 'rgba(244,232,206,0.92)';
-      ctx.font = compact ? '10px "Source Serif 4", Georgia, serif' : '12px "Source Serif 4", Georgia, serif';
+      ctx.font =
+        landscapeBench ? '9px "Source Serif 4", Georgia, serif' : compact ? '10px "Source Serif 4", Georgia, serif' : '12px "Source Serif 4", Georgia, serif';
       ctx.textAlign = 'left';
       ctx.fillText(
         truncateText(ctx, `${gem.name} — +${gem.value} ${gem.stat.toUpperCase()}`, nameMax),
-        leftX + icon + 8,
+        leftX + icon + 6,
         sy + icon / 2,
       );
     }
     regions.push({ id: `select_gem_slot_${i}`, x: leftX, y: sy, w: icon, h: icon });
     y += rowH;
   }
-  if (bottomY - y > 28) {
-    drawSocketPreviewLine(ctx, h, leftX, bottomY - (compact ? 20 : 26));
+  if (bottomY - y > (landscapeBench ? 18 : 28)) {
+    drawSocketPreviewLine(ctx, h, leftX, bottomY - (landscapeBench ? 14 : compact ? 20 : 26));
   }
   return y;
 }
@@ -1130,8 +1142,63 @@ function drawSpareInventoryColumn(
   const gems = h.inventoryGems ?? GEM_POOL;
   let y = topY;
   ctx.fillStyle = PARCHMENT;
-  ctx.font = compact ? 'bold 13px Cinzel, Georgia, serif' : 'bold 16px Cinzel, Georgia, serif';
   ctx.textAlign = 'left';
+
+  if (landscape) {
+    ctx.font = 'bold 12px Cinzel, Georgia, serif';
+    ctx.fillText('Spare Parts & Gems', rightX, y);
+    y += 18;
+    const partBox = 30;
+    const partGap = Math.max(4, Math.floor((colW - partBox * 4) / 5));
+    parts.slice(0, 4).forEach((part, i) => {
+      const gx = rightX + partGap + i * (partBox + partGap);
+      const gy = y;
+      ctx.strokeStyle = GOLD;
+      ctx.strokeRect(gx, gy, partBox, partBox);
+      ctx.fillStyle = '#c9a0ff';
+      ctx.font = '14px serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(part.icon, gx + partBox / 2, gy + partBox / 2 + 4);
+      ctx.font = '7px "Source Serif 4", Georgia, serif';
+      ctx.fillStyle = PARCHMENT;
+      ctx.fillText(truncateText(ctx, part.name, partBox + 8), gx + partBox / 2, gy + partBox + 10);
+      regions.push(touchHitRegion(`inv_part_${part.id}`, gx, gy, partBox, partBox));
+    });
+    y += 48;
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 9px Cinzel, Georgia, serif';
+    ctx.fillText('Spare gems', rightX, y);
+    y += 12;
+    const gemIcon = 28;
+    const gemGap = Math.max(3, Math.floor((colW - gemIcon * 5) / 6));
+    gems.slice(0, 5).forEach((gem, i) => {
+      const gx = rightX + gemGap + i * (gemIcon + gemGap);
+      const gy = y;
+      drawSpareGemIcon(ctx, gx, gy, gemIcon, gem.color);
+      ctx.font = '7px "Source Serif 4", Georgia, serif';
+      ctx.fillStyle = PARCHMENT;
+      ctx.textAlign = 'center';
+      ctx.fillText(truncateText(ctx, gem.name, gemIcon + 10), gx + gemIcon / 2, gy + gemIcon + 10);
+      regions.push(touchHitRegion(`inv_gem_${gem.id}`, gx, gy, gemIcon, gemIcon));
+    });
+    y += 48;
+    const swapH = 40;
+    const swapY = Math.min(bottomY - swapH - 8, y + 8);
+    drawClickableButton(
+      ctx,
+      rightX,
+      swapY,
+      Math.min(colW, 120),
+      swapH,
+      'Swap In',
+      'socket_swap_in',
+      'bright',
+      regions,
+    );
+    return;
+  }
+
+  ctx.font = compact ? 'bold 13px Cinzel, Georgia, serif' : 'bold 16px Cinzel, Georgia, serif';
   ctx.fillText('Spare Parts & Gems', rightX, y);
   y += compact ? 22 : 28;
   const cell = compact ? 38 : 44;
@@ -1239,7 +1306,17 @@ export function drawSocketSwapper(
       false,
     );
   } else {
-    drawEquippedSocketsColumn(ctx, h, regions, leftX, frameTop, colW, frameBottom - 4, landscape);
+    drawEquippedSocketsColumn(
+      ctx,
+      h,
+      regions,
+      leftX,
+      frameTop,
+      colW,
+      frameBottom - 4,
+      landscape,
+      landscape,
+    );
     drawSpareInventoryColumn(
       ctx,
       h,
