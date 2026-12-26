@@ -82,6 +82,19 @@ import {
   updateCombat,
 } from './combat.ts';
 
+const RANDOM_HERO_NAMES = [
+  'Pip',
+  'Kora',
+  'Bramble',
+  'Vesper',
+  'Tamsin',
+  'Zeph',
+  'Milo',
+  'Sable',
+  'Nyx',
+  'Rowan',
+];
+
 function truncateCreateDesc(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -143,6 +156,7 @@ export class Game {
   createPalette = 0;
   createAlloc: Partial<Record<StatKey, number>> = {};
   createPointsLeft = STAT_POINTS_AT_CREATE;
+  createNameRandomIdx = 0;
 
   // Dialogue conflict
   conflictStep = 0;
@@ -518,6 +532,9 @@ export class Game {
     } else if (id === 'create_name_edit') {
       const next = window.prompt('Hero name', this.createName || 'Wanderer');
       if (next !== null && next.trim()) this.createName = next.trim().slice(0, 24);
+    } else if (id === 'create_name_random') {
+      this.createNameRandomIdx = (this.createNameRandomIdx + 1) % RANDOM_HERO_NAMES.length;
+      this.createName = RANDOM_HERO_NAMES[this.createNameRandomIdx]!;
     } else if (id === 'create_begin') {
       this.finishCharacterCreation();
     } else if (id.startsWith('create_stat_')) {
@@ -584,6 +601,7 @@ export class Game {
     this.createSpecies = 'rainbow_goblin';
     this.createPointsLeft = STAT_POINTS_AT_CREATE;
     this.createAlloc = {};
+    this.createNameRandomIdx = 0;
   }
 
   loadSnapshot(s: GameSnapshot): void {
@@ -1099,153 +1117,234 @@ export class Game {
     }
   }
 
+  drawCreatePreviewSprite(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    vw: number,
+    vh: number,
+    scale = 1,
+  ): void {
+    const assets = this.assets ?? getGameAssets();
+    if (!assets) return;
+    const fake = characterToEntity(
+      createPlayer('Preview', this.createSpecies, this.createPalette, this.createAlloc),
+      { x: 9, y: 9 },
+    );
+    const layout = wildsLayoutForViewport(vw, vh);
+    const boost = scale < 1 ? scale : 1;
+    drawSpriteEntity(
+      ctx,
+      fake,
+      assets,
+      {
+        ...layout,
+        anchorScreen: { x: cx, y: cy },
+        pixelsPerUnit: layout.pixelsPerUnit * boost,
+      },
+      [],
+      this.time,
+    );
+  }
+
+  drawCreateNameButtons(
+    ctx: CanvasRenderingContext2D,
+    regions: UiRegion[],
+    x: number,
+    y: number,
+    w: number,
+    btnH: number,
+  ): number {
+    const randW = Math.max(44, Math.min(56, w * 0.22));
+    const nameW = w - randW - 8;
+    const label = truncateCreateDesc(ctx, this.createName || 'Wanderer', nameW - 48);
+    drawClickableButton(ctx, x, y, nameW, btnH, `Name: ${label}`, 'create_name_edit', 'gold', regions);
+    drawClickableButton(ctx, x + nameW + 8, y, randW, btnH, '🎲', 'create_name_random', 'dark', regions);
+    return y + btnH;
+  }
+
   renderCreate(regions: UiRegion[]): void {
     const ctx = this.ctx;
     const vw = this.viewW;
     const vh = this.viewH;
-    const pad = Math.max(10, Math.min(20, vw * 0.03));
+    const pad = 12;
     const btnH = 44;
     const sp = SPECIES[this.createSpecies];
-    const stacked = vw < 700 || vh < 500;
-    const beginH = btnH + 8;
+    const landscape = vh < 500;
     const px = pad;
     const py = pad;
     const pw = vw - pad * 2;
-    const ph = vh - pad * 2 - beginH;
+    const ph = vh - pad * 2;
     drawParchmentPanel(ctx, px, py, pw, ph);
     ctx.fillStyle = '#5a3d28';
     ctx.font = '10px Cinzel, Georgia, serif';
     ctx.textAlign = 'right';
-    ctx.fillText(GAME_VERSION, px + pw - 8, py + 18);
+    ctx.fillText(GAME_VERSION, px + pw - 8, py + 16);
 
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#2c1d14';
-    ctx.font = vw < 420 ? 'bold 22px Cinzel, Georgia, serif' : 'bold 30px Cinzel, Georgia, serif';
-    ctx.fillText('Character Creation', vw / 2, py + 34);
+    const innerBottom = py + ph - 12;
 
-    const contentTop = py + 48;
-    const previewLayout = wildsLayoutForViewport(vw, vh);
-    const assets = this.assets ?? getGameAssets();
-
-    if (stacked) {
-      const rowY = contentTop;
-      drawClickableButton(ctx, px + 16, rowY, 52, btnH, '◀', 'create_species_prev', 'dark', regions);
-      drawClickableButton(ctx, px + pw - 68, rowY, 52, btnH, '▶', 'create_species_next', 'dark', regions);
+    if (landscape) {
+      const colSplit = Math.floor(pw * 0.5);
+      const leftX = px + 12;
+      const rightX = px + colSplit + 8;
+      const rightW = pw - colSplit - 20;
+      let yL = py + 14;
+      ctx.textAlign = 'left';
       ctx.fillStyle = '#2c1d14';
-      ctx.font = '600 14px Cinzel, Georgia, serif';
-      ctx.fillText(sp.label, vw / 2, rowY + btnH / 2 - 6);
-      ctx.font = '11px "Source Serif 4", Georgia, serif';
-      ctx.fillStyle = '#5a3d28';
-      ctx.fillText(truncateCreateDesc(ctx, sp.desc, pw - 140), vw / 2, rowY + btnH / 2 + 12);
-
-      const previewCy = rowY + btnH + (vw < 420 ? 56 : 72);
-      if (assets) {
-        const fake = characterToEntity(
-          createPlayer('Preview', this.createSpecies, this.createPalette, this.createAlloc),
-          { x: 9, y: 9 },
-        );
-        const prevLayout = {
-          ...previewLayout,
-          anchorScreen: { x: vw / 2, y: previewCy },
-        };
-        drawSpriteEntity(ctx, fake, assets, prevLayout, [], this.time);
-      }
-
-      const nameY = previewCy + (vw < 420 ? 52 : 64);
+      ctx.font = 'bold 18px Cinzel, Georgia, serif';
+      ctx.fillText('Character Creation', leftX, yL + 16);
+      yL += 28;
+      const previewSlotH = 56;
+      this.drawCreatePreviewSprite(ctx, leftX + colSplit / 2 - 28, yL + previewSlotH / 2 + 8, vw, vh, 0.72);
+      yL += previewSlotH + 6;
+      const specH = 40;
+      drawClickableButton(ctx, leftX, yL, 40, specH, '◀', 'create_species_prev', 'dark', regions);
       drawClickableButton(
         ctx,
-        px + 16,
-        nameY,
-        pw - 32,
-        btnH,
-        `Name: ${this.createName || 'Wanderer'}`,
-        'create_name_edit',
-        'gold',
+        leftX + colSplit - 92,
+        yL,
+        40,
+        specH,
+        '▶',
+        'create_species_next',
+        'dark',
         regions,
       );
-
-      const palY = nameY + btnH + 10;
-      drawClickableButton(ctx, px + 16, palY, btnH, btnH, '−', 'create_palette_down', 'dark', regions);
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = '600 12px Cinzel, Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(sp.label, leftX + colSplit / 2, yL + 16);
+      ctx.font = '10px "Source Serif 4", Georgia, serif';
+      ctx.fillStyle = '#5a3d28';
+      ctx.fillText(truncateCreateDesc(ctx, sp.desc, colSplit - 100), leftX + colSplit / 2, yL + 32);
+      yL += specH + 8;
+      yL = this.drawCreateNameButtons(ctx, regions, leftX, yL, colSplit - 24, 40);
+      yL += 6;
+      drawClickableButton(ctx, leftX, yL, 40, 40, '−', 'create_palette_down', 'dark', regions);
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = '12px "Source Serif 4", Georgia, serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`Palette ${this.createPalette}`, leftX + 48, yL + 26);
       drawClickableButton(
         ctx,
-        px + pw - 16 - btnH,
-        palY,
-        btnH,
-        btnH,
+        leftX + colSplit - 64,
+        yL,
+        40,
+        40,
         '+',
         'create_palette_up',
         'dark',
         regions,
       );
-      ctx.fillStyle = '#2c1d14';
-      ctx.font = '13px "Source Serif 4", Georgia, serif';
-      ctx.fillText(`Look palette ${this.createPalette}`, vw / 2, palY + btnH / 2);
 
-      this.drawCreateStatRows(ctx, regions, px, palY + btnH + 12, pw, stacked);
-    } else {
-      const leftW = pw * 0.55;
-      const rightX = px + leftW + 8;
-      const innerX = px + 20;
-      let y = contentTop;
-      drawClickableButton(ctx, innerX, y, 44, btnH, '◀', 'create_species_prev', 'dark', regions);
-      drawClickableButton(ctx, innerX + leftW - 88, y, 44, btnH, '▶', 'create_species_next', 'dark', regions);
+      let yR = py + 14;
       ctx.fillStyle = '#2c1d14';
-      ctx.font = '600 16px Cinzel, Georgia, serif';
+      ctx.font = '600 13px Cinzel, Georgia, serif';
       ctx.textAlign = 'left';
-      ctx.fillText(sp.label, innerX + 56, y + 18);
-      ctx.font = '13px "Source Serif 4", Georgia, serif';
-      ctx.fillStyle = '#5a3d28';
-      y += btnH + 6;
-      ctx.fillText(sp.desc, innerX, y + 14);
-      y += 36;
+      ctx.fillText(`POINTS LEFT: ${this.createPointsLeft}`, rightX, yR + 16);
+      yR += 28;
+      this.drawCreateStatRows(ctx, regions, rightX, yR, rightW, true, 36, 38);
       drawClickableButton(
         ctx,
-        innerX,
-        y,
-        leftW - 40,
+        rightX,
+        innerBottom - btnH,
+        rightW,
         btnH,
-        `Name: ${this.createName || 'Wanderer'}`,
-        'create_name_edit',
-        'gold',
+        'BEGIN ADVENTURE',
+        'create_begin',
+        'bright',
         regions,
       );
-      y += btnH + 10;
-      drawClickableButton(ctx, innerX, y, 44, btnH, '−', 'create_palette_down', 'dark', regions);
-      drawClickableButton(ctx, innerX + 120, y, 44, btnH, '+', 'create_palette_up', 'dark', regions);
-      ctx.fillStyle = '#2c1d14';
-      ctx.font = '14px "Source Serif 4", Georgia, serif';
+    } else if (vw >= 700) {
+      const leftW = Math.floor(pw * 0.55);
+      const leftX = px + 16;
+      const rightCx = px + leftW + (pw - leftW) / 2;
+      let y = py + 18;
       ctx.textAlign = 'left';
-      ctx.fillText(`Palette ${this.createPalette}`, innerX + 180, y + 28);
-      this.drawCreateStatRows(ctx, regions, px, y + btnH + 12, leftW + 20, stacked);
-
-      if (assets) {
-        const fake = characterToEntity(
-          createPlayer('Preview', this.createSpecies, this.createPalette, this.createAlloc),
-          { x: 9, y: 9 },
-        );
-        const prevLayout = {
-          ...previewLayout,
-          anchorScreen: { x: rightX + (pw - leftW - 16) / 2, y: py + ph * 0.48 },
-        };
-        drawSpriteEntity(ctx, fake, assets, prevLayout, [], this.time);
-      }
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = 'bold 26px Cinzel, Georgia, serif';
+      ctx.fillText('Character Creation', leftX, y + 20);
+      y += 36;
+      drawClickableButton(ctx, leftX, y, 44, btnH, '◀', 'create_species_prev', 'dark', regions);
+      drawClickableButton(ctx, leftX + leftW - 100, y, 44, btnH, '▶', 'create_species_next', 'dark', regions);
+      ctx.font = '600 15px Cinzel, Georgia, serif';
+      ctx.fillText(sp.label, leftX + 52, y + 26);
+      y += btnH + 4;
+      ctx.font = '12px "Source Serif 4", Georgia, serif';
+      ctx.fillStyle = '#5a3d28';
+      ctx.fillText(truncateCreateDesc(ctx, sp.desc, leftW - 24), leftX, y + 12);
+      y += 28;
+      y = this.drawCreateNameButtons(ctx, regions, leftX, y, leftW - 20, btnH);
+      y += 10;
+      drawClickableButton(ctx, leftX, y, btnH, btnH, '−', 'create_palette_down', 'dark', regions);
+      drawClickableButton(ctx, leftX + 110, y, btnH, btnH, '+', 'create_palette_up', 'dark', regions);
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = '13px "Source Serif 4", Georgia, serif';
+      ctx.fillText(`Palette ${this.createPalette}`, leftX + 168, y + 28);
+      y += btnH + 10;
+      this.drawCreateStatRows(ctx, regions, leftX, y, leftW - 20, true, 40, 44);
+      const beginY = innerBottom - btnH;
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = '600 12px Cinzel, Georgia, serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`Points left: ${this.createPointsLeft}`, leftX, beginY - 10);
+      drawClickableButton(
+        ctx,
+        leftX,
+        beginY,
+        leftW - 20,
+        btnH,
+        'BEGIN ADVENTURE',
+        'create_begin',
+        'bright',
+        regions,
+      );
+      this.drawCreatePreviewSprite(ctx, rightCx, py + ph * 0.48, vw, vh, 1);
+    } else {
+      let y = py + 14;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = vw < 420 ? 'bold 20px Cinzel, Georgia, serif' : 'bold 24px Cinzel, Georgia, serif';
+      ctx.fillText('Character Creation', vw / 2, y + 18);
+      y += 32;
+      const previewSlotH = 92;
+      this.drawCreatePreviewSprite(ctx, vw / 2, y + previewSlotH / 2, vw, vh, 0.85);
+      y += previewSlotH + 4;
+      drawClickableButton(ctx, px + 12, y, 52, btnH, '◀', 'create_species_prev', 'dark', regions);
+      drawClickableButton(ctx, px + pw - 64, y, 52, btnH, '▶', 'create_species_next', 'dark', regions);
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = '600 14px Cinzel, Georgia, serif';
+      ctx.fillText(sp.label, vw / 2, y + 18);
+      y += btnH + 2;
+      ctx.font = '11px "Source Serif 4", Georgia, serif';
+      ctx.fillStyle = '#5a3d28';
+      ctx.fillText(truncateCreateDesc(ctx, sp.desc, pw - 32), vw / 2, y + 12);
+      y += 24;
+      y = this.drawCreateNameButtons(ctx, regions, px + 12, y, pw - 24, btnH);
+      y += 8;
+      drawClickableButton(ctx, px + 12, y, btnH, btnH, '−', 'create_palette_down', 'dark', regions);
+      drawClickableButton(ctx, px + pw - 12 - btnH, y, btnH, btnH, '+', 'create_palette_up', 'dark', regions);
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = '13px "Source Serif 4", Georgia, serif';
+      ctx.fillText(`Look palette ${this.createPalette}`, vw / 2, y + btnH / 2);
+      y += btnH + 8;
+      this.drawCreateStatRows(ctx, regions, px + 12, y, pw - 24, true, 40, 44);
+      const beginY = innerBottom - btnH;
+      ctx.fillStyle = '#2c1d14';
+      ctx.font = '600 12px Cinzel, Georgia, serif';
+      ctx.fillText(`Points left: ${this.createPointsLeft}`, vw / 2, beginY - 8);
+      drawClickableButton(
+        ctx,
+        px + 16,
+        beginY,
+        pw - 32,
+        btnH,
+        'BEGIN ADVENTURE',
+        'create_begin',
+        'bright',
+        regions,
+      );
     }
-
-    ctx.fillStyle = '#2c1d14';
-    ctx.font = '600 13px Cinzel, Georgia, serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(`Points left: ${this.createPointsLeft}`, vw / 2, vh - pad - beginH - 8);
-    drawClickableButton(
-      ctx,
-      px + 24,
-      vh - pad - btnH,
-      pw - 48,
-      btnH,
-      'BEGIN ADVENTURE',
-      'create_begin',
-      'bright',
-      regions,
-    );
     ctx.textAlign = 'left';
   }
 
@@ -1256,6 +1355,8 @@ export class Game {
     startY: number,
     panelInnerW: number,
     stacked: boolean,
+    btnSize = 44,
+    rowH = 50,
   ): void {
     const stats: { key: StatKey; label: string }[] = [
       { key: 'health', label: 'Health' },
@@ -1265,26 +1366,25 @@ export class Game {
       { key: 'charm', label: 'Charm' },
       { key: 'agility', label: 'Agility' },
     ];
-    const btn = 44;
+    const btn = Math.max(40, btnSize);
     const cols = stacked ? 1 : 2;
-    const rowH = btn + 6;
     const colW = panelInnerW / cols;
     stats.forEach((st, i) => {
       const col = i % cols;
       const row = Math.floor(i / cols);
-      const x = panelX + 16 + col * colW;
+      const x = panelX + col * colW;
       const y = startY + row * rowH;
       const val = this.createAlloc[st.key] ?? 0;
       ctx.fillStyle = '#2c1d14';
-      ctx.font = '12px "Source Serif 4", Georgia, serif';
+      ctx.font = rowH < 42 ? '10px "Source Serif 4", Georgia, serif' : '12px "Source Serif 4", Georgia, serif';
       ctx.textAlign = 'left';
-      ctx.fillText(st.label, x + btn * 2 + 8, y + 28);
+      ctx.fillText(st.label, x + btn * 2 + 6, y + btn / 2 + 4);
       ctx.textAlign = 'right';
-      ctx.fillText(String(val), x + colW - btn - 12, y + 28);
+      ctx.fillText(String(val), x + colW - 8, y + btn / 2 + 4);
       drawClickableButton(ctx, x, y, btn, btn, '−', `create_stat_${st.key}_minus`, 'dark', regions);
       drawClickableButton(
         ctx,
-        x + btn + 6,
+        x + btn + 4,
         y,
         btn,
         btn,
