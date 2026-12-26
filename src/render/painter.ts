@@ -131,19 +131,25 @@ export function drawInnStationLabelScreen(
   pos: Vec2,
   layout: PaintedLayout,
   label: string,
+  viewW = 1280,
 ): void {
   const p = worldToPainted(pos, layout);
+  const mobile = viewW < 520;
+  const fontPx = mobile ? 13 : 11;
+  const boxH = mobile ? 22 : 18;
   ctx.save();
-  ctx.fillStyle = 'rgba(44, 29, 20, 0.82)';
+  ctx.font = `${mobile ? 'bold ' : ''}${fontPx}px Cinzel, Georgia, serif`;
+  ctx.fillStyle = 'rgba(44, 29, 20, 0.88)';
   ctx.strokeStyle = '#c89b3c';
-  ctx.lineWidth = 1;
-  const tw = ctx.measureText(label).width + 12;
-  ctx.fillRect(p.x - tw / 2, p.y - 42, tw, 18);
-  ctx.strokeRect(p.x - tw / 2, p.y - 42, tw, 18);
+  ctx.lineWidth = mobile ? 1.5 : 1;
+  const tw = ctx.measureText(label).width + (mobile ? 16 : 12);
+  const top = p.y - 42;
+  ctx.fillRect(p.x - tw / 2, top, tw, boxH);
+  ctx.strokeRect(p.x - tw / 2, top, tw, boxH);
   ctx.fillStyle = '#f3e6cb';
-  ctx.font = '11px Cinzel, Georgia, serif';
   ctx.textAlign = 'center';
-  ctx.fillText(label, p.x, p.y - 28);
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, p.x, top + boxH / 2);
   ctx.restore();
 }
 

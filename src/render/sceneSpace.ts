@@ -105,7 +105,8 @@ export function applyInnCameraTransform(
   const ppu = layout.pixelsPerUnit;
   const shear = layout.depthSkew * ppu;
   const { x: cx, y: cy } = layout.anchorScreen;
-  ctx.setTransform(
+  // Multiply on top of the canvas DPR transform — do not replace it.
+  ctx.transform(
     ppu,
     shear,
     0,
