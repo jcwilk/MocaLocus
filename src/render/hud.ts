@@ -60,6 +60,34 @@ function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: num
   return `${s}…`;
 }
 
+/** Two-line spare-part label for narrow bench chips (e.g. "Prism" / "Head"). */
+function drawBenchPartLabel(
+  ctx: CanvasRenderingContext2D,
+  name: string,
+  cx: number,
+  topY: number,
+  maxWidth: number,
+): void {
+  const prevAlign = ctx.textAlign;
+  ctx.textAlign = 'center';
+  ctx.font = '10px "Source Serif 4", Georgia, serif';
+  ctx.fillStyle = PARCHMENT;
+  const words = name.trim().split(/\s+/);
+  if (words.length >= 2) {
+    const line1 = words[0]!;
+    const line2 = words.slice(1).join(' ');
+    ctx.fillText(line1, cx, topY);
+    ctx.fillText(
+      ctx.measureText(line2).width <= maxWidth ? line2 : truncateText(ctx, line2, maxWidth),
+      cx,
+      topY + 11,
+    );
+  } else {
+    ctx.fillText(truncateText(ctx, name, maxWidth), cx, topY);
+  }
+  ctx.textAlign = prevAlign;
+}
+
 export function drawWoodGoldFrame(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -869,17 +897,19 @@ export function drawCharacterPanel(
   ctx.fillText('Magic Item', rightX + 16, magicPanelY + 26);
   ctx.font = '12px "Source Serif 4", Georgia, serif';
   ctx.fillText(truncateText(ctx, p.magicItem.name, panelW - 32), rightX + 16, magicPanelY + 44);
+  const dmgLineY = magicPanelY + 58;
   ctx.fillStyle = 'rgba(244, 232, 206, 0.75)';
   ctx.fillText(
     `Dmg ${damageFromItem(p.magicItem).toFixed(0)} · ${p.magicItem.rarity}`,
     rightX + 16,
-    magicPanelY + 58,
+    dmgLineY,
   );
 
-  let sockY = magicPanelY + (stackPanels ? 62 : 68);
+  let sockY = dmgLineY + (stackPanels ? 16 : 10);
+  ctx.fillStyle = PARCHMENT;
   ctx.font = 'bold 11px Cinzel, Georgia, serif';
   ctx.fillText('Parts', rightX + 16, sockY);
-  sockY += 8;
+  sockY += stackPanels ? 10 : 8;
   const partSize = landscape ? 32 : stackPanels ? 36 : 40;
   for (let i = 0; i < p.magicItem.partSlots.length; i++) {
     const sx = rightX + 16 + i * (partSize + 6);
@@ -894,11 +924,11 @@ export function drawCharacterPanel(
       ctx.fillText(part.icon, sx + partSize / 2, sy + partSize / 2 + 6);
     }
   }
-  sockY += partSize + 12;
+  sockY += partSize + (stackPanels ? 10 : 12);
   ctx.textAlign = 'left';
   ctx.font = 'bold 11px Cinzel, Georgia, serif';
   ctx.fillText('Gems', rightX + 16, sockY);
-  sockY += 8;
+  sockY += stackPanels ? 10 : 8;
   const gemSize = landscape ? 30 : 34;
   for (let i = 0; i < p.magicItem.gemSlots.length; i++) {
     const sx = rightX + 16 + i * (gemSize + 6);
@@ -919,7 +949,7 @@ export function drawCharacterPanel(
       ctx.fill();
     }
   }
-  sockY += gemSize + 10;
+  sockY += gemSize + (stackPanels ? 4 : 10);
   drawClickableButton(
     ctx,
     rightX + 16,
@@ -1159,12 +1189,10 @@ function drawSpareInventoryColumn(
       ctx.font = '14px serif';
       ctx.textAlign = 'center';
       ctx.fillText(part.icon, gx + partBox / 2, gy + partBox / 2 + 4);
-      ctx.font = '7px "Source Serif 4", Georgia, serif';
-      ctx.fillStyle = PARCHMENT;
-      ctx.fillText(truncateText(ctx, part.name, partBox + 8), gx + partBox / 2, gy + partBox + 10);
+      drawBenchPartLabel(ctx, part.name, gx + partBox / 2, gy + partBox + 9, partBox + 6);
       regions.push(touchHitRegion(`inv_part_${part.id}`, gx, gy, partBox, partBox));
     });
-    y += 48;
+    y += 52;
     ctx.textAlign = 'left';
     ctx.font = 'bold 9px Cinzel, Georgia, serif';
     ctx.fillText('Spare gems', rightX, y);
