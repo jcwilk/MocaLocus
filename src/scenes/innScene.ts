@@ -43,7 +43,8 @@ export const INN_WALK_FLOOR = {
 
 /** Stations around the central dance floor (DR-113). */
 export const INN_INTERACTABLES: InnInteractable[] = [
-  { zone: 'portal', pos: { x: 7, y: 12 }, radius: 1.5, label: 'Portal to the Wilds' },
+  /** West arch inside INN_WALK_FLOOR — reachable at minX; radius covers painted arch ~x7 for tap hits. */
+  { zone: 'portal', pos: { x: 9.6, y: 12 }, radius: 2.25, label: 'Portal to the Wilds' },
   { zone: 'quest_board', pos: { x: 14, y: 8.2 }, radius: 1.4, label: 'Quest Board' },
   { zone: 'magic_bench', pos: { x: 30, y: 8.2 }, radius: 1.5, label: 'Magic Item Bench' },
   { zone: 'party_camp', pos: { x: 30, y: 15 }, radius: 1.8, label: 'Party Camp' },
