@@ -16,56 +16,63 @@ async function main() {
     configFile: path.join(root, 'vite.config.ts'),
     preview: { host: '127.0.0.1', port: 4173, strictPort: true },
   });
-  previewServer.printUrls();
   const origin = previewServer.resolvedUrls?.local[0]?.replace(/\/$/, '') ?? 'http://127.0.0.1:4173';
   const baseUrl = `${origin}/MocaLocus/`;
 
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const consoleErrors = [];
+  const failedAssets = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+  page.on('requestfailed', (req) => failedAssets.push(req.url()));
+
   await page.goto(baseUrl, { waitUntil: 'networkidle' });
   await page.waitForFunction(() => window.__MOCALOCUS__);
-  await page.waitForTimeout(800);
+  await page.waitForFunction(() => window.__MOCALOCUS__.assetsReady === true, { timeout: 30000 });
+  await page.waitForTimeout(400);
 
   const shots = [
     {
-      file: 'draft-01-abobatheosis-inn.png',
+      file: 'v02-01-abobatheosis-inn.png',
       setup: async () => {
         await page.evaluate(() => {
           localStorage.clear();
           window.__MOCALOCUS__.bootstrapDemoSave();
           window.__MOCALOCUS__.render();
         });
-        await page.waitForTimeout(500);
+        await page.waitForTimeout(600);
       },
     },
     {
-      file: 'draft-02-portal-combat-hud.png',
+      file: 'v02-02-portal-combat-hud.png',
       setup: async () => {
         await page.evaluate(() => {
           window.__MOCALOCUS__.screenshotWildsCombat();
           window.__MOCALOCUS__.render();
         });
-        await page.waitForTimeout(500);
+        await page.waitForTimeout(600);
       },
     },
     {
-      file: 'draft-03-character-mutations-items.png',
+      file: 'v02-03-character-mutations-items.png',
       setup: async () => {
         await page.evaluate(() => {
           window.__MOCALOCUS__.screenshotCharacterPanel();
           window.__MOCALOCUS__.render();
         });
-        await page.waitForTimeout(500);
+        await page.waitForTimeout(600);
       },
     },
     {
-      file: 'draft-04-personal-conflict-dialogue.png',
+      file: 'v02-04-personal-conflict-dialogue.png',
       setup: async () => {
         await page.evaluate(() => {
           window.__MOCALOCUS__.screenshotConflict();
           window.__MOCALOCUS__.render();
         });
-        await page.waitForTimeout(500);
+        await page.waitForTimeout(600);
       },
     },
   ];
@@ -74,6 +81,15 @@ async function main() {
     await shot.setup();
     await page.screenshot({ path: path.join(outDir, shot.file), type: 'png' });
     console.log('Wrote', shot.file);
+  }
+
+  if (consoleErrors.length) {
+    console.error('Console errors:', consoleErrors);
+    process.exitCode = 1;
+  }
+  if (failedAssets.length) {
+    console.error('Failed requests:', failedAssets);
+    process.exitCode = 1;
   }
 
   await browser.close();

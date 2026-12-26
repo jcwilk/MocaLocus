@@ -1,187 +1,542 @@
-import type { Entity, SpeciesId } from '../game/types.ts';
-import { worldToScreen } from './iso.ts';
+import type { Entity, Vec2 } from '../game/types.ts';
+import type { GameAssets } from './assets.ts';
+import { type PaintedLayout, worldToPainted } from './sceneSpace.ts';
 
-const PALETTES: string[][] = [
-  ['#7bffb3', '#ff7be5', '#7bc8ff', '#ffd67b'],
-  ['#ff9a6c', '#c4ff6c', '#6cc4ff', '#ff6cc4'],
-  ['#b388ff', '#69f0ae', '#ff8a80', '#ffd740'],
-];
-
-export function speciesPalette(paletteIdx: number): string[] {
-  return PALETTES[paletteIdx % PALETTES.length]!;
+export interface PickupOrb {
+  pos: Vec2;
+  kind: 'mana' | 'stamina' | 'loot';
+  t: number;
+  amount: number;
 }
 
-export function drawPainterlyCharacter(
+export interface FxProjectile {
+  pos: Vec2;
+  vel: Vec2;
+  color: string;
+  life: number;
+  radius: number;
+}
+
+export interface FxSlash {
+  pos: Vec2;
+  angle: number;
+  life: number;
+  color: string;
+}
+
+export function drawFullBleedEnv(
   ctx: CanvasRenderingContext2D,
-  e: Entity,
-  cam: { x: number; y: number },
-  zoom: number,
-  paletteIdx: number,
-  mutations: string[],
-): void {
-  const p = worldToScreen(e.pos, cam, zoom);
-  const colors = speciesPalette(paletteIdx);
-  const scale = zoom * 1.1;
-
-  ctx.save();
-  ctx.translate(p.x, p.y - 18 * zoom);
-  ctx.rotate(e.facing * 0.15);
-
-  // Warm ink outline shadow
-  ctx.shadowColor = 'rgba(0,0,0,0.45)';
-  ctx.shadowBlur = 6 * zoom;
-
-  drawBody(ctx, e.species, colors, scale, mutations);
-  if (e.invuln > 0) {
-    ctx.globalAlpha = 0.5 + Math.sin(Date.now() * 0.02) * 0.3;
-  }
-  ctx.restore();
-
-  // Nameplate
-  ctx.fillStyle = 'rgba(20,12,30,0.75)';
-  ctx.strokeStyle = '#c9a227';
-  ctx.lineWidth = 1;
-  const nw = ctx.measureText(e.name).width + 10;
-  ctx.fillRect(p.x - nw / 2, p.y - 42 * zoom, nw, 14);
-  ctx.strokeRect(p.x - nw / 2, p.y - 42 * zoom, nw, 14);
-  ctx.fillStyle = '#f4e4bc';
-  ctx.font = `${10 * zoom}px "Source Serif 4", serif`;
-  ctx.textAlign = 'center';
-  ctx.fillText(e.name, p.x, p.y - 32 * zoom);
-
-  if (e.windup) {
-    const r = e.windup.radius * TILE_RADIUS(zoom);
-    ctx.strokeStyle = 'rgba(255,60,60,0.85)';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(180,40,40,0.25)';
-    ctx.fill();
-    ctx.fillStyle = '#ff4444';
-    ctx.font = `bold ${14 * zoom}px Cinzel, serif`;
-    ctx.fillText('WIND-UP!', p.x, p.y - r - 8);
-  }
-}
-
-function TILE_RADIUS(zoom: number): number {
-  return 28 * zoom;
-}
-
-function drawBody(
-  ctx: CanvasRenderingContext2D,
-  species: SpeciesId | undefined,
-  colors: string[],
-  scale: number,
-  mutations: string[],
-): void {
-  const c0 = colors[0]!;
-  const c1 = colors[1]!;
-  const ink = '#3d2914';
-
-  ctx.lineWidth = 2.2 * scale;
-  ctx.strokeStyle = ink;
-
-  switch (species) {
-    case 'goli':
-      ctx.fillStyle = '#8a7b6c';
-      roundRect(ctx, -14 * scale, -8 * scale, 28 * scale, 32 * scale, 6 * scale);
-      ctx.fill();
-      ctx.stroke();
-      break;
-    case 'elemental_elf':
-      ctx.fillStyle = '#ff6b2b';
-      ctx.beginPath();
-      ctx.moveTo(0, -22 * scale);
-      ctx.lineTo(12 * scale, 20 * scale);
-      ctx.lineTo(-12 * scale, 20 * scale);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      break;
-    case 'material_gnome':
-      ctx.fillStyle = '#6b8a4e';
-      roundRect(ctx, -10 * scale, -4 * scale, 20 * scale, 22 * scale, 8 * scale);
-      ctx.fill();
-      ctx.stroke();
-      break;
-    case 'hibi':
-      ctx.fillStyle = c0;
-      ctx.beginPath();
-      ctx.ellipse(0, 6 * scale, 12 * scale, 16 * scale, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      break;
-    default:
-      ctx.fillStyle = c0;
-      roundRect(ctx, -11 * scale, -6 * scale, 22 * scale, 26 * scale, 10 * scale);
-      ctx.fill();
-      ctx.stroke();
-  }
-
-  if (mutations.includes('crystal_arm')) {
-    ctx.fillStyle = '#b366ff';
-    ctx.globalAlpha = 0.9;
-    ctx.beginPath();
-    ctx.moveTo(14 * scale, 0);
-    ctx.lineTo(22 * scale, -10 * scale);
-    ctx.lineTo(18 * scale, 12 * scale);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-  }
-  if (mutations.includes('fire_touched')) {
-    ctx.fillStyle = c1;
-    for (let i = 0; i < 4; i++) {
-      ctx.beginPath();
-      ctx.arc((i - 1.5) * 6 * scale, -18 * scale, 3 * scale, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-}
-
-function roundRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
+  img: HTMLImageElement,
   w: number,
   h: number,
-  r: number,
+  lanternFlicker = 0,
 ): void {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
+  ctx.save();
+  if (lanternFlicker > 0) {
+    ctx.globalAlpha = 0.97 + Math.sin(lanternFlicker * 7) * 0.02;
+    ctx.filter = `brightness(${1 + Math.sin(lanternFlicker * 5.3) * 0.04})`;
+  }
+  ctx.drawImage(img, 0, 0, w, h);
+  ctx.restore();
+  const vig = ctx.createRadialGradient(w / 2, h / 2, h * 0.2, w / 2, h / 2, h * 0.85);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, 'rgba(20,8,12,0.22)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, w, h);
 }
 
-export function drawGlowingPortal(
+export function drawWildsAmbience(
   ctx: CanvasRenderingContext2D,
-  pos: { x: number; y: number },
-  cam: Vec2,
-  zoom: number,
+  w: number,
+  h: number,
   t: number,
 ): void {
-  const p = worldToScreen(pos, cam, zoom);
-  const pulse = 1 + Math.sin(t * 3) * 0.08;
-  const grad = ctx.createRadialGradient(p.x, p.y - 20 * zoom, 0, p.x, p.y, 35 * zoom * pulse);
-  grad.addColorStop(0, 'rgba(180,120,255,0.95)');
-  grad.addColorStop(0.5, 'rgba(80,200,255,0.6)');
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  for (let i = 0; i < 18; i++) {
+    const px = ((i * 97 + t * 12) % (w + 40)) - 20;
+    const py = 80 + (i * 41) % (h - 160);
+    const pulse = 0.25 + Math.sin(t * 2 + i) * 0.15;
+    const g = ctx.createRadialGradient(px, py, 0, px, py, 22);
+    g.addColorStop(0, `rgba(120,255,220,${pulse})`);
+    g.addColorStop(1, 'rgba(80,40,180,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(px - 24, py - 24, 48, 48);
+  }
+  ctx.restore();
+}
+
+export function drawPortalParticles(
+  ctx: CanvasRenderingContext2D,
+  screenPos: Vec2,
+  t: number,
+  scale = 1,
+): void {
+  ctx.save();
+  for (let i = 0; i < 14; i++) {
+    const a = t * 2.2 + i * 0.45;
+    const r = 28 * scale + Math.sin(t * 3 + i) * 8;
+    const px = screenPos.x + Math.cos(a) * r;
+    const py = screenPos.y - 40 * scale + Math.sin(a * 1.3) * r * 0.6;
+    ctx.fillStyle = i % 2 ? 'rgba(160,120,255,0.85)' : 'rgba(80,220,255,0.75)';
+    ctx.beginPath();
+    ctx.arc(px, py, 2 + (i % 3), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const grad = ctx.createRadialGradient(
+    screenPos.x,
+    screenPos.y - 35 * scale,
+    0,
+    screenPos.x,
+    screenPos.y - 10 * scale,
+    55 * scale,
+  );
+  grad.addColorStop(0, 'rgba(200,140,255,0.5)');
+  grad.addColorStop(0.6, 'rgba(60,180,255,0.25)');
   grad.addColorStop(1, 'rgba(255,80,200,0)');
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.ellipse(p.x, p.y - 10 * zoom, 22 * zoom * pulse, 40 * zoom * pulse, 0, 0, Math.PI * 2);
+  ctx.ellipse(screenPos.x, screenPos.y - 8 * scale, 38 * scale, 22 * scale, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#e8c4ff';
-  ctx.lineWidth = 2;
-  ctx.stroke();
+  ctx.restore();
 }
 
-type Vec2 = { x: number; y: number };
+export function drawInnFloorRing(
+  ctx: CanvasRenderingContext2D,
+  pos: Vec2,
+  layout: PaintedLayout,
+  t: number,
+  label?: string,
+): void {
+  const p = worldToPainted(pos, layout);
+  const pulse = 1 + Math.sin(t * 4 + pos.x) * 0.06;
+  ctx.save();
+  ctx.strokeStyle = `rgba(228, 192, 104, ${0.55 + Math.sin(t * 3) * 0.15})`;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y, 34 * pulse, 14 * pulse, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  if (label) {
+    ctx.fillStyle = 'rgba(44, 29, 20, 0.82)';
+    ctx.strokeStyle = '#c89b3c';
+    ctx.lineWidth = 1;
+    const tw = ctx.measureText(label).width + 12;
+    ctx.fillRect(p.x - tw / 2, p.y - 42, tw, 18);
+    ctx.strokeRect(p.x - tw / 2, p.y - 42, tw, 18);
+    ctx.fillStyle = '#f3e6cb';
+    ctx.font = '11px Cinzel, Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, p.x, p.y - 28);
+  }
+  ctx.restore();
+}
+
+export function drawReturnPortalRing(
+  ctx: CanvasRenderingContext2D,
+  pos: Vec2,
+  layout: PaintedLayout,
+  t: number,
+): void {
+  const p = worldToPainted(pos, layout);
+  ctx.save();
+  const pulse = 1 + Math.sin(t * 5) * 0.1;
+  ctx.strokeStyle = 'rgba(120, 255, 220, 0.85)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([8, 6]);
+  ctx.lineDashOffset = -t * 40;
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y, 48 * pulse, 20 * pulse, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  drawPortalParticles(ctx, p, t, 1.1);
+  ctx.restore();
+}
+
+function spriteForEntity(assets: GameAssets, e: Entity): HTMLImageElement {
+  if (e.isEnemy) {
+    return e.maxHp > 100 ? assets.spriteMiniboss : assets.spriteEnemyPack;
+  }
+  if (e.species === 'elemental_elf' || e.id === 'npc_ember') {
+    return assets.spriteCompanion;
+  }
+  if (e.isPlayer || e.id === 'player') return assets.spriteHero;
+  return assets.spriteCompanion;
+}
+
+export function drawSpriteEntity(
+  ctx: CanvasRenderingContext2D,
+  e: Entity,
+  assets: GameAssets,
+  layout: PaintedLayout,
+  mutations: string[],
+  time: number,
+  attackLunge = 0,
+): void {
+  const p = worldToPainted(e.pos, layout);
+  const img = spriteForEntity(assets, e);
+  const isBoss = e.isEnemy && e.maxHp > 100;
+  const showMutFx = e.isPlayer || e.id === 'player';
+  let baseH = isBoss ? 120 : 88;
+  if (showMutFx) baseH *= mutationSizeScale(mutations);
+  const scale = baseH / img.height;
+  const w = img.width * scale;
+  const h = img.height * scale;
+  const bob = e.isEnemy ? Math.sin(time * 4 + e.pos.x) * 2 : Math.sin(time * 5 + e.pos.y) * 3;
+  const flip = Math.cos(e.facing) < 0 ? -1 : 1;
+  const lunge = attackLunge * 12 * flip;
+
+  drawContactShadow(ctx, p.x + lunge * 0.3, p.y, w * 0.55, isBoss ? 16 : 11);
+
+  ctx.save();
+  ctx.translate(p.x + lunge, p.y + bob);
+  if (isBoss) drawBossAura(ctx, time);
+
+  if (e.invuln > 0) {
+    ctx.globalAlpha = 0.55 + Math.sin(time * 24) * 0.25;
+  }
+
+  if (showMutFx) drawMutationAura(ctx, mutations, time, w);
+
+  ctx.scale(flip, 1);
+  if (showMutFx) {
+    ctx.filter = mutationColorFilter(mutations, time);
+  }
+  if (showMutFx && mutations.includes('extra_arm')) {
+    drawExtraLimbBack(ctx, w, h, time);
+  }
+  ctx.drawImage(img, -w / 2, -h, w, h);
+  ctx.filter = 'none';
+
+  if (showMutFx) drawMutationAccents(ctx, mutations, time, w, h);
+  if (showMutFx && mutations.includes('rabbit_legs')) {
+    drawRabbitLegAccents(ctx, w, h);
+  }
+
+  ctx.restore();
+
+}
+
+function mutationSizeScale(mutations: string[]): number {
+  let s = 1;
+  if (mutations.includes('rabbit_legs')) s += 0.1;
+  if (mutations.includes('crystal_arm')) s += 0.06;
+  if (mutations.includes('partially_chocolate')) s += 0.04;
+  if (mutations.includes('fire_touched')) s += 0.05;
+  return s;
+}
+
+function mutationColorFilter(mutations: string[], t: number): string {
+  const pulse = 1 + Math.sin(t * 4) * 0.08;
+  if (mutations.includes('partially_chocolate')) {
+    return `sepia(0.35) saturate(${1.2 * pulse}) hue-rotate(-8deg) brightness(1.05)`;
+  }
+  if (mutations.includes('fire_touched')) {
+    return `saturate(${1.45 * pulse}) hue-rotate(-18deg) brightness(${1.08 * pulse})`;
+  }
+  if (mutations.includes('crystal_arm')) {
+    return `saturate(${1.3 * pulse}) hue-rotate(45deg) brightness(1.06)`;
+  }
+  return mutations.length ? `saturate(${1.15 * pulse}) hue-rotate(12deg)` : 'none';
+}
+
+function drawExtraLimbBack(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  t: number,
+): void {
+  ctx.save();
+  ctx.globalAlpha = 0.88;
+  ctx.fillStyle = `rgba(110, 200, 120, ${0.65 + Math.sin(t * 6) * 0.15})`;
+  ctx.strokeStyle = '#2c1d14';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.ellipse(-w * 0.42, -h * 0.42, w * 0.14, h * 0.22, -0.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.38, -h * 0.38);
+  ctx.lineTo(-w * 0.58, -h * 0.55);
+  ctx.lineTo(-w * 0.48, -h * 0.22);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawRabbitLegAccents(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  ctx.save();
+  ctx.fillStyle = 'rgba(200, 160, 255, 0.55)';
+  ctx.beginPath();
+  ctx.ellipse(-w * 0.18, -h * 0.08, w * 0.1, h * 0.12, 0.3, 0, Math.PI * 2);
+  ctx.ellipse(w * 0.18, -h * 0.08, w * 0.1, h * 0.12, -0.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawContactShadow(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  rx: number,
+  ry: number,
+): void {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, rx);
+  g.addColorStop(0, 'rgba(0,0,0,0.45)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawBossAura(ctx: CanvasRenderingContext2D, t: number): void {
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  const pulse = 1 + Math.sin(t * 3) * 0.12;
+  const g = ctx.createRadialGradient(0, -50, 0, 0, -50, 70 * pulse);
+  g.addColorStop(0, 'rgba(180, 60, 255, 0.35)');
+  g.addColorStop(1, 'rgba(80, 20, 120, 0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, -50, 70 * pulse, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawMutationAura(
+  ctx: CanvasRenderingContext2D,
+  mutations: string[],
+  t: number,
+  width: number,
+): void {
+  if (!mutations.length) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  let hue = 280;
+  if (mutations.includes('fire_touched')) hue = 18;
+  if (mutations.includes('crystal_arm')) hue = 265;
+  const pulse = 0.3 + Math.sin(t * 4) * 0.12;
+  ctx.fillStyle = `hsla(${hue}, 85%, 65%, ${pulse})`;
+  ctx.beginPath();
+  ctx.ellipse(0, -width * 0.35, width * 0.55, width * 0.7, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawMutationAccents(
+  ctx: CanvasRenderingContext2D,
+  mutations: string[],
+  t: number,
+  w: number,
+  h: number,
+): void {
+  if (mutations.includes('crystal_arm')) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = `rgba(160, 100, 255, ${0.5 + Math.sin(t * 8) * 0.2})`;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.35, -h * 0.35);
+    ctx.lineTo(w * 0.55, -h * 0.55);
+    ctx.lineTo(w * 0.42, -h * 0.15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(220, 200, 255, 0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+  if (mutations.includes('extra_arm')) {
+    ctx.save();
+    ctx.fillStyle = `rgba(100, 190, 110, ${0.75 + Math.sin(t * 7) * 0.15})`;
+    ctx.strokeStyle = '#2c1d14';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.28, -h * 0.38);
+    ctx.lineTo(w * 0.52, -h * 0.58);
+    ctx.lineTo(w * 0.4, -h * 0.18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  if (mutations.includes('partially_chocolate')) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(92, 52, 28, 0.75)';
+    ctx.beginPath();
+    ctx.ellipse(w * 0.22, -h * 0.55, w * 0.12, h * 0.1, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  if (mutations.includes('fire_touched')) {
+    for (let i = 0; i < 3; i++) {
+      const a = t * 5 + i * 2;
+      ctx.fillStyle = `rgba(255, ${120 + i * 30}, 40, 0.7)`;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * w * 0.2, -h + Math.sin(a) * 8, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const orbit = mutations.filter((m) => m !== 'rabbit_legs').slice(0, 4);
+  orbit.forEach((_, i) => {
+    const a = t * 2 + (i / orbit.length) * Math.PI * 2;
+    ctx.strokeStyle = 'rgba(200, 155, 60, 0.75)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(Math.cos(a) * w * 0.45, -h * 0.5 + Math.sin(a) * w * 0.2, 5, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+}
+
+export function drawWindupTelegraph(
+  ctx: CanvasRenderingContext2D,
+  e: Entity,
+  layout: PaintedLayout,
+  _time: number,
+  paused = false,
+): void {
+  if (!e.windup) return;
+  const p = worldToPainted(e.pos, layout);
+  const t = 1 - e.windup.timer / e.windup.max;
+  const r = (28 + e.windup.radius * 22) * (0.85 + t * 0.25);
+  ctx.save();
+  const alpha = paused ? 0.95 : 0.75 + Math.sin(Date.now() * 0.012) * 0.15;
+  ctx.strokeStyle = `rgba(220, 50, 50, ${alpha})`;
+  ctx.lineWidth = paused ? 4 : 3;
+  ctx.fillStyle = `rgba(140, 30, 30, ${paused ? 0.45 : 0.28})`;
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y - 4, r, r * 0.42, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#ff5544';
+  ctx.font = 'bold 15px Cinzel, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('WIND-UP!', p.x, p.y - r - 10);
+  ctx.restore();
+}
+
+export function drawPickups(
+  ctx: CanvasRenderingContext2D,
+  orbs: PickupOrb[],
+  layout: PaintedLayout,
+  t: number,
+): void {
+  for (const o of orbs) {
+    const p = worldToPainted(o.pos, layout);
+    const bob = Math.sin(t * 6 + o.t) * 4;
+    const g = ctx.createRadialGradient(p.x, p.y + bob - 6, 0, p.x, p.y + bob, 14);
+    const col =
+      o.kind === 'mana' ? '#48b8ff' : o.kind === 'stamina' ? '#5ce0b0' : '#e4c068';
+    g.addColorStop(0, '#fff');
+    g.addColorStop(0.35, col);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y + bob, 11, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+export function drawProjectiles(
+  ctx: CanvasRenderingContext2D,
+  projectiles: FxProjectile[],
+  layout: PaintedLayout,
+): void {
+  for (const pr of projectiles) {
+    const p = worldToPainted(pr.pos, layout);
+    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, pr.radius * 3);
+    g.addColorStop(0, pr.color);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y - 8, pr.radius * 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+export function drawSlashArcs(
+  ctx: CanvasRenderingContext2D,
+  slashes: FxSlash[],
+  layout: PaintedLayout,
+): void {
+  for (const s of slashes) {
+    const p = worldToPainted(s.pos, layout);
+    ctx.save();
+    ctx.translate(p.x, p.y - 40);
+    ctx.rotate(s.angle);
+    ctx.globalAlpha = Math.min(1, s.life * 4);
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 0, 36, -0.8, 0.5);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/** DR-90: no viewport dim — aim cursor + optional queued strike ring only. */
+export function drawPauseCanvasFx(
+  ctx: CanvasRenderingContext2D,
+  fromX: number,
+  fromY: number,
+  mouseX: number,
+  mouseY: number,
+  aimWorld: Vec2 | null,
+  layout: PaintedLayout,
+  hasQueued: boolean,
+): void {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(228, 192, 104, 0.75)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(fromX, fromY);
+  ctx.lineTo(mouseX, mouseY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(228, 192, 104, 0.95)';
+  ctx.strokeStyle = '#2c1d14';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(mouseX, mouseY, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  if (hasQueued && aimWorld) {
+    const ap = worldToPainted(aimWorld, layout);
+    ctx.strokeStyle = 'rgba(120, 255, 200, 0.9)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.arc(ap.x, ap.y, 30, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
+
+/** Small pause glyph — DR-90 */
+export function drawSmallPauseMark(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  ctx.save();
+  drawWoodPauseBadge(ctx, x, y);
+  ctx.restore();
+}
+
+function drawWoodPauseBadge(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  ctx.fillStyle = 'rgba(44, 29, 20, 0.92)';
+  ctx.strokeStyle = '#c89b3c';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(x, y, 14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#e4c068';
+  ctx.fillRect(x - 5, y - 5, 3, 10);
+  ctx.fillRect(x + 2, y - 5, 3, 10);
+}
+
+/** @deprecated kept for character creation preview until assets ready */
+export function drawPainterlyCharacter(): void {}
+
+export function drawGlowingPortal(): void {}

@@ -13,9 +13,19 @@
     <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Source+Serif+4:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet" />
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; }
-      html, body { width: 100%; height: 100%; overflow: hidden; background: #120818; }
+      html, body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: radial-gradient(ellipse at 50% 40%, #3e281b 0%, #1a1008 55%, #0c0604 100%);
+      }
       #app { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
-      canvas#game { display: block; image-rendering: auto; cursor: crosshair; }
+      canvas#game {
+        display: block;
+        image-rendering: auto;
+        cursor: crosshair;
+        box-shadow: 0 12px 48px rgba(0, 0, 0, 0.65), 0 0 0 2px #c89b3c;
+      }
     </style>
   </head>
   <body>
