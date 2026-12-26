@@ -16,7 +16,12 @@ import type {
   StatKey,
 } from './types.ts';
 import { GEM_POOL, PART_POOL } from './items.ts';
-import { INN_INTERACTABLES } from '../scenes/innScene.ts';
+import {
+  clampInnPos,
+  INN_HALL,
+  INN_INTERACTABLES,
+} from '../scenes/innScene.ts';
+import { pointInRegion, type UiRegion } from './uiRegions.ts';
 import { generateWildsMap, type WildsMap } from '../scenes/wildsScene.ts';
 import { getGameAssets, loadGameAssets, type GameAssets } from '../render/assets.ts';
 import {
@@ -25,9 +30,12 @@ import {
   drawCombatHud,
   drawInnHud,
   drawParchmentPanel,
+  drawQuestBoardTimber,
+  drawSocketSwapper,
   type HudContext,
 } from '../render/hud.ts';
 import {
+  innLayoutForCamera,
   INN_PAINTED_LAYOUT,
   paintedDepthKey,
   paintedToWorld,
@@ -36,7 +44,9 @@ import {
 } from '../render/sceneSpace.ts';
 import {
   drawFullBleedEnv,
+  drawInnDanceFloorLabel,
   drawInnFloorRing,
+  drawInnScrollingHall,
   drawPauseCanvasFx,
   drawPickups,
   drawPortalParticles,
@@ -66,6 +76,7 @@ type Overlay =
   | 'recruit'
   | 'species'
   | 'conflict'
+  | 'socket_swapper'
   | 'menu';
 
 export class Game {
@@ -85,7 +96,13 @@ export class Game {
   wildsMap!: WildsMap;
   explorationDone = false;
 
-  innPlayerPos = { x: 9, y: 9 };
+  innPlayerPos = { x: INN_HALL.danceCenter.x, y: INN_HALL.danceCenter.y + 2 };
+  innCam = { ...INN_HALL.danceCenter };
+  uiRegions: UiRegion[] = [];
+  socketSelectedPart: number | null = null;
+  socketSelectedGem: number | null = null;
+  pendingSwapPartId: string | null = null;
+  pendingSwapGemId: string | null = null;
   wildsPlayerPos = { x: 8, y: 8 };
   entities: ReturnType<typeof characterToEntity>[] = [];
   activePartyIndex = 0;
@@ -148,8 +165,167 @@ export class Game {
   }
 
   screenToWorld(sx: number, sy: number): { x: number; y: number } {
-    const layout = this.scene === 'wilds' ? WILDS_PAINTED_LAYOUT : INN_PAINTED_LAYOUT;
+    const layout =
+      this.scene === 'wilds' ? WILDS_PAINTED_LAYOUT : innLayoutForCamera(this.innCam);
     return paintedToWorld(sx, sy, layout);
+  }
+
+  acceptQuest(index: number): void {
+    const q = this.quests[index];
+    if (!q || q.active) return;
+    q.active = true;
+    this.overlay = null;
+    this.hint = `Quest accepted: ${q.title}`;
+  }
+
+  performSocketSwapIn(): void {
+    const item = this.player.magicItem;
+    if (this.socketSelectedPart !== null && this.pendingSwapPartId) {
+      const idx = this.socketSelectedPart;
+      const next = this.inventoryParts.find((p) => p.id === this.pendingSwapPartId);
+      if (next) {
+        const prev = item.partSlots[idx] ?? null;
+        const slots = [...item.partSlots];
+        slots[idx] = next;
+        item.partSlots = slots;
+        this.inventoryParts = this.inventoryParts.filter((p) => p.id !== next.id);
+        if (prev) this.inventoryParts.push(prev);
+        this.hint = `Swapped in ${next.name}`;
+      }
+      this.pendingSwapPartId = null;
+    }
+    if (this.socketSelectedGem !== null && this.pendingSwapGemId) {
+      const idx = this.socketSelectedGem;
+      const next = this.inventoryGems.find((g) => g.id === this.pendingSwapGemId);
+      if (next) {
+        const prev = item.gemSlots[idx] ?? null;
+        const slots = [...item.gemSlots];
+        slots[idx] = next;
+        item.gemSlots = slots;
+        this.inventoryGems = this.inventoryGems.filter((g) => g.id !== next.id);
+        if (prev) this.inventoryGems.push(prev);
+        this.hint = `Socketed ${next.name}`;
+      }
+      this.pendingSwapGemId = null;
+    }
+  }
+
+  computeQueuedLabel(): string {
+    if (!this.queuedAttack) return 'LMB to queue your next action';
+    if (!this.queuedAim) return 'Queued: Basic attack';
+    let best: { name: string; d: number } | null = null;
+    for (const e of this.entities.filter((en) => en.isEnemy && en.hp > 0)) {
+      const d = Math.hypot(e.pos.x - this.queuedAim.x, e.pos.y - this.queuedAim.y);
+      if (!best || d < best.d) best = { name: e.name, d };
+    }
+    return best ? `Queued: Arc Bolt → ${best.name}` : 'Queued: Basic attack';
+  }
+
+  handleUiAction(id: string): void {
+    if (id === 'character_close') {
+      this.showCharacter = false;
+      return;
+    }
+    if (id === 'overlay_close' || id === 'socket_close') {
+      this.overlay = null;
+      return;
+    }
+    if (id === 'open_socket_swapper') {
+      this.overlay = 'socket_swapper';
+      this.socketSelectedPart = 0;
+      return;
+    }
+    if (id.startsWith('quest_accept_')) {
+      this.acceptQuest(Number(id.split('_').pop()));
+      return;
+    }
+    if (id === 'conflict_fight') this.resolveConflict('fight');
+    if (id === 'conflict_talk') this.resolveConflict('talk');
+    if (id === 'conflict_mutation') this.resolveConflict('mutation');
+    if (id === 'conflict_bribe') this.resolveConflict('bribe');
+    if (id === 'conflict_friend') this.resolveConflict('friend');
+    if (id.startsWith('party_member_')) {
+      this.showCharacter = true;
+      return;
+    }
+    if (id === 'socket_swap_in') {
+      this.performSocketSwapIn();
+      return;
+    }
+    if (id.startsWith('select_part_slot_')) {
+      this.socketSelectedPart = Number(id.split('_').pop());
+      this.socketSelectedGem = null;
+      return;
+    }
+    if (id.startsWith('select_gem_slot_')) {
+      this.socketSelectedGem = Number(id.split('_').pop());
+      this.socketSelectedPart = null;
+      return;
+    }
+    if (id.startsWith('inv_part_')) {
+      this.pendingSwapPartId = id.replace('inv_part_', '');
+      return;
+    }
+    if (id.startsWith('inv_gem_')) {
+      this.pendingSwapGemId = id.replace('inv_gem_', '');
+      return;
+    }
+  }
+
+  handleOverlayInput(): void {
+    if (this.overlay === 'quest_board') {
+      if (this.input.consumePress('1')) this.acceptQuest(0);
+      if (this.input.consumePress('2')) this.acceptQuest(1);
+      if (this.input.consumePress('3')) this.acceptQuest(2);
+    }
+    if (this.overlay === 'conflict') {
+      if (this.input.consumePress('1')) this.resolveConflict('fight');
+      if (this.input.consumePress('2')) this.resolveConflict('talk');
+      if (this.input.consumePress('3')) this.resolveConflict('mutation');
+      if (this.input.consumePress('4')) this.resolveConflict('bribe');
+      if (this.input.consumePress('5')) this.resolveConflict('friend');
+    }
+    if (this.overlay === 'recruit') {
+      this.companions.forEach((c, i) => {
+        if (this.input.consumePress(String(i + 1))) this.toggleRecruit(c);
+      });
+    }
+    if (this.overlay === 'species' && this.player.gold >= SPECIES_CHANGE_COST) {
+      const ids: SpeciesId[] = [
+        'rainbow_goblin',
+        'elemental_elf',
+        'material_gnome',
+        'hibi',
+        'goli',
+      ];
+      ids.forEach((sid, i) => {
+        if (this.input.consumePress(String(i + 1))) {
+          this.player.gold -= SPECIES_CHANGE_COST;
+          this.player.species = sid;
+          this.overlay = null;
+        }
+      });
+    }
+    if (this.overlay === 'merchant_gear' && this.input.consumePress('e')) {
+      this.buyConsumable();
+    }
+    if (this.input.consumeClick()) {
+      const mx = this.input.mouseX;
+      const my = this.input.mouseY;
+      for (const r of this.uiRegions) {
+        if (pointInRegion(mx, my, r)) {
+          this.handleUiAction(r.id);
+          break;
+        }
+      }
+      if (!this.overlay && this.scene === 'inn') {
+        const world = this.screenToWorld(mx, my);
+        const hit = INN_INTERACTABLES.find(
+          (z) => Math.hypot(z.pos.x - world.x, z.pos.y - world.y) < z.radius + 0.35,
+        );
+        if (hit) this.handleInnZone(hit.zone);
+      }
+    }
   }
 
   initCreate(): void {
@@ -196,7 +372,8 @@ export class Game {
       this.hint = 'Saved to Slot 1';
     }
     if (this.input.consumePress('escape')) {
-      if (this.overlay) this.overlay = null;
+      if (this.overlay === 'socket_swapper') this.overlay = null;
+      else if (this.overlay) this.overlay = null;
       else if (this.showCharacter) this.showCharacter = false;
       else this.overlay = this.overlay === 'menu' ? null : 'menu';
     }
@@ -209,6 +386,7 @@ export class Game {
     } else if (this.scene === 'wilds') {
       this.updateWilds(dt);
     }
+    if (this.scene !== 'create') this.handleOverlayInput();
     this.input.endFrame();
     if (this.player && this.scene !== 'create') {
       autosave(this.snapshot());
@@ -255,7 +433,7 @@ export class Game {
           id: 'q_explore',
           kind: 'exploration',
           title: 'Explore the Wilds',
-          description: 'Reach the far landmark clearing.',
+          description: 'Reach the far landmark clearing beyond the portal mist.',
           objective: 'Reach the marked place',
           completed: false,
           active: false,
@@ -264,8 +442,17 @@ export class Game {
           id: 'q_conflict',
           kind: 'personal_conflict',
           title: 'The Stolen Recipe',
-          description: 'Settle a dispute between Ember and Boulder.',
+          description: 'Settle a dispute between Ember and Boulder before knives fly.',
           objective: 'Resolve peacefully or fight',
+          completed: false,
+          active: false,
+        },
+        {
+          id: 'q_scout',
+          kind: 'exploration',
+          title: 'Scout the Mistwood',
+          description: 'Map the shimmering groves for the Inn ledger.',
+          objective: 'Survey the wilds',
           completed: false,
           active: false,
         },
@@ -279,21 +466,28 @@ export class Game {
     const move = this.input.movement;
     this.innPlayerPos.x += move.x * 3.5 * dt;
     this.innPlayerPos.y += move.y * 3.5 * dt;
-    this.innPlayerPos.x = Math.max(2.5, Math.min(17.5, this.innPlayerPos.x));
-    this.innPlayerPos.y = Math.max(4, Math.min(13.5, this.innPlayerPos.y));
+    this.innPlayerPos = clampInnPos(this.innPlayerPos);
+    const camLerp = Math.min(1, dt * 5);
+    this.innCam.x += (this.innPlayerPos.x - this.innCam.x) * camLerp;
+    this.innCam.y += (this.innPlayerPos.y - this.innCam.y) * camLerp;
+    const margin = 6;
+    this.innCam.x = Math.max(INN_HALL.minX + margin, Math.min(INN_HALL.maxX - margin, this.innCam.x));
+    this.innCam.y = Math.max(INN_HALL.minY + margin, Math.min(INN_HALL.maxY - margin, this.innCam.y));
 
-    if (this.input.consumePress('e')) {
+    if (!this.overlay && this.input.consumePress('e')) {
       const hit = INN_INTERACTABLES.find(
         (z) =>
           Math.hypot(z.pos.x - this.innPlayerPos.x, z.pos.y - this.innPlayerPos.y) < z.radius,
       );
       if (hit) this.handleInnZone(hit.zone);
     }
-    if (this.overlay === 'conflict' && this.input.consumePress('1')) this.resolveConflict('fight');
-    if (this.overlay === 'conflict' && this.input.consumePress('2')) this.resolveConflict('talk');
-    if (this.overlay === 'conflict' && this.input.consumePress('3')) this.resolveConflict('mutation');
-    if (this.overlay === 'conflict' && this.input.consumePress('4')) this.resolveConflict('bribe');
-    if (this.overlay === 'conflict' && this.input.consumePress('5')) this.resolveConflict('friend');
+    if (!this.overlay) {
+      const near = INN_INTERACTABLES.find(
+        (z) =>
+          Math.hypot(z.pos.x - this.innPlayerPos.x, z.pos.y - this.innPlayerPos.y) < z.radius + 0.5,
+      );
+      this.hint = near ? `${near.label} — [E] or click station ring` : 'WASD explore the hall';
+    }
   }
 
   handleInnZone(zone: string): void {
@@ -305,12 +499,19 @@ export class Game {
       case 'quest_board':
         this.overlay = 'quest_board';
         break;
+      case 'magic_bench':
+        this.overlay = 'socket_swapper';
+        this.socketSelectedPart = 0;
+        this.socketSelectedGem = null;
+        break;
+      case 'party_camp':
+        this.showCharacter = true;
+        break;
       case 'merchant_gear':
         this.overlay = 'merchant_gear';
-        if (this.input.consumePress('e')) this.buyConsumable();
         break;
       case 'merchant_parts':
-        this.overlay = 'merchant_parts';
+        this.overlay = 'socket_swapper';
         break;
       case 'species_machine':
         this.overlay = 'species';
@@ -322,7 +523,7 @@ export class Game {
         this.hint = 'Friendly duel won! +Social progress, +1 skill point';
         break;
       case 'recruit':
-        this.overlay = 'recruit';
+        this.showCharacter = true;
         break;
       case 'rest':
         this.hint = 'Rested and healed (cosmetic)';
@@ -337,6 +538,17 @@ export class Game {
       this.player.gold -= 25;
       this.hint = 'Bought Healing Draught & Mana Tonic';
     }
+  }
+
+  toggleRecruit(c: Companion): void {
+    if (this.partyIds.includes(c.id)) {
+      this.partyIds = this.partyIds.filter((id) => id !== c.id);
+    } else if (this.partyIds.length < 3) {
+      this.partyIds.push(c.id);
+      c.recruited = true;
+      c.level = this.player.level;
+    }
+    this.overlay = null;
   }
 
   startWilds(): void {
@@ -500,18 +712,23 @@ export class Game {
 
   render(): void {
     const ctx = this.ctx;
+    const regions: UiRegion[] = [];
     ctx.fillStyle = '#120818';
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     if (this.scene === 'create') {
       this.renderCreate();
       return;
     }
-    if (this.scene === 'inn') this.renderInn();
-    else this.renderWilds();
-    this.renderOverlays();
-    if (this.showCharacter && this.player) {
-      drawCharacterPanel(ctx, this.hudBase());
+    if (this.scene === 'inn') this.renderInn(regions);
+    else this.renderWilds(regions);
+    this.renderOverlays(regions);
+    if (this.showCharacter && this.player && this.overlay !== 'socket_swapper') {
+      drawCharacterPanel(ctx, this.hudBase(), regions);
     }
+    if (this.overlay === 'socket_swapper') {
+      drawSocketSwapper(ctx, this.hudBase(), regions);
+    }
+    this.uiRegions = regions;
   }
 
   hudBase(): HudContext {
@@ -532,6 +749,12 @@ export class Game {
       assets: this.assets ?? getGameAssets(),
       queuedAttack: this.queuedAttack,
       queuedAim: this.queuedAim,
+      queuedLabel: this.computeQueuedLabel(),
+      socketSwapperOpen: this.overlay === 'socket_swapper',
+      socketSelectedPart: this.socketSelectedPart,
+      socketSelectedGem: this.socketSelectedGem,
+      inventoryParts: this.inventoryParts,
+      inventoryGems: this.inventoryGems,
       dialogueAnchor:
         this.overlay === 'conflict' && this.scene === 'wilds'
           ? worldToPainted({ x: 14, y: 10 }, WILDS_PAINTED_LAYOUT)
@@ -629,11 +852,12 @@ export class Game {
     }
   }
 
-  renderInn(): void {
+  renderInn(regions: UiRegion[]): void {
     const ctx = this.ctx;
     const w = this.canvas.width;
     const h = this.canvas.height;
     const assets = this.assets ?? getGameAssets();
+    const innLayout = innLayoutForCamera(this.innCam);
     if (!assets) {
       ctx.fillStyle = '#2c1d14';
       ctx.fillRect(0, 0, w, h);
@@ -643,37 +867,32 @@ export class Game {
       ctx.fillText('Loading painterly art…', w / 2, h / 2);
       return;
     }
-    drawFullBleedEnv(ctx, assets.envInnHub, w, h, this.time);
-    drawPortalParticles(ctx, worldToPainted(INN_INTERACTABLES[0]!.pos, INN_PAINTED_LAYOUT), this.time);
+    drawInnScrollingHall(ctx, assets.envInnHub, w, h, this.innCam, innLayout, this.time);
+    drawInnDanceFloorLabel(ctx, innLayout);
+    const portal = INN_INTERACTABLES.find((z) => z.zone === 'portal');
+    if (portal) {
+      drawPortalParticles(ctx, worldToPainted(portal.pos, innLayout), this.time);
+    }
     for (const z of INN_INTERACTABLES) {
       const near =
         Math.hypot(z.pos.x - this.innPlayerPos.x, z.pos.y - this.innPlayerPos.y) <
         z.radius + 0.6;
-      const highlight = [
-        'portal',
-        'species_machine',
-        'merchant_gear',
-        'recruit',
-        'arena',
-        'quest_board',
-      ].includes(z.zone);
-      if (highlight || near) {
-        drawInnFloorRing(ctx, z.pos, INN_PAINTED_LAYOUT, this.time, near ? z.label : undefined);
-      }
+      drawInnFloorRing(ctx, z.pos, innLayout, this.time, near ? z.label : undefined);
     }
     const fakePlayer = characterToEntity(this.player, this.innPlayerPos);
     drawSpriteEntity(
       ctx,
       fakePlayer,
       assets,
-      INN_PAINTED_LAYOUT,
+      innLayout,
       this.player.mutationIds,
       this.time,
     );
-    drawInnHud(ctx, { ...this.hudBase(), party: this.companions, hint: this.hint });
+    const partyForBar = this.getPartyCharacters().slice(1) as Companion[];
+    drawInnHud(ctx, { ...this.hudBase(), party: partyForBar, hint: this.hint }, regions);
   }
 
-  renderWilds(): void {
+  renderWilds(regions: UiRegion[]): void {
     const ctx = this.ctx;
     const w = this.canvas.width;
     const h = this.canvas.height;
@@ -728,32 +947,16 @@ export class Game {
       );
     }
 
-    drawCombatHud(ctx, this.hudBase());
+    drawCombatHud(ctx, this.hudBase(), regions);
   }
 
-  renderOverlays(): void {
+  renderOverlays(regions: UiRegion[]): void {
     if (!this.overlay) return;
     const ctx = this.ctx;
     const w = this.canvas.width;
     const h = this.canvas.height;
     if (this.overlay === 'quest_board') {
-      drawParchmentPanel(ctx, w / 2 - 260, h / 2 - 160, 520, 320);
-      ctx.fillStyle = '#f4d58d';
-      ctx.font = 'bold 22px Cinzel';
-      ctx.textAlign = 'center';
-      ctx.fillText('Quest Board', w / 2, h / 2 - 120);
-      ctx.font = '15px "Source Serif 4"';
-      ctx.fillStyle = '#eee';
-      ctx.fillText('[1] Exploration — Explore the Wilds', w / 2, h / 2 - 70);
-      ctx.fillText('[2] Personal Conflict — The Stolen Recipe', w / 2, h / 2 - 40);
-      if (this.input.consumePress('1')) {
-        this.quests[0]!.active = true;
-        this.overlay = null;
-      }
-      if (this.input.consumePress('2')) {
-        this.quests[1]!.active = true;
-        this.overlay = null;
-      }
+      drawQuestBoardTimber(ctx, this.hudBase(), regions);
     }
     if (this.overlay === 'recruit') {
       drawParchmentPanel(ctx, w / 2 - 280, h / 2 - 180, 560, 360);
@@ -765,16 +968,6 @@ export class Game {
         ctx.fillStyle = '#ddd';
         ctx.font = '14px "Source Serif 4"';
         ctx.fillText(`${i + 1}. ${c.name} — ${c.species}`, w / 2, h / 2 - 100 + i * 28);
-        if (this.input.consumePress(String(i + 1))) {
-          if (this.partyIds.includes(c.id)) {
-            this.partyIds = this.partyIds.filter((id) => id !== c.id);
-          } else if (this.partyIds.length < 3) {
-            this.partyIds.push(c.id);
-            c.recruited = true;
-            c.level = this.player.level;
-          }
-          this.overlay = null;
-        }
       });
     }
     if (this.overlay === 'species' && this.player.gold >= SPECIES_CHANGE_COST) {
@@ -784,17 +977,9 @@ export class Game {
       ctx.textAlign = 'center';
       ctx.fillText(`Species-Change Machine (${SPECIES_CHANGE_COST} gold)`, w / 2, h / 2 - 60);
       ctx.fillText('Press 1-5 to pick species', w / 2, h / 2 - 30);
-      const ids: SpeciesId[] = ['rainbow_goblin', 'elemental_elf', 'material_gnome', 'hibi', 'goli'];
-      ids.forEach((sid, i) => {
-        if (this.input.consumePress(String(i + 1))) {
-          this.player.gold -= SPECIES_CHANGE_COST;
-          this.player.species = sid;
-          this.overlay = null;
-        }
-      });
     }
     if (this.overlay === 'conflict') {
-      drawConflictOverlay(ctx, this.hudBase());
+      drawConflictOverlay(ctx, this.hudBase(), regions);
     }
     if (this.overlay === 'merchant_gear') {
       drawParchmentPanel(ctx, w / 2 - 220, h / 2 - 120, 440, 200);
@@ -802,7 +987,6 @@ export class Game {
       ctx.textAlign = 'center';
       ctx.font = '16px Cinzel';
       ctx.fillText('Merchant — Consumables (25 gold)', w / 2, h / 2 - 80);
-      if (this.input.consumePress('e')) this.buyConsumable();
     }
   }
 
@@ -833,7 +1017,7 @@ export class Game {
         id: 'q_explore',
         kind: 'exploration',
         title: 'Explore the Wilds',
-        description: '',
+        description: 'Reach the far landmark clearing beyond the portal mist.',
         objective: 'Reach landmark',
         completed: false,
         active: true,
@@ -842,14 +1026,24 @@ export class Game {
         id: 'q_conflict',
         kind: 'personal_conflict',
         title: 'The Stolen Recipe',
-        description: '',
+        description: 'Settle a dispute between Ember and Boulder before knives fly.',
         objective: '',
         completed: false,
         active: true,
       },
+      {
+        id: 'q_scout',
+        kind: 'exploration',
+        title: 'Scout the Mistwood',
+        description: 'Map the shimmering groves for the Inn ledger.',
+        objective: '',
+        completed: false,
+        active: false,
+      },
     ];
     this.scene = 'inn';
-    this.innPlayerPos = { x: 9, y: 9 };
+    this.innPlayerPos = { x: 28, y: 12 };
+    this.innCam = { x: 28, y: 12 };
     this.overlay = null;
     this.showCharacter = false;
     this.hint = '';
@@ -862,9 +1056,27 @@ export class Game {
     this.runLoot = 12;
     this.wildsPlayerPos = { x: 9, y: 9 };
     for (const e of this.entities) {
-      if (e.id === 'player') e.pos = { x: 8.5, y: 9 };
-      if (e.id === 'npc_ember') e.pos = { x: 7.8, y: 9.4 };
-      if (e.id === 'npc_boulder') e.pos = { x: 8.2, y: 10.2 };
+      if (e.id === 'player') {
+        e.pos = { x: 8.5, y: 9 };
+        e.hp = 132;
+        e.maxHp = 150;
+        e.mana = 54;
+        e.maxMana = 80;
+      }
+      if (e.id === 'npc_ember') {
+        e.pos = { x: 7.8, y: 9.4 };
+        e.hp = 98;
+        e.maxHp = 120;
+        e.mana = 40;
+        e.maxMana = 60;
+      }
+      if (e.id === 'npc_boulder') {
+        e.pos = { x: 8.2, y: 10.2 };
+        e.hp = 110;
+        e.maxHp = 140;
+        e.mana = 30;
+        e.maxMana = 50;
+      }
     }
     let i = 0;
     for (const e of this.entities.filter((en) => en.isEnemy)) {
@@ -893,5 +1105,32 @@ export class Game {
     this.bootstrapDemoSave();
     this.screenshotWildsCombat();
     this.overlay = 'conflict';
+  }
+
+  screenshotQuestBoard(): void {
+    this.bootstrapDemoSave();
+    this.scene = 'inn';
+    this.overlay = 'quest_board';
+    this.quests.forEach((q) => {
+      q.active = false;
+    });
+    this.innPlayerPos = { x: 14, y: 8.2 };
+    this.innCam = { ...this.innPlayerPos };
+  }
+
+  screenshotSocketSwapper(): void {
+    this.bootstrapDemoSave();
+    this.scene = 'inn';
+    this.overlay = 'socket_swapper';
+    this.socketSelectedGem = 1;
+    this.pendingSwapGemId = 'topaz';
+  }
+
+  screenshotInnHall(): void {
+    this.bootstrapDemoSave();
+    this.scene = 'inn';
+    this.overlay = null;
+    this.innPlayerPos = { x: 22, y: 14 };
+    this.innCam = { x: 22, y: 12 };
   }
 }

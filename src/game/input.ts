@@ -5,6 +5,8 @@ export class Input {
   mouseDown = false;
   mouseRight = false;
   justPressed = new Set<string>();
+  /** Single-frame left click, consumed in tick before endFrame. */
+  clickQueued = false;
   consumePress(key: string): boolean {
     if (this.justPressed.has(key)) {
       this.justPressed.delete(key);
@@ -31,7 +33,10 @@ export class Input {
       this.mouseY = ((e.clientY - r.top) / r.height) * canvas.height;
     });
     canvas.addEventListener('mousedown', (e) => {
-      if (e.button === 0) this.mouseDown = true;
+      if (e.button === 0) {
+        this.mouseDown = true;
+        this.clickQueued = true;
+      }
       if (e.button === 2) this.mouseRight = true;
     });
     window.addEventListener('mouseup', (e) => {
@@ -41,8 +46,17 @@ export class Input {
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
+  consumeClick(): boolean {
+    if (this.clickQueued) {
+      this.clickQueued = false;
+      return true;
+    }
+    return false;
+  }
+
   endFrame(): void {
     this.justPressed.clear();
+    this.clickQueued = false;
   }
 
   get movement(): { x: number; y: number } {

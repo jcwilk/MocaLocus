@@ -2,11 +2,13 @@ import type { Vec2 } from '../game/types.ts';
 
 export type InnZone =
   | 'portal'
+  | 'quest_board'
+  | 'magic_bench'
+  | 'party_camp'
+  | 'arena'
   | 'species_machine'
   | 'merchant_gear'
   | 'merchant_parts'
-  | 'quest_board'
-  | 'arena'
   | 'recruit'
   | 'bar'
   | 'dance'
@@ -19,24 +21,27 @@ export interface InnInteractable {
   label: string;
 }
 
-/** Positions tuned for the painted inn hub (1280×720). */
+/** Scrolling Abobatheosis hall — logical world bounds (DR-111). */
+export const INN_HALL = {
+  minX: 4,
+  maxX: 40,
+  minY: 6,
+  maxY: 18,
+  danceCenter: { x: 22, y: 12 } as Vec2,
+};
+
+/** Stations around the central dance floor (DR-113). */
 export const INN_INTERACTABLES: InnInteractable[] = [
-  { zone: 'portal', pos: { x: 3.8, y: 5.2 }, radius: 1.4, label: 'Portal' },
-  { zone: 'species_machine', pos: { x: 6.8, y: 4.8 }, radius: 1.2, label: 'Species Machine' },
-  { zone: 'merchant_gear', pos: { x: 11.2, y: 6.2 }, radius: 1.3, label: 'Merchants' },
-  { zone: 'merchant_parts', pos: { x: 10.2, y: 7.5 }, radius: 1.2, label: 'Parts' },
-  { zone: 'quest_board', pos: { x: 13.2, y: 5.4 }, radius: 1.4, label: 'Quest Board' },
-  { zone: 'arena', pos: { x: 3.2, y: 11.2 }, radius: 1.8, label: 'Sparring Ring' },
-  { zone: 'recruit', pos: { x: 15.2, y: 10.8 }, radius: 2, label: 'Companions' },
-  { zone: 'bar', pos: { x: 16.2, y: 7.2 }, radius: 1.2, label: 'Bar' },
-  { zone: 'dance', pos: { x: 9.2, y: 9.5 }, radius: 1.6, label: 'Dance Floor' },
-  { zone: 'rest', pos: { x: 16.5, y: 12.8 }, radius: 1.1, label: 'Rest' },
+  { zone: 'portal', pos: { x: 7, y: 12 }, radius: 1.5, label: 'Portal to the Wilds' },
+  { zone: 'quest_board', pos: { x: 14, y: 8.2 }, radius: 1.4, label: 'Quest Board' },
+  { zone: 'magic_bench', pos: { x: 30, y: 8.2 }, radius: 1.5, label: 'Magic Item Bench' },
+  { zone: 'party_camp', pos: { x: 30, y: 15 }, radius: 1.8, label: 'Party Camp' },
+  { zone: 'arena', pos: { x: 14, y: 15 }, radius: 1.8, label: 'Sparring Ring' },
 ];
 
-export function innTileColor(gx: number, gy: number): { fill: string; accent?: string } {
-  const check = (gx + gy) % 2 === 0;
-  if (gx >= 7 && gx <= 11 && gy >= 7 && gy <= 11) {
-    return { fill: check ? '#5a3a8a' : '#4a2a7a', accent: '#8a6ac4' };
-  }
-  return { fill: check ? '#4a3528' : '#3d2a20' };
+export function clampInnPos(pos: Vec2): Vec2 {
+  return {
+    x: Math.max(INN_HALL.minX, Math.min(INN_HALL.maxX, pos.x)),
+    y: Math.max(INN_HALL.minY, Math.min(INN_HALL.maxY, pos.y)),
+  };
 }

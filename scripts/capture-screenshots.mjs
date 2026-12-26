@@ -35,18 +35,41 @@ async function main() {
 
   const shots = [
     {
-      file: 'v02-01-abobatheosis-inn.png',
+      file: 'v03-01-inn-scrolling-hall.png',
       setup: async () => {
         await page.evaluate(() => {
           localStorage.clear();
-          window.__MOCALOCUS__.bootstrapDemoSave();
+          window.__MOCALOCUS__.screenshotInnHall();
           window.__MOCALOCUS__.render();
         });
         await page.waitForTimeout(600);
       },
     },
     {
-      file: 'v02-02-portal-combat-hud.png',
+      file: 'v03-02-quest-board.png',
+      setup: async () => {
+        await page.evaluate(() => {
+          window.__MOCALOCUS__.screenshotQuestBoard();
+          window.__MOCALOCUS__.render();
+        });
+        await page.waitForTimeout(600);
+      },
+    },
+    {
+      file: 'v03-03-quest-accept-keyboard.png',
+      setup: async () => {
+        await page.evaluate(() => {
+          window.__MOCALOCUS__.screenshotQuestBoard();
+          window.__MOCALOCUS__.render();
+        });
+        await page.keyboard.press('2');
+        await page.evaluate(() => window.__MOCALOCUS__.tick(0.016));
+        await page.evaluate(() => window.__MOCALOCUS__.render());
+        await page.waitForTimeout(400);
+      },
+    },
+    {
+      file: 'v03-04-combat-paused-hud.png',
       setup: async () => {
         await page.evaluate(() => {
           window.__MOCALOCUS__.screenshotWildsCombat();
@@ -56,7 +79,17 @@ async function main() {
       },
     },
     {
-      file: 'v02-03-character-mutations-items.png',
+      file: 'v03-05-personal-conflict-dialogue.png',
+      setup: async () => {
+        await page.evaluate(() => {
+          window.__MOCALOCUS__.screenshotConflict();
+          window.__MOCALOCUS__.render();
+        });
+        await page.waitForTimeout(600);
+      },
+    },
+    {
+      file: 'v03-06-character-sheet.png',
       setup: async () => {
         await page.evaluate(() => {
           window.__MOCALOCUS__.screenshotCharacterPanel();
@@ -66,10 +99,10 @@ async function main() {
       },
     },
     {
-      file: 'v02-04-personal-conflict-dialogue.png',
+      file: 'v03-07-socket-swapper.png',
       setup: async () => {
         await page.evaluate(() => {
-          window.__MOCALOCUS__.screenshotConflict();
+          window.__MOCALOCUS__.screenshotSocketSwapper();
           window.__MOCALOCUS__.render();
         });
         await page.waitForTimeout(600);
@@ -87,6 +120,56 @@ async function main() {
     await page.screenshot({ path: repoPath, type: 'png' });
     fs.copyFileSync(repoPath, artPath);
     console.log('Wrote', shot.file);
+  }
+
+  await page.evaluate(() => {
+    window.__MOCALOCUS__.screenshotQuestBoard();
+    window.__MOCALOCUS__.render();
+  });
+  const acceptBtn = await page.evaluate(() => {
+    const game = window.__MOCALOCUS__;
+    const btn = game.uiRegions.find((r) => r.id === 'quest_accept_1');
+    return btn ? { x: btn.x + btn.w / 2, y: btn.y + btn.h / 2 } : null;
+  });
+  await page.evaluate(() => {
+    window.__MOCALOCUS__.screenshotSocketSwapper();
+    window.__MOCALOCUS__.render();
+  });
+  const dmgBefore = await page.evaluate(() =>
+    window.__MOCALOCUS__.player.magicItem.gemSlots[1]?.id ?? 'empty',
+  );
+  await page.evaluate(() => {
+    const g = window.__MOCALOCUS__;
+    g.pendingSwapGemId = 'topaz';
+    g.socketSelectedGem = 1;
+    g.performSocketSwapIn();
+  });
+  const gemAfter = await page.evaluate(
+    () => window.__MOCALOCUS__.player.magicItem.gemSlots[1]?.id,
+  );
+  if (gemAfter !== 'topaz') {
+    console.error('Socket swap failed', { dmgBefore, gemAfter });
+    process.exitCode = 1;
+  }
+
+  if (acceptBtn) {
+    await page.mouse.click(acceptBtn.x, acceptBtn.y);
+    await page.evaluate(() => {
+      window.__MOCALOCUS__.tick(0.016);
+      window.__MOCALOCUS__.render();
+    });
+    const accepted = await page.evaluate(
+      () => window.__MOCALOCUS__.quests.find((q) => q.id === 'q_conflict')?.active === true,
+    );
+    if (!accepted) {
+      console.error('Quest accept click failed');
+      process.exitCode = 1;
+    }
+    await page.screenshot({
+      path: path.join(artifactsDir, 'v03-08-quest-accept-click.png'),
+      type: 'png',
+    });
+    console.log('Wrote v03-08-quest-accept-click.png');
   }
 
   if (consoleErrors.length) {

@@ -9,11 +9,19 @@ export interface PaintedLayout {
 }
 
 export const INN_PAINTED_LAYOUT: PaintedLayout = {
-  anchorWorld: { x: 9, y: 10 },
-  anchorScreen: { x: 620, y: 430 },
+  anchorWorld: { x: 22, y: 12 },
+  anchorScreen: { x: 640, y: 380 },
   pixelsPerUnit: 44,
   depthSkew: 0.38,
 };
+
+/** Camera-follow layout: anchor tracks smoothed hall camera (DR-112). */
+export function innLayoutForCamera(cam: Vec2): PaintedLayout {
+  return {
+    ...INN_PAINTED_LAYOUT,
+    anchorWorld: { x: cam.x, y: cam.y },
+  };
+}
 
 export const WILDS_PAINTED_LAYOUT: PaintedLayout = {
   anchorWorld: { x: 9, y: 9.5 },
