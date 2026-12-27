@@ -11,6 +11,8 @@ export class Input {
   clickQueued = false;
   /** True after a coarse pointer/touch environment check. */
   prefersPointer = false;
+  /** Last pointer that moved the cursor (`mouse` vs touch `pen`). */
+  lastPointerType: 'mouse' | 'touch' | 'pen' = 'mouse';
 
   private pointerDownX = 0;
   private pointerDownY = 0;
@@ -50,10 +52,12 @@ export class Input {
     };
 
     canvas.addEventListener('mousemove', (e) => {
+      this.lastPointerType = 'mouse';
       updatePointer(e.clientX, e.clientY);
     });
 
     canvas.addEventListener('mousedown', (e) => {
+      this.lastPointerType = 'mouse';
       updatePointer(e.clientX, e.clientY);
       if (e.button === 0) {
         this.mouseDown = true;
@@ -71,6 +75,7 @@ export class Input {
       'pointerdown',
       (e) => {
         if (e.pointerType === 'mouse') return;
+        this.lastPointerType = e.pointerType === 'pen' ? 'pen' : 'touch';
         e.preventDefault();
         this.pointerDownX = e.clientX;
         this.pointerDownY = e.clientY;
@@ -87,6 +92,7 @@ export class Input {
 
     canvas.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'mouse') return;
+      this.lastPointerType = e.pointerType === 'pen' ? 'pen' : 'touch';
       updatePointer(e.clientX, e.clientY);
     });
 
@@ -102,34 +108,6 @@ export class Input {
 
     canvas.addEventListener('pointerup', finishPointer);
     canvas.addEventListener('pointercancel', finishPointer);
-
-    canvas.addEventListener(
-      'touchstart',
-      (e) => {
-        e.preventDefault();
-        const t = e.changedTouches[0];
-        if (!t) return;
-        this.pointerDownX = t.clientX;
-        this.pointerDownY = t.clientY;
-        updatePointer(t.clientX, t.clientY);
-        this.mouseDown = true;
-      },
-      { passive: false },
-    );
-
-    canvas.addEventListener(
-      'touchend',
-      (e) => {
-        e.preventDefault();
-        const t = e.changedTouches[0];
-        if (!t) return;
-        updatePointer(t.clientX, t.clientY);
-        this.mouseDown = false;
-        const dist = Math.hypot(t.clientX - this.pointerDownX, t.clientY - this.pointerDownY);
-        if (dist < 14) this.clickQueued = true;
-      },
-      { passive: false },
-    );
 
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   }

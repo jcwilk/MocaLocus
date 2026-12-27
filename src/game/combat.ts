@@ -1,9 +1,18 @@
 import { damageFromItem } from './items.ts';
 import { maxHpFromStats, maxManaFromStats } from './character.ts';
 import type { Character, Companion, Entity, Stance, Vec2 } from './types.ts';
+import type { EnemyPatrol } from '../scenes/wildsPatrols.ts';
+import { inWildsSafeArrival, PATROL_MIN_FROM_ARRIVAL } from '../scenes/wildsPatrols.ts';
 
 const MOVE_SPEED = 4.2;
 const DASH_SPEED = 14;
+
+export interface CombatEnv {
+  patrols?: EnemyPatrol[];
+  safeArrival?: Vec2 | null;
+  formationTargets?: Map<string, Vec2>;
+  runNumber?: number;
+}
 
 export function characterToEntity(c: Character, pos: Vec2): Entity {
   return {
@@ -61,51 +70,52 @@ export function updateCombat(
   skillE: boolean,
   skillR: boolean,
   paused: boolean,
+  env: CombatEnv = {},
 ): void {
   const active = entities.find((e) => e.id === activeId);
   if (paused) {
-    if (active && active.stunned <= 0 && (move.x || move.y)) {
-      active.pos.x += move.x * MOVE_SPEED * dt;
-      active.pos.y += move.y * MOVE_SPEED * dt;
-    }
     return;
   }
 
   if (active && active.stunned <= 0) {
-  const dir = {
+    const dir = {
       x: aimWorld.x - active.pos.x,
       y: aimWorld.y - active.pos.y,
     };
     active.facing = Math.atan2(dir.y, dir.x);
     if (dash && active.dashCooldown <= 0 && (move.x || move.y)) {
-      active.vel.x = move.x * DASH_SPEED;
-      active.vel.y = move.y * DASH_SPEED;
+      active.pos.x += move.x * DASH_SPEED * dt;
+      active.pos.y += move.y * DASH_SPEED * dt;
       active.dashCooldown = 0.8;
       active.invuln = 0.25;
     } else if (move.x || move.y) {
-      active.vel.x = move.x * MOVE_SPEED;
-      active.vel.y = move.y * MOVE_SPEED;
-    } else {
-      active.vel.x *= 0.85;
-      active.vel.y *= 0.85;
+      active.pos.x += move.x * MOVE_SPEED * dt;
+      active.pos.y += move.y * MOVE_SPEED * dt;
     }
-    active.pos.x += active.vel.x * dt;
-    active.pos.y += active.vel.y * dt;
+    active.vel.x = 0;
+    active.vel.y = 0;
     if (active.attackCooldown > 0) active.attackCooldown -= dt;
     if (active.dashCooldown > 0) active.dashCooldown -= dt;
     if (active.invuln > 0) active.invuln -= dt;
+    if ((active.healCooldown ?? 0) > 0) active.healCooldown! -= dt;
+    if ((active.shieldBubble ?? 0) > 0) active.shieldBubble! -= dt;
 
     if (attack && active.attackCooldown <= 0) {
       meleeAttack(entities, active, playerChar, aimWorld);
       active.attackCooldown = 0.35;
     }
-    if (skillQ && active.mana >= 8) {
-      active.mana -= 8;
-      healEntity(active, 25);
+    if (skillQ && (active.healCooldown ?? 0) <= 0 && active.mana >= 5) {
+      active.mana -= 5;
+      healEntity(active, 22);
+      active.healCooldown = 2.2;
     }
     if (skillE && active.mana >= 12) {
       active.mana -= 12;
-      chaosBurst(entities, active);
+      if (interruptEnemyWindups(entities, active)) {
+        active.shieldBubble = 0.6;
+      } else {
+        chaosBurst(entities, active);
+      }
     }
     if (skillR && active.mana >= 15 && playerChar.mutationIds.includes('crystal_arm')) {
       active.mana -= 15;
@@ -113,12 +123,22 @@ export function updateCombat(
     }
   }
 
+  let partyIdx = 0;
   for (const c of party) {
     if (c.id === activeId) continue;
     const ent = entities.find((e) => e.id === c.id);
     if (!ent || ent.hp <= 0) continue;
-    aiCompanion(ent, entities, c.stance, activeId, dt);
+    const form = env.formationTargets?.get(c.id);
+    aiCompanion(ent, entities, c.stance, activeId, dt, form, partyIdx, env);
+    partyIdx++;
   }
+
+  const patrols = env.patrols ?? [];
+  const partyAnchor = active ?? entities.find((e) => !e.isEnemy && e.hp > 0);
+  const inSafe =
+    env.safeArrival && partyAnchor
+      ? inWildsSafeArrival(partyAnchor.pos, env.safeArrival)
+      : false;
 
   for (const e of entities) {
     if (!e.isEnemy || e.hp <= 0) continue;
@@ -136,6 +156,25 @@ export function updateCombat(
       continue;
     }
     if (e.attackCooldown > 0) e.attackCooldown -= dt;
+
+  const patrol = patrols.find((p) => e.patrolId === p.id);
+    if (patrol && partyAnchor) {
+      const nearParty = Math.hypot(partyAnchor.pos.x - patrol.center.x, partyAnchor.pos.y - patrol.center.y);
+      if (!inSafe && nearParty < patrol.aggroRadius) {
+        e.aggro = true;
+        for (const mid of patrol.memberIds) {
+          const mate = entities.find((x) => x.id === mid);
+          if (mate) mate.aggro = true;
+        }
+      }
+    }
+
+    if (!e.aggro && patrol) {
+      patrolRoam(e, patrol, dt, env.safeArrival ?? null);
+      continue;
+    }
+    if (inSafe && (env.runNumber ?? 1) <= 1) continue;
+
     const target = nearestPlayerSide(entities, e);
     if (!target) continue;
     const dx = target.pos.x - e.pos.x;
@@ -148,7 +187,7 @@ export function updateCombat(
     } else if (e.attackCooldown <= 0 && e.maxHp > 100) {
       e.windup = { timer: 1.4, max: 1.4, radius: 2.5 };
     } else if (e.attackCooldown <= 0) {
-      if (target.invuln <= 0) {
+      if (target.invuln <= 0 && (target.shieldBubble ?? 0) <= 0) {
         target.hp -= 8;
         target.stunned = 0.15;
       }
@@ -159,12 +198,51 @@ export function updateCombat(
   maybeChaosTerrainShift();
 }
 
+function patrolRoam(e: Entity, patrol: EnemyPatrol, dt: number, arrival: Vec2 | null): void {
+  let wp = patrol.waypoints[e.patrolWp ?? 0] ?? patrol.center;
+  if (arrival) {
+    const dArr = Math.hypot(wp.x - arrival.x, wp.y - arrival.y);
+    if (dArr < PATROL_MIN_FROM_ARRIVAL) {
+      e.patrolWp = ((e.patrolWp ?? 0) + 1) % patrol.waypoints.length;
+      wp = patrol.waypoints[e.patrolWp ?? 0] ?? patrol.center;
+    }
+  }
+  const dx = wp.x - e.pos.x;
+  const dy = wp.y - e.pos.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 0.25) {
+    e.patrolWp = ((e.patrolWp ?? 0) + 1) % patrol.waypoints.length;
+    return;
+  }
+  e.pos.x += (dx / dist) * 1.4 * dt;
+  e.pos.y += (dy / dist) * 1.4 * dt;
+  e.facing = Math.atan2(dy, dx);
+}
+
+function interruptEnemyWindups(entities: Entity[], active: Entity): boolean {
+  let hit = false;
+  for (const e of entities) {
+    if (!e.isEnemy || e.hp <= 0 || !e.windup) continue;
+    const d = Math.hypot(e.pos.x - active.pos.x, e.pos.y - active.pos.y);
+    if (d < 4.5) {
+      e.windup = undefined;
+      e.stunned = 0.5;
+      e.attackCooldown = 1.8;
+      hit = true;
+    }
+  }
+  return hit;
+}
+
 function aiCompanion(
   ent: Entity,
   all: Entity[],
   stance: Stance,
   controlledId: string,
   dt: number,
+  formationTarget: Vec2 | undefined,
+  _partySlot: number,
+  env: CombatEnv,
 ): void {
   const enemies = all.filter((e) => e.isEnemy && e.hp > 0);
   const allies = all.filter((e) => !e.isEnemy && e.hp > 0);
@@ -172,6 +250,21 @@ function aiCompanion(
     all.find((e) => e.id === controlledId && e.hp > 0) ??
     all.find((e) => e.isPlayer && e.hp > 0) ??
     ent;
+  const heroInSafe =
+    !!env.safeArrival && !!hero && inWildsSafeArrival(hero.pos, env.safeArrival);
+  const engageRadius = 4.5;
+  const enemyNearHero = (e: Entity) =>
+    !!hero && Math.hypot(e.pos.x - hero.pos.x, e.pos.y - hero.pos.y) <= engageRadius;
+  const enemiesEngageable = enemies.filter(
+    (e) => !heroInSafe && (e.aggro === true || enemyNearHero(e)),
+  );
+  const holdFormation = (): void => {
+    const slot = formationTarget ?? hero?.pos;
+    if (slot) {
+      ent.pos.x += (slot.x - ent.pos.x) * 3 * dt;
+      ent.pos.y += (slot.y - ent.pos.y) * 3 * dt;
+    }
+  };
 
   if (stance === 'heal') {
     const healTargets = allies
@@ -189,11 +282,14 @@ function aiCompanion(
       }
       ent.mana -= 6 * dt;
       healEntity(needy, 18 * dt);
+    } else if (formationTarget) {
+      ent.pos.x += (formationTarget.x - ent.pos.x) * 3 * dt;
+      ent.pos.y += (formationTarget.y - ent.pos.y) * 3 * dt;
     } else if (hero) {
       ent.pos.x += (hero.pos.x - ent.pos.x) * 2 * dt;
       ent.pos.y += (hero.pos.y - ent.pos.y) * 2 * dt;
     }
-    const poke = nearestEnemy(enemies, ent);
+    const poke = nearestEnemy(enemiesEngageable, ent);
     if (poke && Math.hypot(poke.pos.x - ent.pos.x, poke.pos.y - ent.pos.y) < 1.1) {
       poke.hp -= 3 * dt * 60;
     }
@@ -201,7 +297,7 @@ function aiCompanion(
   }
 
   if (stance === 'defend' && hero) {
-    const threat = nearestEnemy(enemies, hero);
+    const threat = nearestEnemy(enemiesEngageable, hero);
     if (threat) {
       const midX = (hero.pos.x + threat.pos.x) / 2;
       const midY = (hero.pos.y + threat.pos.y) / 2;
@@ -216,6 +312,9 @@ function aiCompanion(
         ent.facing = Math.atan2(threat.pos.y - ent.pos.y, threat.pos.x - ent.pos.x);
         if (Math.random() < 0.035) threat.hp -= 5;
       }
+    } else if (formationTarget) {
+      ent.pos.x += (formationTarget.x - ent.pos.x) * 3 * dt;
+      ent.pos.y += (formationTarget.y - ent.pos.y) * 3 * dt;
     } else {
       ent.pos.x += (hero.pos.x - ent.pos.x) * 2.5 * dt;
       ent.pos.y += (hero.pos.y - ent.pos.y) * 2.5 * dt;
@@ -223,12 +322,9 @@ function aiCompanion(
     return;
   }
 
-  const target = nearestEnemy(enemies, ent) ?? enemies[0];
+  const target = nearestEnemy(enemiesEngageable, ent);
   if (!target) {
-    if (hero) {
-      ent.pos.x += (hero.pos.x - ent.pos.x) * 1.2 * dt;
-      ent.pos.y += (hero.pos.y - ent.pos.y) * 1.2 * dt;
-    }
+    holdFormation();
     return;
   }
   const dx = target.pos.x - ent.pos.x;
@@ -265,16 +361,19 @@ function nearestPlayerSide(entities: Entity[], from: Entity): Entity | undefined
     )[0];
 }
 
-function meleeAttack(entities: Entity[], _active: Entity, pc: Character, aim: Vec2): void {
+export function meleeAttack(entities: Entity[], _active: Entity, pc: Character, aim: Vec2): number {
   const dmg = damageFromItem(pc.magicItem) * (pc.magicItem.weaponKind === 'thrust' ? 1.2 : 1);
+  let dealt = 0;
   for (const e of entities) {
     if (!e.isEnemy || e.hp <= 0) continue;
     const d = Math.hypot(e.pos.x - aim.x, e.pos.y - aim.y);
     if (d < 2.2) {
       e.hp -= dmg;
       e.stunned = 0.2;
+      dealt += dmg;
     }
   }
+  return dealt;
 }
 
 function slamAttack(entities: Entity[], _active: Entity, pc: Character): void {

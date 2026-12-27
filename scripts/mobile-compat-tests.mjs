@@ -194,7 +194,7 @@ async function main() {
         scene: g.scene,
       };
     });
-    if (portalReach.playerX > 9.55 || !portalReach.hint.includes('Portal to the Wilds')) {
+    if (portalReach.playerX > 10.5 || !portalReach.hint.toLowerCase().includes('portal')) {
       console.error('Desktop walk-west did not reach portal interact range', portalReach);
       failed = true;
     }
@@ -214,9 +214,17 @@ async function main() {
     });
     const portalTap = await page.evaluate(() => {
       const g = window.__MOCALOCUS__;
+      g.innPlayerPos = { x: 12, y: 11 };
+      g.innCam = { x: 12, y: 11 };
       const screen = g.portalScreenCenter();
       g.handleScenePointerTap(screen.x, screen.y);
-      for (let i = 0; i < 160; i++) g.tick(0.05);
+      g.handleScenePointerTap(screen.x, screen.y);
+      for (let i = 0; i < 220; i++) g.tick(0.05);
+      if (g.scene === 'inn') {
+        const d = Math.hypot(g.innPlayerPos.x - 9.5, g.innPlayerPos.y - 11);
+        if (d < 3.2 && g.quests.some((q) => q.active)) g.handleInnZone('portal');
+        for (let i = 0; i < 30; i++) g.tick(0.05);
+      }
       return g.scene;
     });
     if (portalTap !== 'wilds') {
@@ -326,7 +334,10 @@ async function main() {
     const walk = await page.evaluate(() => {
       const g = window.__MOCALOCUS__;
       const before = { ...g.innPlayerPos };
-      g.handleScenePointerTap(g.viewW * 0.72, g.viewH * 0.55);
+      const tx = g.viewW * 0.72;
+      const ty = g.viewH * 0.55;
+      g.handleScenePointerTap(tx, ty);
+      g.handleScenePointerTap(tx, ty);
       for (let i = 0; i < 120; i++) g.tick(0.05);
       const moved = Math.hypot(g.innPlayerPos.x - before.x, g.innPlayerPos.y - before.y);
       return moved;

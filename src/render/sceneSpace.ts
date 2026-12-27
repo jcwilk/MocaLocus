@@ -21,18 +21,17 @@ export function innLayoutForCamera(cam: Vec2): PaintedLayout {
   return innLayoutForView(cam, 1280, 720);
 }
 
-/** Hub art pixels (env-inn-hub.jpg). */
-export const INN_HUB_ART_PX = { width: 1280, height: 720 };
+/** Reference viewport for inn hub scale (procedural hall, DR-157). */
+export const INN_HUB_REF_PX = { width: 1280, height: 720 };
 
 /**
  * Uniform pixels-per-unit for the inn hub on this viewport.
- * Uses max(width, height) scale so the painted JPEG always covers the view in world units (no edge voids).
  */
 export function innHubPixelsPerUnit(viewW: number, viewH: number): number {
-  const refW = INN_HUB_ART_PX.width;
-  const refH = INN_HUB_ART_PX.height;
+  const refW = INN_HUB_REF_PX.width;
+  const refH = INN_HUB_REF_PX.height;
   const scale = Math.max(viewW / refW, viewH / refH);
-  return INN_PAINTED_LAYOUT.pixelsPerUnit * scale;
+  return INN_PAINTED_LAYOUT.pixelsPerUnit * scale * 1.12;
 }
 
 export interface InnHubBackgroundWorld {
@@ -44,19 +43,16 @@ export interface InnHubBackgroundWorld {
   height: number;
 }
 
-/** Painted inn JPEG footprint in world coordinates (centered on INN_HALL.danceCenter). */
-export function innHubBackgroundWorldBounds(pixelsPerUnit: number): InnHubBackgroundWorld {
-  const worldW = INN_HUB_ART_PX.width / pixelsPerUnit;
-  const worldH = INN_HUB_ART_PX.height / pixelsPerUnit;
-  const ox = INN_HALL.danceCenter.x - worldW / 2;
-  const oy = INN_HALL.danceCenter.y - worldH / 2;
+/** Procedural hall footprint in world coordinates. */
+export function innHubBackgroundWorldBounds(_pixelsPerUnit: number): InnHubBackgroundWorld {
+  const pad = 1.5;
   return {
-    minX: ox,
-    minY: oy,
-    maxX: ox + worldW,
-    maxY: oy + worldH,
-    width: worldW,
-    height: worldH,
+    minX: INN_HALL.minX - pad,
+    minY: INN_HALL.minY - pad,
+    maxX: INN_HALL.maxX + pad,
+    maxY: INN_HALL.maxY + pad,
+    width: INN_HALL.maxX - INN_HALL.minX + pad * 2,
+    height: INN_HALL.maxY - INN_HALL.minY + pad * 2,
   };
 }
 
@@ -81,7 +77,7 @@ export function clampInnCamera(cam: Vec2, viewW: number, viewH: number, ppu = in
  * screen = anchorScreen + (world - cam) scaled by pixelsPerUnit (with depth skew on Y).
  */
 export function innLayoutForView(cam: Vec2, viewW: number, viewH: number): PaintedLayout {
-  const refH = INN_HUB_ART_PX.height;
+  const refH = INN_HUB_REF_PX.height;
   const ppu = innHubPixelsPerUnit(viewW, viewH);
   return {
     anchorWorld: { x: cam.x, y: cam.y },

@@ -1,10 +1,11 @@
 {
   "name": "mocalocus",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "typecheck": "tsc --noEmit",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "screenshots": "node scripts/capture-screenshots.mjs",

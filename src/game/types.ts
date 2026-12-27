@@ -83,11 +83,15 @@ export interface Character {
   socialClass: SocialClass;
   socialProgress: number;
   relationships: Record<string, number>;
+  healingPotions?: number;
 }
+
+export type FormationSlot = 'front' | 'flank' | 'back';
 
 export interface Companion extends Character {
   stance: Stance;
   recruited: boolean;
+  formationSlot?: FormationSlot;
 }
 
 export type QuestKind = 'exploration' | 'personal_conflict';
@@ -148,4 +152,10 @@ export interface Entity {
   stunned: number;
   dashCooldown: number;
   invuln: number;
+  healCooldown?: number;
+  shieldBubble?: number;
+  /** Patrol roam index for Wilds enemies (DR-154). */
+  patrolId?: string;
+  patrolWp?: number;
+  aggro?: boolean;
 }
