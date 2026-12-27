@@ -724,15 +724,13 @@ export function drawInnFocusHighlight(
   _ppu: number,
   t: number,
 ): void {
-  const pulse = 0.35 + Math.sin(t * 6) * 0.12;
+  const pulse = 0.45 + Math.sin(t * 6) * 0.15;
   ctx.save();
-  const g = ctx.createRadialGradient(pos.x, pos.y - 0.15, 0.05, pos.x, pos.y, 1.1);
-  g.addColorStop(0, `rgba(255, 235, 180, ${pulse})`);
-  g.addColorStop(1, 'rgba(255, 220, 140, 0)');
-  ctx.fillStyle = g;
+  ctx.strokeStyle = `rgba(228, 192, 104, ${pulse})`;
+  ctx.lineWidth = 0.08;
   ctx.beginPath();
-  ctx.arc(pos.x, pos.y - 0.1, 0.85, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.arc(pos.x, pos.y - 0.05, 0.55, 0, Math.PI * 2);
+  ctx.stroke();
   ctx.restore();
 }
 

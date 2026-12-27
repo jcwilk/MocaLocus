@@ -44,6 +44,11 @@ export function drawProceduralMallHub(
   }
 
   drawCreamFlagstoneFloorScreen(ctx, layout, wx + 0.5, wy + 1.05, ww - 1, wh - 1.1);
+  const prom = ctx.createLinearGradient(0, 0, ww, wh);
+  prom.addColorStop(0, 'rgba(255, 248, 240, 0.15)');
+  prom.addColorStop(0.5, 'rgba(230, 220, 210, 0)');
+  prom.addColorStop(1, 'rgba(200, 210, 225, 0.12)');
+  fillWorldQuad(ctx, layout, wx + 1, wy + 1.2, ww - 2, wh - 1.4, prom);
   drawSoftLightShaftScreen(ctx, layout, wx + ww / 2, wy + 0.5, wx + ww / 2, wy + wh, 0.28);
   drawSoftLightShaftScreen(ctx, layout, wx + 6, wy + 0.8, wx + 12, wy + wh - 0.5, 0.12);
   drawSoftLightShaftScreen(ctx, layout, wx + ww - 6, wy + 0.8, wx + ww - 12, wy + wh - 0.5, 0.12);

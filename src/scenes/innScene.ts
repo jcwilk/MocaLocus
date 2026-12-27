@@ -91,9 +91,9 @@ export const INN_INTERACTABLES: InnInteractable[] = [
   },
   {
     zone: 'rest',
-    pos: { x: 22, y: 12 },
-    standPoint: { x: 22, y: 13.25 },
-    radius: 1.85,
+    pos: { x: 22, y: 11.75 },
+    standPoint: { x: 22, y: 12.02 },
+    radius: 1.05,
     label: 'Warm Hearth',
     action: 'Full heal & cozy rest',
   },
@@ -264,6 +264,23 @@ export function innPropAt(world: Vec2, padding = 0.4): InnProp | undefined {
   return INN_PROPS.find(
     (p) => Math.hypot(p.standPoint.x - world.x, p.standPoint.y - world.y) < p.radius + padding,
   );
+}
+
+/** Tap hit on prop furniture (pos + stand); wins over zone stations (DR-166). */
+export function innPropTapHit(world: Vec2): InnProp | undefined {
+  let best: InnProp | undefined;
+  let bestD = Infinity;
+  for (const p of INN_PROPS) {
+    const dPos = Math.hypot(p.pos.x - world.x, p.pos.y - world.y);
+    const dStand = Math.hypot(p.standPoint.x - world.x, p.standPoint.y - world.y);
+    const d = Math.min(dPos, dStand);
+    const reach = p.radius + 0.5;
+    if (d < reach && d < bestD) {
+      best = p;
+      bestD = d;
+    }
+  }
+  return best;
 }
 
 export function innNpcAt(world: Vec2, npcPositions: Map<string, Vec2>, padding = 0.95): string | null {

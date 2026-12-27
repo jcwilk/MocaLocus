@@ -285,6 +285,32 @@ export function drawCreamFlagstoneFloorScreen(
   }
 }
 
+/** Flush floor inlay (dance mosaic, rugs) — no vertical billboard. */
+export function drawFloorInlayEllipse(
+  ctx: CanvasRenderingContext2D,
+  layout: PaintedLayout,
+  wx: number,
+  wy: number,
+  rxWorld: number,
+  ryWorld: number,
+  fill: string | CanvasGradient,
+  stroke?: string,
+): void {
+  const c = worldToPainted({ x: wx, y: wy }, layout);
+  const ppu = layout.pixelsPerUnit;
+  ctx.save();
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.ellipse(c.x, c.y, rxWorld * ppu, ryWorld * ppu, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export function fillWorldQuad(
   ctx: CanvasRenderingContext2D,
   layout: PaintedLayout,

@@ -126,7 +126,7 @@ async function main() {
     const xBefore = await page.evaluate(() => window.__MOCALOCUS__.innPlayerPos.x);
     await page.evaluate(() => {
       const g = window.__MOCALOCUS__;
-      g.innPlayerPos = { x: 25, y: 13.5 };
+      g.innPlayerPos = { x: 20.5, y: 13.4 };
       g.input.keys.add('d');
       for (let i = 0; i < 50; i++) g.tick(0.05);
       g.input.keys.delete('d');
@@ -178,7 +178,7 @@ async function main() {
       g.scene = 'inn';
       g.overlay = null;
       g.showCharacter = false;
-      g.innPlayerPos = { x: 25, y: 13.5 };
+      g.innPlayerPos = { x: 20.5, y: 13.4 };
       g.innCam = { x: 22, y: 12 };
       g.render();
     });
@@ -352,7 +352,7 @@ async function main() {
     const start = await page.evaluate(() => ({ ...window.__MOCALOCUS__.innPlayerPos }));
     const walk = await page.evaluate(() => {
       const g = window.__MOCALOCUS__;
-      g.innPlayerPos = { x: 25, y: 13.5 };
+      g.innPlayerPos = { x: 20.5, y: 13.4 };
       const before = { ...g.innPlayerPos };
       g.input.keys.add('d');
       for (let i = 0; i < 80; i++) g.tick(0.05);

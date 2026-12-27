@@ -1,5 +1,6 @@
 import type { SpeciesId } from '../game/types.ts';
 import { SPECIES } from '../game/species.ts';
+import type { GameAssets } from './assets.ts';
 
 export type HubNpcRole =
   | 'innkeeper'
@@ -120,5 +121,53 @@ export function drawHubAvatarWorld(
   ctx.arc(0, -h * 0.98, w * 0.2, 0, Math.PI * 2);
   ctx.fill();
 
+  ctx.restore();
+}
+
+/** Full-scale painted sprite for hub NPCs (matches hero height — DR-170). */
+export function drawHubCharacterWorld(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  ppu: number,
+  time: number,
+  assets: GameAssets | null,
+  opts: {
+    id: string;
+    species: SpeciesId;
+    role: HubNpcRole;
+    facing?: number;
+    dancing?: boolean;
+  },
+): void {
+  if (!assets) {
+    drawHubAvatarWorld(ctx, x, y, ppu, time, opts);
+    return;
+  }
+  const useHero = opts.role === 'innkeeper' || opts.species === 'rainbow_goblin';
+  const img = useHero ? assets.spriteHero : assets.spriteCompanion;
+  const baseHpx = opts.role === 'mascot' ? 72 : 88;
+  const h = baseHpx / ppu;
+  const w = (img.width / img.height) * h;
+  const bob = Math.sin(time * 5 + x) * (3 / ppu);
+  const danceSpin = opts.dancing ? time * 6 : 0;
+  const flip = (opts.facing ?? 1) < 0 ? -1 : 1;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.34)';
+  ctx.beginPath();
+  ctx.ellipse(x, y + 0.05, w * 0.52, h * 0.11, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.translate(x, y + bob);
+  ctx.rotate(danceSpin * (opts.dancing ? 0.12 : 0));
+  ctx.scale(flip, 1);
+  if (!useHero) {
+    let hOff = 0;
+    for (let i = 0; i < opts.id.length; i++) hOff = (hOff * 31 + opts.id.charCodeAt(i)) | 0;
+    const hue = Math.abs(hOff) % 360;
+    ctx.filter = `hue-rotate(${hue - 30}deg) saturate(1.08) brightness(1.02)`;
+  }
+  ctx.drawImage(img, -w / 2, -h, w, h);
+  ctx.filter = 'none';
   ctx.restore();
 }

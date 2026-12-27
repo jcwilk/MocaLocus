@@ -2,6 +2,7 @@ import { INN_HALL, INN_INTERACTABLES } from '../scenes/innScene.ts';
 import type { InnWorldPaint, PaintedLayout } from './sceneSpace.ts';
 import { worldToPainted } from './sceneSpace.ts';
 import {
+  drawFloorInlayEllipse,
   drawScreenIsoBox,
   drawSoftLightShaftScreen,
   drawWarmPlankFloorScreen,
@@ -41,6 +42,7 @@ export function drawProceduralInnHub(
   const wh = hall.height - 0.9;
 
   drawNorthWall(ctx, layout, wx, wy, ww, t);
+  drawCornerWalls(ctx, layout, wx, wy, ww, wh);
   drawSideWalls(ctx, layout, wx, wy, ww, wh);
   drawWarmPlankFloorScreen(ctx, layout, wx + 0.35, wy + 1.05, ww - 0.7, wh - 1.15);
 
@@ -96,6 +98,25 @@ function drawNorthWall(
     fillWorldRect(ctx, layout, winX, wy + 0.15, 1.6, 0.85, 'rgba(180, 220, 255, 0.55)');
     const glow = 0.4 + Math.sin(t * 2 + winX) * 0.1;
     fillWorldRect(ctx, layout, winX + 0.1, wy + 0.2, 1.4, 0.7, `rgba(255, 230, 160, ${glow})`);
+  }
+}
+
+function drawCornerWalls(
+  ctx: CanvasRenderingContext2D,
+  layout: PaintedLayout,
+  wx: number,
+  wy: number,
+  ww: number,
+  wh: number,
+): void {
+  fillWorldRect(ctx, layout, wx - 0.3, wy + 0.2, 2.4, wh - 0.4, 'rgba(232, 218, 188, 0.92)');
+  fillWorldRect(ctx, layout, wx + ww - 2.1, wy + 0.2, 2.4, wh - 0.4, 'rgba(232, 218, 188, 0.92)');
+  for (let i = 0; i < 5; i++) {
+    fillWorldRect(ctx, layout, wx - 0.15, wy + 1.2 + i * 2.8, 0.18, 1.6, TIMBER_DARK);
+    fillWorldRect(ctx, layout, wx + ww - 1.85, wy + 1.2 + i * 2.8, 0.18, 1.6, TIMBER_DARK);
+  }
+  for (let bx = 0; bx < 4; bx++) {
+    fillWorldRect(ctx, layout, wx + 3 + bx * 5.5, wy + 0.85, 0.14, 0.32, TIMBER);
   }
 }
 
@@ -273,19 +294,24 @@ function drawWestBobaBar(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t
 
 function drawEastDancePlatform(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
   const dc = INN_HALL.danceCenter;
-  hubContactShadowScreen(ctx, layout, dc.x, dc.y + 0.3, 2.1, 0.55, 0.26);
-
-  drawScreenIsoBox(ctx, layout, dc.x, dc.y, 3.6, 2.0, 0.18, {
-    top: '#e8c878',
-    left: '#c49a50',
-    right: '#a07838',
-  });
+  const dcP = worldToPainted({ x: dc.x, y: dc.y + 0.15 }, layout);
+  const ppu = layout.pixelsPerUnit;
+  const inlay = ctx.createRadialGradient(dcP.x, dcP.y, 4, dcP.x, dcP.y, 1.85 * ppu);
+  inlay.addColorStop(0, '#f4d890');
+  inlay.addColorStop(0.7, '#d4a858');
+  inlay.addColorStop(1, '#b88840');
+  drawFloorInlayEllipse(ctx, layout, dc.x, dc.y + 0.15, 1.85, 1.05, inlay, 'rgba(160, 110, 50, 0.55)');
 
   const lights = 8;
   for (let i = 0; i < lights; i++) {
-    const lx = dc.x - 1.5 + (i * 3) / (lights - 1);
+    const lx = dc.x - 1.55 + (i * 3.1) / (lights - 1);
     const flick = 0.55 + Math.sin(t * 6 + i * 0.9) * 0.35;
-    const l0 = worldToPainted({ x: lx, y: dc.y - 1.1 }, layout);
+    drawScreenIsoBox(ctx, layout, lx, dc.y - 0.05, 0.12, 0.12, 0.42, {
+      top: TIMBER,
+      left: TIMBER_DARK,
+      right: '#4a3020',
+    });
+    const l0 = worldToPainted({ x: lx, y: dc.y - 0.55 }, layout);
     const l1 = worldToPainted({ x: lx + 0.05, y: dc.y - 0.55 }, layout);
     const l2 = worldToPainted({ x: lx, y: dc.y - 0.25 }, layout);
     ctx.strokeStyle = `rgba(255, 200, 120, ${flick})`;
@@ -330,11 +356,16 @@ function drawCenterHearth(ctx: CanvasRenderingContext2D, layout: PaintedLayout, 
   ctx.arc(fireC.x, fireC.y, 0.75 * layout.pixelsPerUnit, 0, Math.PI * 2);
   ctx.fill();
 
-  const rug = worldToPainted({ x: hx, y: hy + 0.55 }, layout);
-  ctx.fillStyle = 'rgba(154, 58, 42, 0.45)';
-  ctx.beginPath();
-  ctx.ellipse(rug.x, rug.y, 1.35 * layout.pixelsPerUnit, 0.55 * layout.pixelsPerUnit, 0, 0, Math.PI * 2);
-  ctx.fill();
+  drawFloorInlayEllipse(
+    ctx,
+    layout,
+    hx,
+    hy + 0.45,
+    1.25,
+    0.48,
+    'rgba(154, 92, 62, 0.38)',
+    'rgba(120, 70, 45, 0.25)',
+  );
 }
 
 function drawSouthArenaStalls(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
@@ -352,15 +383,6 @@ function drawSouthArenaStalls(ctx: CanvasRenderingContext2D, layout: PaintedLayo
       right: '#4a3020',
     });
   }
-  const ac = worldToPainted({ x: ax, y: ay }, layout);
-  ctx.strokeStyle = 'rgba(180, 140, 90, 0.65)';
-  ctx.lineWidth = 1.6;
-  ctx.setLineDash([5, 4]);
-  ctx.beginPath();
-  ctx.ellipse(ac.x, ac.y, 1.55 * layout.pixelsPerUnit, 0.92 * layout.pixelsPerUnit, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
   const stalls = [
     { x: 15.4, y: 15.5, w: 2.6 },
     { x: 22, y: 15.35, w: 2.4 },

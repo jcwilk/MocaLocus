@@ -17,7 +17,7 @@ import type {
   StatKey,
   Vec2,
 } from './types.ts';
-import { GEM_POOL, PART_POOL } from './items.ts';
+import { BOUTIQUE_CHAOS_OFFERS, BOUTIQUE_PART_OFFERS, GEM_POOL, PART_POOL } from './items.ts';
 import {
   clampInnPos,
   INN_AMBIENT_NPCS,
@@ -28,7 +28,7 @@ import {
   INN_WANDERERS,
   innInteractableAt,
   innNpcAt,
-  innPropAt,
+  innPropTapHit,
   innStationTapHit,
   isOnDanceFloor,
 } from '../scenes/innScene.ts';
@@ -54,7 +54,7 @@ import {
   INN_PROP_LORE,
   INNKEEPER_RUMORS,
 } from './innContent.ts';
-import { drawHubAvatarWorld } from '../render/hubAvatars.ts';
+import { drawHubCharacterWorld } from '../render/hubAvatars.ts';
 import { moveInnWithSlide } from '../scenes/innCollision.ts';
 import {
   pushAwayFromArrival,
@@ -88,6 +88,7 @@ import {
   drawGhostDimensionOverlay,
   drawInnHud,
   drawInnkeeperOverlay,
+  drawMallBoutiqueOverlay,
   drawPartyRosterOverlay,
   drawPortalTravelOverlay,
   drawParchmentPanel,
@@ -229,7 +230,7 @@ export class Game {
   ghostLossSnapshot: ReturnType<typeof ghostDimensionLoss> | null = null;
   runSummaryXp = 0;
 
-  innPlayerPos = { x: INN_HALL.danceCenter.x, y: INN_HALL.danceCenter.y + 2 };
+  innPlayerPos = { x: 20.5, y: 13.4 };
   innCam = { ...INN_HALL.danceCenter };
   uiRegions: UiRegion[] = [];
   socketSelectedPart: number | null = null;
@@ -293,6 +294,7 @@ export class Game {
   mallCam = { ...MALL_HALL.center };
   mallFocusKey: string | null = null;
   wildsRunMode: 'standard' | 'mall_expedition' = 'standard';
+  mallExpeditionsStarted = 0;
   mallAmbushTelegraph = 0;
   mallAmbushSpawned = false;
   mallAmbushActive = false;
@@ -358,8 +360,8 @@ export class Game {
       const world = this.screenToWorld(mx, my);
       this.addTapRipple(mx, my);
       const npcMap = new Map(INN_NPCS.map((n) => [n.id, this.innNpcWorldPos(n.id)]));
-      const station = innStationTapHit(world) ?? innInteractableAt(world, 0.35);
-      const prop = station ? undefined : innPropAt(world);
+      const prop = innPropTapHit(world);
+      const station = prop ? undefined : innStationTapHit(world) ?? innInteractableAt(world, 0.35);
       const npcId = station || prop ? null : innNpcAt(world, npcMap);
       const focusKey = station
         ? `zone:${station.zone}`
@@ -796,6 +798,34 @@ export class Game {
       this.overlay = null;
       if (this.quests.some((q) => q.active)) this.startWilds('mall_expedition');
       else this.hint = 'Grab a quest slip before riding the Mall gate';
+    }
+    if (id.startsWith('buy_boutique_part_')) {
+      const partId = id.replace('buy_boutique_part_', '');
+      const offer = BOUTIQUE_PART_OFFERS.find((o) => o.part.id === partId);
+      if (!offer) return;
+      if (this.player.gold < offer.gold) {
+        this.hint = `Need ${offer.gold} gold for ${offer.part.name}`;
+        return;
+      }
+      this.player.gold -= offer.gold;
+      this.inventoryParts.push({ ...offer.part });
+      this.hint = `Purchased ${offer.part.name} — find it in socket inventory`;
+    }
+    if (id.startsWith('buy_boutique_chaos_')) {
+      const chaosId = id.replace('buy_boutique_chaos_', '');
+      const offer = BOUTIQUE_CHAOS_OFFERS.find((o) => o.id === chaosId);
+      if (!offer) return;
+      if (this.player.gold < offer.gold) {
+        this.hint = `Need ${offer.gold} gold for chaos gear`;
+        return;
+      }
+      if (this.player.mutationIds.includes(offer.mutationId)) {
+        this.hint = 'You already carry that chaos mutation!';
+        return;
+      }
+      this.player.gold -= offer.gold;
+      this.player.mutationIds = [...this.player.mutationIds, offer.mutationId].slice(0, 5);
+      this.hint = `Acquired ${offer.label} — mutation socketed for your next run`;
     }
   }
 
@@ -1301,7 +1331,8 @@ export class Game {
   /** DR-173: raiders visible outside the arrival pad before the telegraph ends. */
   setupMallAmbushIfRolled(spawn: Vec2): void {
     const rng = mulberry32(this.wildsSeed ^ this.runNumber ^ 0x4d414c4c);
-    if (rng() > 0.48) return;
+    const forceFirst = this.mallExpeditionsStarted <= 1;
+    if (!forceFirst && rng() > 0.48) return;
     this.mallAmbushActive = true;
     this.mallAmbushSpawned = true;
     this.mallAmbushTelegraph = 2.0;
@@ -1640,7 +1671,10 @@ export class Game {
         this.entities.push(ent);
       }
     }
-    if (mode === 'mall_expedition') this.setupMallAmbushIfRolled(spawn);
+    if (mode === 'mall_expedition') {
+      this.mallExpeditionsStarted += 1;
+      this.setupMallAmbushIfRolled(spawn);
+    }
 
     this.activePartyIndex = 0;
     this.paused = false;
@@ -2531,23 +2565,24 @@ export class Game {
       const comp = this.companions.find((c) => c.id === n.id);
       if (!comp) continue;
       const npos = this.innNpcWorldPos(n.id);
-      drawHubAvatarWorld(ctx, npos.x, npos.y, ppu, this.time, {
+      drawHubCharacterWorld(ctx, npos.x, npos.y, ppu, this.time, assets, {
         id: n.id,
         species: comp.species,
         role: this.partyIds.includes(n.id) ? 'patron' : 'wanderer',
       });
     }
     for (const amb of INN_AMBIENT_NPCS) {
-      drawHubAvatarWorld(ctx, amb.pos.x, amb.pos.y, ppu, this.time + amb.pos.x, {
+      drawHubCharacterWorld(ctx, amb.pos.x, amb.pos.y, ppu, this.time + amb.pos.x, assets, {
         id: amb.id,
         species: amb.species,
         role: amb.role,
         dancing: amb.role === 'dancer',
+        facing: amb.role === 'innkeeper' ? 1 : -1,
       });
     }
     for (const w of INN_WANDERERS) {
       const pos = this.innMillPos[w.id] ?? { x: 20, y: 13 };
-      drawHubAvatarWorld(ctx, pos.x, pos.y, ppu, this.time, {
+      drawHubCharacterWorld(ctx, pos.x, pos.y, ppu, this.time, assets, {
         id: w.id,
         species: w.species,
         role: 'wanderer',
@@ -2555,7 +2590,7 @@ export class Game {
     }
     if (this.completedRuns > 0) {
       const mascotPos = { x: INN_HALL.hearthCenter.x + 1.4, y: INN_HALL.hearthCenter.y + 0.4 };
-      drawHubAvatarWorld(ctx, mascotPos.x, mascotPos.y, ppu, this.time, {
+      drawHubCharacterWorld(ctx, mascotPos.x, mascotPos.y, ppu, this.time, assets, {
         id: 'mascot_fox',
         species: 'hibi',
         role: 'mascot',
@@ -2634,7 +2669,7 @@ export class Game {
     drawTapRipples(ctx, this.tapRipples);
     drawInnViewportVignette(ctx, w, h);
     const partyForBar = this.getPartyCharacters().slice(1) as Companion[];
-    drawInnHud(ctx, { ...this.hudBase(), party: partyForBar, hint: this.hint }, regions);
+    drawInnHud(ctx, { ...this.hudBase(), party: partyForBar, hint: this.hint, hubScene: 'inn' }, regions);
   }
 
   renderMall(regions: UiRegion[]): void {
@@ -2654,7 +2689,7 @@ export class Game {
       drawSpriteEntityWorld(ctx, playerEnt, assets, ppu, this.player.mutationIds, this.time);
     }
     for (const spot of MALL_NPC_SPOTS) {
-      drawHubAvatarWorld(ctx, spot.pos.x, spot.pos.y, ppu, this.time, {
+      drawHubCharacterWorld(ctx, spot.pos.x, spot.pos.y, ppu, this.time, assets, {
         id: spot.id,
         species: spot.species,
         role: spot.role === 'guard' ? 'guard' : spot.role === 'merchant' ? 'merchant' : 'tourist',
@@ -2664,8 +2699,7 @@ export class Game {
     ctx.restore();
     drawInnViewportVignette(ctx, w, h);
     const partyForBar = this.getPartyCharacters().slice(1) as Companion[];
-    drawInnHud(ctx, { ...this.hudBase(), party: partyForBar, hint: this.hint }, regions);
-    drawClickableButton(ctx, 12, h - 56, 140, 44, '← Return Inn', 'mall_return_inn', 'dark', regions);
+    drawInnHud(ctx, { ...this.hudBase(), party: partyForBar, hint: this.hint, hubScene: 'mall' }, regions);
   }
 
   renderWilds(regions: UiRegion[]): void {
@@ -2852,47 +2886,9 @@ export class Game {
     if (this.overlay === 'innkeeper') {
       const rumor = INNKEEPER_RUMORS[this.rumorIndex % INNKEEPER_RUMORS.length]!;
       drawInnkeeperOverlay(ctx, this.hudBase(), regions, rumor);
-      const pw = Math.min(480, w - 24);
-      const px = (w - pw) / 2;
-      const py = (h - Math.min(320, h - 40)) / 2;
-      drawClickableButton(ctx, px + 16, py + 280, pw - 32, 40, 'Next rumor', 'innkeeper_rumor', 'dark', regions);
-      drawClickableButton(
-        ctx,
-        px + 16,
-        py + 328,
-        pw - 32,
-        40,
-        `Portal Mall Pass (${PORTAL_MALL_PASS_COST}g)`,
-        'buy_mall_pass',
-        'gold',
-        regions,
-      );
     }
     if (this.overlay === 'mall_boutique') {
-      const pw = Math.min(460, w - 24);
-      const ph = Math.min(280, h - 48);
-      const px = (w - pw) / 2;
-      const py = (h - ph) / 2;
-      drawParchmentPanel(ctx, px, py, pw, ph);
-      ctx.fillStyle = '#2c1d14';
-      ctx.font = 'bold 16px Cinzel, Georgia, serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('Rare / Epic Boutique', w / 2, py + 36);
-      ctx.font = '12px "Source Serif 4", Georgia, serif';
-      ctx.fillText('Epic gems & mutation trinkets socket here.', w / 2, py + 64);
-      drawClickableButton(ctx, px + 20, py + 92, pw - 40, 44, 'Open socket bench', 'open_socket_swapper', 'gold', regions);
-      drawClickableButton(
-        ctx,
-        px + 20,
-        py + 148,
-        pw - 40,
-        44,
-        'Start Mall expedition',
-        'mall_start_expedition',
-        'dark',
-        regions,
-      );
-      drawClickableButton(ctx, px + pw - 100, py + 12, 88, 44, 'Close', 'overlay_close', 'dark', regions);
+      drawMallBoutiqueOverlay(ctx, this.hudBase(), regions);
     }
   }
 
@@ -2948,8 +2944,8 @@ export class Game {
       },
     ];
     this.scene = 'inn';
-    this.innPlayerPos = { x: 25, y: 13.5 };
-    this.innCam = { x: 22, y: 12 };
+    this.innPlayerPos = { x: 20.5, y: 13.4 };
+    this.innCam = { x: 19.2, y: 11.4 };
     this.walkTarget = null;
     this.walkOnArrive = null;
     this.overlay = null;
