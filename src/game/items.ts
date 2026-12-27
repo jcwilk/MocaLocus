@@ -317,3 +317,49 @@ export function damageFromItem(item: MagicItem): number {
 export function attackCooldownForItem(item: MagicItem, base = 0.35): number {
   return base * (item.attackSpeed ?? 1);
 }
+
+export function baseWeaponIdFromInstance(id: string): BaseWeaponId | null {
+  for (const bid of BASE_WEAPON_IDS) {
+    if (id === bid || id.startsWith(`${bid}_loot`)) return bid;
+  }
+  return null;
+}
+
+/** Re-apply factory base traits so equip/display always match the weapon archetype. */
+export function applyCanonicalWeaponTraits(item: MagicItem): MagicItem {
+  const bid = baseWeaponIdFromInstance(item.id);
+  if (!bid) return cloneMagicItem(item);
+  const canon = WEAPON_FACTORIES[bid]();
+  const cloned = cloneMagicItem(item);
+  return {
+    ...cloned,
+    id: cloned.id,
+    name: canon.name,
+    baseDamage: canon.baseDamage,
+    weaponKind: canon.weaponKind,
+    reach: canon.reach,
+    chaosAffinity: canon.chaosAffinity,
+    attackSpeed: canon.attackSpeed,
+    rarity: canon.rarity,
+  };
+}
+
+export function weaponStyleLabel(kind: WeaponKind): string {
+  switch (kind) {
+    case 'thrust':
+      return 'thrust';
+    case 'swing':
+      return 'swing';
+    case 'blade':
+      return 'slash';
+    case 'bow':
+      return 'ranged';
+    case 'staff':
+      return 'cast';
+  }
+}
+
+export function weaponStatLine(item: MagicItem): string {
+  const chaos = Math.round((item.chaosAffinity ?? 0) * 100);
+  return `Dmg ${damageFromItem(item).toFixed(0)} · ${weaponStyleLabel(item.weaponKind)} · Chaos ${chaos}%`;
+}

@@ -72,46 +72,48 @@ function drawMallCobbleLanes(
   w: number,
   h: number,
 ): void {
-  fillWorldQuad(ctx, layout, ox, oy, w, h, '#8a6048');
-  const cols = 9;
-  const rows = 6;
+  fillWorldQuad(ctx, layout, ox, oy, w, h, '#7a5540');
+  const cols = 36;
+  const rows = 22;
   const cw = w / cols;
   const rh = h / rows;
+  const ppu = layout.pixelsPerUnit;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const jitterX = ((r * 7 + c * 11) % 5) * 0.02;
-      const jitterY = ((r * 3 + c * 13) % 4) * 0.02;
-      const sx = ox + c * cw + cw * 0.14 + jitterX;
-      const sy = oy + r * rh + rh * 0.12 + jitterY;
-      const sw = cw * 0.72;
-      const sh = rh * 0.7;
+      const stagger = (r % 2) * (cw * 0.5);
+      const jitterX = ((r * 7 + c * 11) % 5) * 0.004;
+      const jitterY = ((r * 3 + c * 13) % 4) * 0.004;
+      const sx = ox + c * cw + stagger + cw * 0.08 + jitterX;
+      const sy = oy + r * rh + rh * 0.1 + jitterY;
+      const sw = cw * 0.78;
+      const sh = rh * 0.74;
       const tone = (r + c + ((r * c) % 3)) % 4;
       const base =
-        tone === 0 ? '#ddb078' : tone === 1 ? '#c99862' : tone === 2 ? '#e8c090' : '#b07848';
+        tone === 0 ? '#d4a868' : tone === 1 ? '#c08850' : tone === 2 ? '#e0b878' : '#a87040';
       const center = worldToPainted({ x: sx + sw / 2, y: sy + sh / 2 }, layout);
-      const rx = (sw * layout.pixelsPerUnit) / 2;
-      const ry = (sh * layout.pixelsPerUnit) / 2.4;
-      ctx.fillStyle = 'rgba(55, 35, 24, 0.55)';
+      const rx = (sw * ppu) / 2.15;
+      const ry = (sh * ppu) / 2.35;
+      ctx.fillStyle = 'rgba(48, 32, 22, 0.42)';
       ctx.beginPath();
-      ctx.ellipse(center.x + 2, center.y + 3, rx * 0.92, ry * 0.9, 0, 0, Math.PI * 2);
+      ctx.ellipse(center.x + 1, center.y + 1, rx * 0.94, ry * 0.92, 0, 0, Math.PI * 2);
       ctx.fill();
       const grad = ctx.createRadialGradient(
-        center.x - rx * 0.2,
-        center.y - ry * 0.25,
-        1,
+        center.x - rx * 0.15,
+        center.y - ry * 0.2,
+        0.5,
         center.x,
         center.y,
-        Math.max(rx, ry),
+        Math.max(rx, ry) * 1.05,
       );
-      grad.addColorStop(0, 'rgba(255, 240, 210, 0.55)');
-      grad.addColorStop(0.45, base);
-      grad.addColorStop(1, 'rgba(90, 55, 35, 0.95)');
+      grad.addColorStop(0, 'rgba(255, 235, 205, 0.5)');
+      grad.addColorStop(0.5, base);
+      grad.addColorStop(1, 'rgba(82, 52, 34, 0.92)');
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.ellipse(center.x, center.y, rx, ry, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(70, 45, 28, 0.35)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(58, 38, 26, 0.28)';
+      ctx.lineWidth = 0.75;
       ctx.stroke();
     }
   }

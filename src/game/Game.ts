@@ -19,6 +19,7 @@ import type {
   Vec2,
 } from './types.ts';
 import {
+  applyCanonicalWeaponTraits,
   attackCooldownForItem,
   BOUTIQUE_CHAOS_OFFERS,
   BOUTIQUE_PART_OFFERS,
@@ -293,6 +294,8 @@ export class Game {
   socketSelectedGem: number | null = null;
   pendingSwapPartId: string | null = null;
   pendingSwapGemId: string | null = null;
+  workshopTab: 'sockets' | 'stash' = 'sockets';
+  workshopStashPage = 0;
   wildsPlayerPos = { x: 8, y: 8 };
   entities: ReturnType<typeof characterToEntity>[] = [];
   activePartyIndex = 0;
@@ -724,7 +727,9 @@ export class Game {
     const next = this.inventoryWeapons[idx]!;
     this.inventoryWeapons.splice(idx, 1);
     this.inventoryWeapons.push(cloneMagicItem(this.player.magicItem));
-    this.player.magicItem = cloneMagicItem(next);
+    this.player.magicItem = applyCanonicalWeaponTraits(cloneMagicItem(next));
+    this.pendingSwapPartId = null;
+    this.pendingSwapGemId = null;
     this.showPickupToast(`Equipped ${this.player.magicItem.name}`);
   }
 
@@ -921,6 +926,25 @@ export class Game {
     if (id === 'open_socket_swapper') {
       this.overlay = 'socket_swapper';
       this.socketSelectedPart = 0;
+      this.workshopTab = 'sockets';
+      this.workshopStashPage = 0;
+      return;
+    }
+    if (id === 'workshop_tab_sockets') {
+      this.workshopTab = 'sockets';
+      return;
+    }
+    if (id === 'workshop_tab_stash') {
+      this.workshopTab = 'stash';
+      return;
+    }
+    if (id === 'workshop_stash_prev') {
+      this.workshopStashPage = Math.max(0, this.workshopStashPage - 1);
+      return;
+    }
+    if (id === 'workshop_stash_next') {
+      const max = this.workshopStashMaxPages();
+      this.workshopStashPage = Math.min(this.workshopStashPage + 1, max - 1);
       return;
     }
     if (id.startsWith('quest_accept_')) {
@@ -1266,6 +1290,7 @@ export class Game {
       ];
       let consumed = false;
       for (const pid of priority) {
+        if (!this.uiRegionAllowedDuringOverlay(pid)) continue;
         const pr = this.uiRegions.find((r) => r.id === pid && pointInRegion(mx, my, r));
         if (pr) {
           this.handleUiAction(pr.id);
@@ -1274,17 +1299,9 @@ export class Game {
         }
       }
       if (!consumed) {
-        const modalBlocksParty =
-          this.overlay === 'innkeeper' ||
-          this.overlay === 'mall_boutique' ||
-          this.overlay === 'portal_travel' ||
-          this.overlay === 'codex' ||
-          this.overlay === 'menu';
         const interactive = this.uiRegions.filter((r) => {
+          if (!this.uiRegionAllowedDuringOverlay(r.id)) return false;
           if (r.id === 'menu_backdrop') return false;
-          if (modalBlocksParty && r.id.startsWith('party_member_')) return false;
-          if (modalBlocksParty && (r.id.startsWith('hub_emote_') || r.id === 'open_party_roster'))
-            return false;
           return true;
         });
         for (const r of interactive) {
@@ -2009,6 +2026,8 @@ export class Game {
         this.overlay = 'socket_swapper';
         this.socketSelectedPart = 0;
         this.socketSelectedGem = null;
+        this.workshopTab = 'sockets';
+        this.workshopStashPage = 0;
         break;
       case 'party_camp':
         this.overlay = 'party_roster';
@@ -2017,6 +2036,8 @@ export class Game {
         this.overlay = 'socket_swapper';
         this.socketSelectedPart = 0;
         this.socketSelectedGem = null;
+        this.workshopTab = 'sockets';
+        this.workshopStashPage = 0;
         break;
       case 'merchant_parts':
         this.overlay = 'socket_swapper';
@@ -2679,6 +2700,9 @@ export class Game {
           (e) => e.id === (this.getPartyCharacters()[this.activePartyIndex]?.id ?? 'player'),
         )?.healCooldown ?? 0,
       stanceFocusCompanionId: this.stanceFocusCompanionId,
+      modalOpen: this.overlay !== null,
+      workshopTab: this.workshopTab,
+      workshopStashPage: this.workshopStashPage,
       hideTopHudChrome:
         this.showCharacter ||
         this.overlay === 'socket_swapper' ||
@@ -2701,6 +2725,86 @@ export class Game {
           ? worldToPainted({ x: 14, y: 10 }, this.wildsLayout())
           : null,
     };
+  }
+
+  private isHubChromeRegion(id: string): boolean {
+    return (
+      id === 'open_menu' ||
+      id === 'open_party_roster' ||
+      id === 'open_codex' ||
+      id === 'mall_return_inn' ||
+      id.startsWith('hub_emote_') ||
+      id.startsWith('party_member_') ||
+      id.startsWith('stance_') ||
+      id.startsWith('combat_')
+    );
+  }
+
+  private workshopStashMaxPages(): number {
+    const landscape = this.viewH < 500;
+    const compact = !landscape && this.viewW < 700;
+    const partsPerPage = 4;
+    const gemsPerPage = landscape ? 5 : compact ? 4 : 6;
+    return Math.max(
+      1,
+      Math.ceil(this.inventoryParts.length / partsPerPage),
+      Math.ceil(this.inventoryGems.length / gemsPerPage),
+    );
+  }
+
+  private uiRegionAllowedDuringOverlay(id: string): boolean {
+    if (!this.overlay) return true;
+    if (this.isHubChromeRegion(id)) return false;
+    if (id === 'menu_backdrop' || id === 'overlay_close') return true;
+    if (this.overlay === 'socket_swapper') {
+      return (
+        id.startsWith('socket_') ||
+        id.startsWith('select_') ||
+        id.startsWith('inv_') ||
+        id.startsWith('unsocket_') ||
+        id.startsWith('equip_weapon_') ||
+        id.startsWith('workshop_')
+      );
+    }
+    if (this.overlay === 'menu') {
+      return id.startsWith('menu_');
+    }
+    if (this.overlay === 'party_roster' || this.overlay === 'companion_inspect') {
+      return id.startsWith('party_') || id.startsWith('roster_') || id.startsWith('companion_');
+    }
+    if (this.overlay === 'codex') {
+      return true;
+    }
+    if (this.overlay === 'portal_travel') {
+      return id.startsWith('portal_') || id === 'buy_mall_pass';
+    }
+    if (this.overlay === 'innkeeper') {
+      return id.startsWith('innkeeper_') || id.startsWith('boba_');
+    }
+    if (this.overlay === 'merchant_gear' || this.overlay === 'mall_boutique') {
+      return (
+        id.startsWith('boutique_') ||
+        id.startsWith('buy_') ||
+        id === 'open_socket_swapper' ||
+        id.startsWith('gear_')
+      );
+    }
+    if (this.overlay === 'quest_board') {
+      return id.startsWith('quest_');
+    }
+    if (this.overlay === 'recruit' || this.overlay === 'species') {
+      return id.startsWith('recruit_') || id.startsWith('species_');
+    }
+    if (this.overlay === 'conflict') {
+      return id.startsWith('conflict_');
+    }
+    if (this.overlay === 'run_summary') {
+      return id === 'run_summary_return';
+    }
+    if (this.overlay === 'ghost_dimension') {
+      return id.startsWith('ghost_');
+    }
+    return false;
   }
 
   nearestEnemyTo(aim: Vec2): ReturnType<typeof characterToEntity> | undefined {
