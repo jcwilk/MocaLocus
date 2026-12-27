@@ -31,7 +31,7 @@ export interface InnProp {
   standPoint: Vec2;
   radius: number;
   label: string;
-  kind: 'table' | 'chair' | 'clutter' | 'hearth';
+  kind: 'table' | 'chair' | 'clutter' | 'hearth' | 'relic';
 }
 
 /** Sunlit Abobatheosis hall — DR-163 / DR-169 layout (north portal, west bar, east dance). */
@@ -179,6 +179,14 @@ export const INN_PROPS: InnProp[] = [
     radius: 1.2,
     label: 'Hearth Logs',
     kind: 'hearth',
+  },
+  {
+    id: 'relic_war_banner',
+    pos: { x: 13.2, y: 9.6 },
+    standPoint: { x: 13.8, y: 10.35 },
+    radius: 1.15,
+    label: 'War-Banner Plaque',
+    kind: 'relic',
   },
 ];
 

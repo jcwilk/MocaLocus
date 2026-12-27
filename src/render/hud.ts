@@ -20,6 +20,17 @@ import {
   PART_POOL,
 } from '../game/items.ts';
 import { PORTAL_MALL_PASS_COST } from '../game/socialClass.ts';
+import {
+  canAccessRegion,
+  DEFAULT_REGION_ID,
+  EXPEDITION_REGIONS,
+  regionById,
+} from '../game/regions.ts';
+import { CODEX_ENTRIES } from '../game/codex.ts';
+import {
+  MUTATION_CLEANSE_FEE,
+  MUTATION_LOCK_IN_FEE,
+} from '../game/mutationBindings.ts';
 import { maxHpFromStats, maxManaFromStats } from '../game/character.ts';
 import type { GameAssets } from './assets.ts';
 import type { Gem, ItemPart, MagicItem } from '../game/types.ts';
@@ -337,6 +348,19 @@ export function drawMenuButton(
   regions.push(touchHitRegion('open_menu', mx, my, menuW, menuH));
 }
 
+function drawCodexHubButton(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext,
+  regions: UiRegion[],
+): void {
+  const pad = h.width < 520 ? 8 : 12;
+  const topW = Math.min(248, h.width - pad * 2 - 150);
+  const bw = Math.min(72, topW - 8);
+  const bx = pad + topW - bw - 4;
+  const by = pad + 82;
+  drawClickableButton(ctx, bx, by, bw, 32, 'Codex', 'open_codex', 'dark', regions, { exactTouch: true });
+}
+
 /** Pause / game menu modal. */
 export function drawGameMenuOverlay(
   ctx: CanvasRenderingContext2D,
@@ -377,6 +401,7 @@ export function drawGameMenuOverlay(
   let by = my + (saveFlash ? 68 : 58);
   const items: { id: string; label: string; style?: 'gold' | 'dark' | 'danger' }[] = [
     { id: 'menu_resume', label: 'Resume' },
+    { id: 'menu_codex', label: 'Lore Codex' },
     { id: 'menu_character', label: 'Character Sheet' },
     { id: 'menu_save', label: 'Save Game' },
     { id: 'menu_new_hero', label: 'New Hero', style: 'danger' },
@@ -805,6 +830,8 @@ export function drawHubPartyBar(
   };
 }
 
+const BOBA_PILL_CLEARANCE = 12;
+
 export function versionBadgeRect(
   ctx: CanvasRenderingContext2D,
   h: { width: number; height: number },
@@ -814,6 +841,14 @@ export function versionBadgeRect(
   const w = ctx.measureText(GAME_VERSION).width + 14;
   const badgeH = 22;
   return { x: h.width - w - pad, y: pad + 44, w, h: badgeH };
+}
+
+export function hubBobaPillAnchorY(
+  ctx: CanvasRenderingContext2D,
+  h: { width: number; height: number },
+): number {
+  const badge = versionBadgeRect(ctx, h);
+  return badge.y + badge.h + BOBA_PILL_CLEARANCE;
 }
 
 function drawVersionBadge(ctx: CanvasRenderingContext2D, h: { width: number; height: number }): void {
@@ -890,11 +925,14 @@ export function drawInnHud(
       ctx.textAlign = 'left';
     }
     drawMenuButton(ctx, h, regions);
-    drawHubBobaPill(ctx, h, pad, pad + 82);
+    drawCodexHubButton(ctx, h, regions);
   }
 
   if (!h.hideTopHudChrome) {
     drawVersionBadge(ctx, h);
+    if (h.bobaBuff) {
+      drawHubBobaPill(ctx, h, pad, hubBobaPillAnchorY(ctx, h));
+    }
   }
 
   drawInnPartyButton(ctx, h, regions);
@@ -949,37 +987,80 @@ export function drawPortalTravelOverlay(
 ): void {
   const w = h.width;
   const ht = h.height;
+  const partyTop = hubPartyBarTop(h, h.party.length + 1);
+  const compact = ht <= 420;
   ctx.fillStyle = 'rgba(12, 8, 16, 0.45)';
   ctx.fillRect(0, 0, w, ht);
-  const pw = Math.min(440, w - 24);
-  const ph = Math.min(260, ht - 48);
+  const pw = Math.min(480, w - 24);
+  const ph = Math.min(compact ? 340 : 420, partyTop - 16);
   const px = (w - pw) / 2;
-  const py = (ht - ph) / 2;
+  const py = Math.max(8, (ht - ph) / 2);
   drawParchmentPanel(ctx, px, py, pw, ph);
   ctx.fillStyle = INK;
   ctx.font = 'bold 16px Cinzel, Georgia, serif';
   ctx.textAlign = 'center';
-  ctx.fillText('Portal Archway', w / 2, py + 36);
-  ctx.font = '12px "Source Serif 4", Georgia, serif';
+  ctx.fillText('Portal Archway', w / 2, py + 32);
+  ctx.font = '11px "Source Serif 4", Georgia, serif';
   ctx.fillStyle = INK_MUTED;
-  ctx.fillText('Choose your expedition hub', w / 2, py + 58);
-  drawClickableButton(ctx, px + 20, py + 72, pw - 40, 48, 'Enter the Wilds', 'portal_travel_wilds', 'gold', regions);
-  if (opts.mallUnlocked) {
-    drawClickableButton(
-      ctx,
-      px + 20,
-      py + 130,
-      pw - 40,
-      48,
-      'Portal Mall (upscale hub)',
-      'portal_travel_mall',
-      'dark',
-      regions,
-    );
-  } else {
-    drawDisabledButton(ctx, px + 20, py + 130, pw - 40, 48, 'Portal Mall — need Apprentice rank');
+  const activeId = h.player.activeRegionId ?? DEFAULT_REGION_ID;
+  const active = regionById(activeId);
+  ctx.fillText(
+    `Region: ${active?.name ?? 'Sunlit Outskirts'} · ×${active?.rewardMultiplier.toFixed(2) ?? '1.00'} loot`,
+    w / 2,
+    py + 50,
+  );
+  let ry = py + 64;
+  ctx.fillStyle = INK;
+  ctx.font = 'bold 11px Cinzel, Georgia, serif';
+  ctx.fillText('Walled Regions', w / 2, ry);
+  ry += compact ? 10 : 14;
+  const rowH = compact ? 38 : 42;
+  const innerX = px + 16;
+  const innerW = pw - 32;
+  for (const region of EXPEDITION_REGIONS) {
+    const unlocked = canAccessRegion(h.player, region.id);
+    const selected = region.id === activeId;
+    const label = selected
+      ? `✓ ${region.name}`
+      : unlocked
+        ? region.name
+        : `🔒 ${region.name}`;
+    const sub = unlocked
+      ? `${region.rankTitle} · ×${region.rewardMultiplier.toFixed(2)}`
+      : `Needs ${region.requiredClass} (${region.rankTitle})`;
+    if (unlocked) {
+      drawClickableButton(
+        ctx,
+        innerX,
+        ry,
+        innerW,
+        rowH - 6,
+        truncateText(ctx, label, innerW - 24),
+        `region_select_${region.id}`,
+        selected ? 'bright' : 'gold',
+        regions,
+      );
+    } else {
+      drawDisabledButton(ctx, innerX, ry, innerW, rowH - 6, truncateText(ctx, label, innerW - 20));
+    }
+    ctx.font = '9px "Source Serif 4", Georgia, serif';
+    ctx.fillStyle = INK_MUTED;
+    ctx.textAlign = 'center';
+    ctx.fillText(sub, w / 2, ry + rowH - 12);
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 11px Cinzel, Georgia, serif';
+    ctx.fillStyle = INK;
+    ry += rowH;
   }
-  drawClickableButton(ctx, px + pw - 108, py + 12, 96, 44, 'Close', 'overlay_close', 'dark', regions);
+  ry += 6;
+  drawClickableButton(ctx, innerX, ry, innerW, 44, 'Enter the Wilds', 'portal_travel_wilds', 'gold', regions);
+  ry += 50;
+  if (opts.mallUnlocked) {
+    drawClickableButton(ctx, innerX, ry, innerW, 40, 'Portal Mall (upscale hub)', 'portal_travel_mall', 'dark', regions);
+  } else {
+    drawDisabledButton(ctx, innerX, ry, innerW, 40, 'Portal Mall — need Apprentice rank');
+  }
+  drawClickableButton(ctx, px + pw - 108, py + 10, 96, 40, 'Close', 'overlay_close', 'dark', regions);
 }
 
 export function drawInnkeeperOverlay(
@@ -1071,6 +1152,100 @@ export function drawInnkeeperOverlay(
     drawClickableButton(ctx, innerX, by, innerW, btnH, 'Next rumor', 'innkeeper_rumor', 'dark', regions);
     by += rowStep;
     drawClickableButton(ctx, innerX, by, innerW, btnH, passLabel, 'buy_mall_pass', 'gold', regions);
+    by += rowStep;
+  }
+  const semiIds = h.player.mutationIds.filter((id) => h.player.mutationBindings?.[id] === 'semi' || h.player.mutationBindings?.[id] === 'locked');
+  if (semiIds.length > 0 && !compactModal) {
+    ctx.fillStyle = INK;
+    ctx.font = 'bold 11px Cinzel, Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Mutation Healer', px + pw / 2, by + 8);
+    by += 20;
+    for (const mid of semiIds.slice(0, 3)) {
+      const m = MUTATIONS[mid];
+      const locked = h.player.mutationBindings?.[mid] === 'locked';
+      const line = m ? `${m.name}${locked ? ' (Locked)' : ''}` : mid;
+      ctx.font = '10px "Source Serif 4", Georgia, serif';
+      ctx.fillStyle = INK_MUTED;
+      ctx.fillText(truncateText(ctx, line, innerW), px + pw / 2, by);
+      by += 14;
+      if (!locked) {
+        drawClickableButton(
+          ctx,
+          innerX,
+          by,
+          colW,
+          btnH - 4,
+          `Cleanse (${MUTATION_CLEANSE_FEE}g)`,
+          `mutation_cleanse_${mid}`,
+          'dark',
+          regions,
+        );
+        drawClickableButton(
+          ctx,
+          innerX + colW + colGap,
+          by,
+          colW,
+          btnH - 4,
+          `Lock In (${MUTATION_LOCK_IN_FEE}g)`,
+          `mutation_lock_${mid}`,
+          'gold',
+          regions,
+        );
+      }
+      by += btnH + 4;
+    }
+  }
+}
+
+export function drawCodexOverlay(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext,
+  regions: UiRegion[],
+): void {
+  const w = h.width;
+  const viewH = h.height;
+  const partyTop = hubPartyBarTop(h, h.party.length + 1);
+  const compact = viewH <= 420 || w < 520;
+  regions.push({ id: 'menu_backdrop', x: 0, y: 0, w, h: viewH });
+  ctx.fillStyle = 'rgba(12, 8, 16, 0.52)';
+  ctx.fillRect(0, 0, w, viewH);
+  const pw = Math.min(compact ? w - 16 : 520, w - 20);
+  const ph = Math.min(partyTop - 14, compact ? viewH - 80 : 480);
+  const px = (w - pw) / 2;
+  const py = Math.max(8, Math.min(12, partyTop - ph - 8));
+  drawParchmentPanel(ctx, px, py, pw, ph);
+  drawClickableButton(ctx, px + pw - 98, py + 8, 88, 40, 'Close', 'overlay_close', 'dark', regions);
+  ctx.fillStyle = INK;
+  ctx.font = 'bold 16px Cinzel, Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('Lore Codex', px + 14, py + 28);
+  const unlocked = h.player.codexUnlocked ?? [];
+  ctx.font = '11px "Source Serif 4", Georgia, serif';
+  ctx.fillStyle = INK_MUTED;
+  ctx.fillText(`${unlocked.length} entries unlocked`, px + 14, py + 46);
+  let ey = py + 58;
+  const entryH = compact ? 72 : 86;
+  if (!unlocked.length) {
+    ctx.textAlign = 'center';
+    ctx.fillText('Hear Innkeeper rumors or inspect world relics.', px + pw / 2, ey + 24);
+    return;
+  }
+  for (const id of unlocked.slice(0, compact ? 4 : 6)) {
+    const entry = CODEX_ENTRIES[id];
+    if (!entry) continue;
+    ctx.strokeStyle = 'rgba(200, 155, 60, 0.45)';
+    ctx.strokeRect(px + 12, ey, pw - 24, entryH - 8);
+    ctx.fillStyle = INK;
+    ctx.font = 'bold 12px Cinzel, Georgia, serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(truncateText(ctx, entry.title, pw - 40), px + 20, ey + 18);
+    ctx.font = compact ? '10px "Source Serif 4", Georgia, serif' : '11px "Source Serif 4", Georgia, serif';
+    ctx.fillStyle = INK_MUTED;
+    const lines = wrapHudLines(ctx, entry.body, pw - 44, compact ? 2 : 3);
+    lines.forEach((ln, i) => ctx.fillText(ln, px + 20, ey + 36 + i * 14));
+    ey += entryH;
+    if (ey > py + ph - 12) break;
   }
 }
 
@@ -1318,8 +1493,7 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
     drawMenuButton(ctx, h, regions);
     drawVersionBadge(ctx, h);
     if (h.bobaBuff) {
-      const badge = versionBadgeRect(ctx, h);
-      drawHubBobaPill(ctx, h, pad, badge.y + badge.h + 4);
+      drawHubBobaPill(ctx, h, pad, hubBobaPillAnchorY(ctx, h));
     }
   }
 
@@ -1649,7 +1823,18 @@ export function drawQuestBoardTimber(
   ctx.font = landscape ? 'bold 17px Cinzel, Georgia, serif' : 'bold 20px Cinzel, Georgia, serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('QUEST BOARD', bx + 22, bandY + bandH / 2);
+  const region = regionById(h.player.activeRegionId ?? DEFAULT_REGION_ID);
+  const boardTitle = region ? `QUEST BOARD — ${region.name}` : 'QUEST BOARD';
+  ctx.fillText(truncateText(ctx, boardTitle, boardW - 140), bx + 22, bandY + bandH / 2);
+  if (region) {
+    ctx.font = '10px "Source Serif 4", Georgia, serif';
+    ctx.fillStyle = INK_MUTED;
+    ctx.textAlign = 'right';
+    ctx.fillText(`×${region.rewardMultiplier.toFixed(2)} rewards`, bx + boardW - 22, bandY + bandH / 2);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = INK;
+    ctx.font = landscape ? 'bold 17px Cinzel, Georgia, serif' : 'bold 20px Cinzel, Georgia, serif';
+  }
 
   const cards = h.quests.slice(0, 3);
   const cardTop = by + headerH;
@@ -1814,8 +1999,16 @@ export function drawCharacterPanel(
     ctx.stroke();
     ctx.fillStyle = PARCHMENT;
     ctx.font = landscape ? '10px "Source Serif 4", Georgia, serif' : '11px "Source Serif 4", Georgia, serif';
-    ctx.fillText(truncateText(ctx, m.name, panelW - 48), leftX + 38, rowY + 4);
+    const bind = h.player.mutationBindings?.[mid];
+    const suffix = bind === 'locked' ? ' ◆' : bind === 'semi' ? ' ~' : '';
+    ctx.fillText(truncateText(ctx, `${m.name}${suffix}`, panelW - 48), leftX + 38, rowY + 4);
   });
+  const semiNote = h.player.mutationIds.some((id) => h.player.mutationBindings?.[id] === 'semi');
+  if (semiNote && !landscape) {
+    ctx.fillStyle = 'rgba(244, 232, 206, 0.65)';
+    ctx.font = '9px "Source Serif 4", Georgia, serif';
+    ctx.fillText('~ semi-permanent · ◆ locked · visit Innkeeper healer', leftX + 16, mutStart + maxMutations * mutRow + 6);
+  }
 
   const magicPanelY = stackPanels ? magicY : innerY;
   const magicPanelH = stackPanels ? magicH : frameH;

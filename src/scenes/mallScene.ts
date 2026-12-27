@@ -70,6 +70,24 @@ export const MALL_INTERACTABLES: MallInteractable[] = [
   },
 ];
 
+export interface MallProp {
+  id: string;
+  pos: Vec2;
+  standPoint: Vec2;
+  radius: number;
+  label: string;
+}
+
+export const MALL_PROPS: MallProp[] = [
+  {
+    id: 'relic_trade_seal',
+    pos: { x: 22, y: 12.2 },
+    standPoint: { x: 22, y: 13.15 },
+    radius: 1.25,
+    label: 'Gilded Trade-Seal Obelisk',
+  },
+];
+
 export const MALL_NPC_SPOTS: {
   id: string;
   pos: Vec2;
@@ -138,6 +156,22 @@ export function clampMallCamera(cam: Vec2, viewW: number, viewH: number): Vec2 {
       ? (bg.minY + bg.maxY) / 2
       : Math.max(bg.minY + halfViewH, Math.min(bg.maxY - halfViewH, cam.y));
   return { x: cx, y: cy };
+}
+
+export function mallPropTapHit(world: Vec2): MallProp | undefined {
+  let best: MallProp | undefined;
+  let bestD = Infinity;
+  for (const p of MALL_PROPS) {
+    const d = Math.min(
+      Math.hypot(p.pos.x - world.x, p.pos.y - world.y),
+      Math.hypot(p.standPoint.x - world.x, p.standPoint.y - world.y),
+    );
+    if (d < p.radius + 0.5 && d < bestD) {
+      best = p;
+      bestD = d;
+    }
+  }
+  return best;
 }
 
 export function mallStationTapHit(world: Vec2): MallInteractable | undefined {

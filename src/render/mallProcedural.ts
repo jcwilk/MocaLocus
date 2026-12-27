@@ -56,6 +56,8 @@ export function drawProceduralMallHub(
   drawReturnArch(ctx, layout, t);
   drawBoutiqueWing(ctx, layout, t);
   drawExpeditionGate(ctx, layout, t);
+  drawCentralFountain(ctx, layout, t);
+  drawTradeSealObelisk(ctx, layout, t);
   drawGuardPosts(ctx, layout, t);
   drawArcadeLounge(ctx, layout, t);
   drawHangingPastelBanners(ctx, layout, t);
@@ -96,13 +98,23 @@ function drawBoutiqueWing(ctx: CanvasRenderingContext2D, layout: PaintedLayout, 
   const by = 10.8;
   hubContactShadowScreen(ctx, layout, bx, by + 0.4, 2.0, 0.45, 0.25);
 
+  for (const px of [bx - 1.0, bx + 3.2]) {
+    drawScreenIsoBox(ctx, layout, px, by - 0.4, 0.16, 0.16, 0.95, {
+      top: '#e8dcc8',
+      left: '#c8b8a0',
+      right: '#a89880',
+    });
+  }
+  fillWorldQuad(ctx, layout, bx - 1.1, by - 1.05, 4.6, 0.55, '#d8a8e8');
+  fillWorldQuad(ctx, layout, bx - 1.0, by - 0.98, 4.4, 0.1, '#f8f0ff');
+
   drawScreenIsoBox(ctx, layout, bx, by, 3.8, 2.2, 0.85, {
     top: '#f0e0f8',
     left: '#d0b8e8',
     right: '#b098d0',
   });
 
-  fillWorldQuad(ctx, layout, bx - 1.2, by - 0.35, 1.0, 1.1, 'rgba(200, 160, 255, 0.35)');
+  fillWorldQuad(ctx, layout, bx - 1.0, by + 0.15, 0.9, 0.85, '#e8c8f8');
 
   const shimmer = 0.45 + Math.sin(t * 5) * 0.12;
   for (let i = 0; i < 3; i++) {
@@ -193,6 +205,39 @@ function drawHangingPastelBanners(ctx: CanvasRenderingContext2D, layout: Painted
     ctx.closePath();
     ctx.fill();
   }
+}
+
+function drawCentralFountain(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
+  const cx = MALL_HALL.center.x;
+  const cy = 12.5;
+  hubContactShadowScreen(ctx, layout, cx, cy + 0.25, 1.6, 0.35, 0.24);
+  drawScreenIsoBox(ctx, layout, cx, cy, 2.4, 1.6, 0.38, {
+    top: '#e8e4dc',
+    left: '#c8c0b8',
+    right: '#a8a098',
+  });
+  const ripple = 0.45 + Math.sin(t * 3) * 0.12;
+  const pc = worldToPainted({ x: cx, y: cy - 0.05 }, layout);
+  const g = ctx.createRadialGradient(pc.x, pc.y, 2, pc.x, pc.y, 0.55 * layout.pixelsPerUnit);
+  g.addColorStop(0, `rgba(160, 230, 255, ${ripple})`);
+  g.addColorStop(1, 'rgba(80, 160, 220, 0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(pc.x, pc.y, 0.5 * layout.pixelsPerUnit, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawTradeSealObelisk(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
+  const x = 22;
+  const y = 12.1;
+  hubContactShadowScreen(ctx, layout, x, y + 0.2, 0.45, 0.14, 0.22);
+  drawScreenIsoBox(ctx, layout, x, y, 0.55, 0.45, 0.95, {
+    top: '#f0e8c8',
+    left: '#c8b888',
+    right: '#a89868',
+  });
+  const gleam = 0.55 + Math.sin(t * 5) * 0.2;
+  fillWorldQuad(ctx, layout, x - 0.12, y - 0.55, 0.24, 0.35, `rgba(255, 228, 160, ${gleam})`);
 }
 
 export function mallWorldHallBounds() {

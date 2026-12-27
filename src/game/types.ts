@@ -44,6 +44,8 @@ export interface Mutation {
   visualTag?: string;
 }
 
+export type MutationBinding = 'semi' | 'locked';
+
 export type ItemRarity = 'common' | 'uncommon' | 'rare' | 'epic';
 
 export interface ItemPart {
@@ -92,6 +94,12 @@ export interface Character {
   bobaBuff?: BobaBuffKind | null;
   /** Skip Apprentice gate for Portal Mall playtests (DR-165). */
   portalMallPass?: boolean;
+  /** Semi-permanent / locked chaos traits (DR-178). */
+  mutationBindings?: Record<string, MutationBinding>;
+  /** Lore Codex entry ids unlocked in play (DR-177). */
+  codexUnlocked?: string[];
+  /** Active walled region for quests & Wilds mood (DR-176). */
+  activeRegionId?: string;
 }
 
 export type FormationSlot = 'front' | 'flank' | 'back';
@@ -137,6 +145,8 @@ export interface GameSnapshot {
   explorationDone: boolean;
   wildsRunMode?: 'standard' | 'mall_expedition';
   rumorIndex?: number;
+  activeRegionId?: string;
+  codexUnlocked?: string[];
 }
 
 export interface Vec2 {

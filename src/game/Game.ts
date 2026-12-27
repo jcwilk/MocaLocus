@@ -39,9 +39,29 @@ import {
   MALL_HALL,
   MALL_INTERACTABLES,
   MALL_NPC_SPOTS,
+  mallPropTapHit,
   mallStationTapHit,
   moveMallWithSlide,
 } from '../scenes/mallScene.ts';
+import {
+  spawnWildsLoreSites,
+  wildsLoreTapHit,
+  type WildsLoreSite,
+} from '../scenes/wildsLoreSites.ts';
+import {
+  canAccessRegion,
+  DEFAULT_REGION_ID,
+  questsForRegion,
+  regionById,
+} from './regions.ts';
+import { CODEX_ENTRIES, RUMOR_CODEX_UNLOCK } from './codex.ts';
+import {
+  cleanseMutation,
+  lockInMutation,
+  markMutationSemi,
+  MUTATION_CLEANSE_FEE,
+  MUTATION_LOCK_IN_FEE,
+} from './mutationBindings.ts';
 import { mallWorldHallBounds } from '../render/mallProcedural.ts';
 import {
   addSocialProgress,
@@ -80,6 +100,7 @@ import {
 } from './runLoop.ts';
 import { getGameAssets, loadGameAssets, type GameAssets } from '../render/assets.ts';
 import {
+  drawCodexOverlay,
   drawCompanionInspectCard,
   drawConflictOverlay,
   drawCharacterPanel,
@@ -122,6 +143,8 @@ import {
   drawPortalParticles,
   drawProjectiles,
   drawChaosBeacon,
+  drawChaosShrineProp,
+  drawLoreMonolith,
   drawRelicPedestal,
   drawReturnPortalRing,
   drawSlashArcs,
@@ -203,7 +226,8 @@ type Overlay =
   | 'menu'
   | 'portal_travel'
   | 'innkeeper'
-  | 'mall_boutique';
+  | 'mall_boutique'
+  | 'codex';
 
 export class Game {
   canvas: HTMLCanvasElement;
@@ -298,6 +322,10 @@ export class Game {
   mallAmbushTelegraph = 0;
   mallAmbushSpawned = false;
   mallAmbushActive = false;
+  wildsLoreSites: WildsLoreSite[] = [];
+  wildsFocusKey: string | null = null;
+  codexToastTimer = 0;
+  codexToastText = '';
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -427,7 +455,17 @@ export class Game {
     if (this.scene === 'mall') {
       const world = this.screenToWorld(mx, my);
       this.addTapRipple(mx, my);
-      const station = mallStationTapHit(world) ?? mallInteractableAt(world, 0.35);
+      const prop = mallPropTapHit(world);
+      const station = prop ? undefined : mallStationTapHit(world) ?? mallInteractableAt(world, 0.35);
+      if (prop) {
+        const dist = Math.hypot(
+          prop.standPoint.x - this.mallPlayerPos.x,
+          prop.standPoint.y - this.mallPlayerPos.y,
+        );
+        if (dist < prop.radius + 0.15) this.inspectWorldRelic(prop.id, prop.label);
+        else this.queueWalkTo(prop.standPoint, () => this.inspectWorldRelic(prop.id, prop.label));
+        return;
+      }
       if (station) {
         const dist = Math.hypot(
           station.standPoint.x - this.mallPlayerPos.x,
@@ -444,6 +482,25 @@ export class Game {
     if (this.scene === 'wilds') {
       const layout = this.wildsLayout();
       const world = paintedToWorld(mx, my, layout);
+      const lore = wildsLoreTapHit(this.wildsLoreSites, world);
+      const focusKey = lore ? `lore:${lore.id}` : null;
+      if (focusKey && this.wildsFocusKey !== focusKey) {
+        this.wildsFocusKey = focusKey;
+        this.hint = `${lore!.label} — tap again to inspect`;
+        return;
+      }
+      if (lore) {
+        this.wildsFocusKey = null;
+        const party = this.getPartyCharacters();
+        const activeChar = party[this.activePartyIndex] ?? this.player;
+        const activeEnt = this.entities.find((e) => e.id === activeChar.id);
+        const pos = activeEnt?.pos ?? this.wildsPlayerPos;
+        const dist = Math.hypot(lore.standPoint.x - pos.x, lore.standPoint.y - pos.y);
+        if (dist < lore.radius + 0.2) this.inspectWildsLoreSite(lore);
+        else this.queueWalkTo(lore.standPoint, () => this.inspectWildsLoreSite(lore));
+        return;
+      }
+      this.wildsFocusKey = null;
       const enemies = this.entities.filter((e) => e.isEnemy && e.hp > 0);
       let enemyHit: (typeof enemies)[0] | undefined;
       for (const e of enemies) {
@@ -787,7 +844,43 @@ export class Game {
     if (id === 'boba_matcha') this.pickBobaBuff('matcha_flow');
     if (id === 'boba_mango') this.pickBobaBuff('mango_dash');
     if (id === 'innkeeper_rumor') {
+      const prev = this.rumorIndex;
       this.rumorIndex = (this.rumorIndex + 1) % INNKEEPER_RUMORS.length;
+      const codexId = RUMOR_CODEX_UNLOCK[prev] ?? RUMOR_CODEX_UNLOCK[this.rumorIndex] ?? null;
+      if (codexId) this.unlockCodexEntry(codexId);
+    }
+    if (id === 'open_codex' || id === 'menu_codex') {
+      this.overlay = 'codex';
+      return;
+    }
+    if (id.startsWith('region_select_')) {
+      const regionId = id.replace('region_select_', '');
+      if (canAccessRegion(this.player, regionId)) {
+        this.player.activeRegionId = regionId;
+        if (!this.quests.some((q) => q.active)) {
+          this.quests = questsForRegion(regionId);
+        }
+        this.hint = `Expedition region set: ${regionById(regionId)?.name ?? regionId}`;
+      }
+      return;
+    }
+    if (id.startsWith('mutation_cleanse_')) {
+      const mid = id.replace('mutation_cleanse_', '');
+      if (cleanseMutation(this.player, mid)) {
+        this.hint = `Cleansed ${MUTATIONS[mid]?.name ?? mid} for ${MUTATION_CLEANSE_FEE}g`;
+      } else {
+        this.hint = `Cannot cleanse — need ${MUTATION_CLEANSE_FEE}g and a semi-permanent trait`;
+      }
+      return;
+    }
+    if (id.startsWith('mutation_lock_')) {
+      const mid = id.replace('mutation_lock_', '');
+      if (lockInMutation(this.player, mid)) {
+        this.hint = `Locked in ${MUTATIONS[mid]?.name ?? mid} forever!`;
+      } else {
+        this.hint = `Cannot lock — need ${MUTATION_LOCK_IN_FEE}g and a semi-permanent trait`;
+      }
+      return;
     }
     if (id === 'buy_mall_pass' && this.player.gold >= PORTAL_MALL_PASS_COST) {
       this.player.gold -= PORTAL_MALL_PASS_COST;
@@ -829,8 +922,9 @@ export class Game {
         return;
       }
       this.player.gold -= offer.gold;
-      this.player.mutationIds = [...this.player.mutationIds, offer.mutationId].slice(0, 5);
-      this.hint = `Acquired ${offer.label} — mutation socketed for your next run`;
+      this.player.mutationIds = [...this.player.mutationIds, offer.mutationId].slice(0, 6);
+      markMutationSemi(this.player, offer.mutationId);
+      this.hint = `Acquired ${offer.label} — semi-permanent chaos trait`;
     }
   }
 
@@ -920,6 +1014,7 @@ export class Game {
           this.overlay === 'innkeeper' ||
           this.overlay === 'mall_boutique' ||
           this.overlay === 'portal_travel' ||
+          this.overlay === 'codex' ||
           this.overlay === 'menu';
         const interactive = this.uiRegions.filter((r) => {
           if (r.id === 'menu_backdrop') return false;
@@ -1001,35 +1096,8 @@ export class Game {
     this.companions = INN_NPCS.map((n) =>
       createNpcCompanion(n.id, n.name, n.species, this.player.level),
     );
-    this.quests = [
-      {
-        id: 'q_explore',
-        kind: 'exploration',
-        title: 'Explore the Wilds',
-        description: 'Reach the far landmark clearing beyond the portal mist.',
-        objective: 'Reach the marked place',
-        completed: false,
-        active: false,
-      },
-      {
-        id: 'q_conflict',
-        kind: 'personal_conflict',
-        title: 'The Stolen Recipe',
-        description: 'Settle a dispute between Ember and Boulder before knives fly.',
-        objective: 'Resolve peacefully or fight',
-        completed: false,
-        active: false,
-      },
-      {
-        id: 'q_scout',
-        kind: 'exploration',
-        title: 'Scout the Mistwood',
-        description: 'Map the shimmering groves for the Inn ledger.',
-        objective: 'Survey the wilds',
-        completed: false,
-        active: false,
-      },
-    ];
+    this.player.activeRegionId = DEFAULT_REGION_ID;
+    this.quests = questsForRegion(DEFAULT_REGION_ID);
     this.scene = 'inn';
     this.partyIds = [];
     this.innCompanionPos = {};
@@ -1070,13 +1138,66 @@ export class Game {
     this.scene = s.scene === 'wilds' || s.scene === 'mall' ? 'inn' : s.scene;
     this.wildsRunMode = s.wildsRunMode ?? 'standard';
     this.rumorIndex = s.rumorIndex ?? 0;
+    if (s.activeRegionId) this.player.activeRegionId = s.activeRegionId;
+    if (s.codexUnlocked?.length) this.player.codexUnlocked = [...s.codexUnlocked];
     if (this.player.portalMallPass === undefined) this.player.portalMallPass = false;
     if (this.player.bobaBuff === undefined) this.player.bobaBuff = null;
+    if (!this.player.codexUnlocked) this.player.codexUnlocked = [];
+    if (!this.player.mutationBindings) this.player.mutationBindings = {};
+    if (!this.player.activeRegionId) this.player.activeRegionId = DEFAULT_REGION_ID;
+    if (this.player.codexUnlocked.length === 0 && !this.quests.some((q) => q.id.includes('_outskirts_'))) {
+      const region = this.player.activeRegionId;
+      if (!this.quests.some((q) => q.id.startsWith(`q_${region}_`))) {
+        this.quests = questsForRegion(region);
+      }
+    }
+  }
+
+  unlockCodexEntry(entryId: string, toastLabel?: string): boolean {
+    if (!CODEX_ENTRIES[entryId]) return false;
+    if (!this.player.codexUnlocked) this.player.codexUnlocked = [];
+    if (this.player.codexUnlocked.includes(entryId)) return false;
+    this.player.codexUnlocked.push(entryId);
+    const title = CODEX_ENTRIES[entryId]!.title;
+    this.codexToastText = toastLabel ?? `Codex: ${title}`;
+    this.codexToastTimer = 3.2;
+    this.hint = this.codexToastText;
+    addSocialProgress(this.player, 3);
+    return true;
+  }
+
+  inspectWorldRelic(propId: string, label: string): void {
+    const codexMap: Record<string, string> = {
+      relic_war_banner: 'relic_war_banner',
+      relic_trade_seal: 'relic_trade_seal',
+    };
+    const lines = INN_PROP_LORE[propId] ?? [`${label} hums with storybook static.`];
+    const line = lines[Math.floor(Math.random() * lines.length)]!;
+    this.unlockCodexEntry(codexMap[propId] ?? propId, `Codex updated — ${label}`);
+    this.hint = line;
+  }
+
+  inspectWildsLoreSite(site: WildsLoreSite): void {
+    this.unlockCodexEntry(site.codexId, `Codex: ${site.label}`);
+    if (site.kind === 'chaos_shrine') {
+      const pool = Object.keys(MUTATIONS).filter((id) => !this.player.mutationIds.includes(id));
+      if (pool.length) {
+        const rng = mulberry32(this.wildsSeed ^ this.runTimer ^ 0x5e11e1);
+        const pick = pool[Math.floor(rng() * pool.length)]!;
+        this.player.mutationIds = [...this.player.mutationIds, pick].slice(0, 6);
+        markMutationSemi(this.player, pick);
+        this.hint = `Shrine surge! Semi-permanent ${MUTATIONS[pick]?.name ?? pick}`;
+      } else {
+        this.hint = 'Shrine flickers — you already overflow with chaos.';
+      }
+    } else {
+      this.hint = 'Monolith runes etch into memory — check your Codex.';
+    }
   }
 
   snapshot(): GameSnapshot {
     return {
-      version: 3,
+      version: 4,
       player: this.player,
       companions: this.companions,
       partyIds: this.partyIds,
@@ -1091,12 +1212,15 @@ export class Game {
       explorationDone: this.explorationDone,
       wildsRunMode: this.wildsRunMode,
       rumorIndex: this.rumorIndex,
+      activeRegionId: this.player.activeRegionId,
+      codexUnlocked: this.player.codexUnlocked,
     };
   }
 
   tick(dt: number): void {
     this.time += dt;
     if (this.saveToastTimer > 0) this.saveToastTimer = Math.max(0, this.saveToastTimer - dt);
+    if (this.codexToastTimer > 0) this.codexToastTimer = Math.max(0, this.codexToastTimer - dt);
     if (this.input.consumePress('f5')) {
       saveToSlot(0, this.snapshot());
       this.hint = 'Saved to Slot 1';
@@ -1358,12 +1482,18 @@ export class Game {
     if (!forceFirst && rng() > 0.48) return;
     this.mallAmbushActive = true;
     this.mallAmbushSpawned = true;
-    this.mallAmbushTelegraph = 2.0;
+    this.mallAmbushTelegraph = 3.2;
+    const dist = 2.15;
+    const angles = [-0.75, 0.35, 1.15];
     for (let i = 0; i < 3; i++) {
+      const a = angles[i] ?? i * 0.9;
       const ent = spawnEnemy(
         `ambush_${i}`,
         'Mall Raider',
-        { x: spawn.x + (i - 1) * 1.15, y: spawn.y - 2.9 },
+        {
+          x: spawn.x + Math.sin(a) * dist * 1.1,
+          y: spawn.y - Math.cos(a) * dist,
+        },
         false,
       );
       ent.aggro = false;
@@ -1390,6 +1520,10 @@ export class Game {
   }
 
   interactInnProp(propId: string, label: string): void {
+    if (propId === 'relic_war_banner') {
+      this.inspectWorldRelic(propId, label);
+      return;
+    }
     const lines = INN_PROP_LORE[propId] ?? [`${label} hums with cozy tavern energy.`];
     const line = lines[Math.floor(Math.random() * lines.length)]!;
     if (propId.startsWith('table') || propId === 'chair_w') {
@@ -1658,6 +1792,8 @@ export class Game {
       this.runNumber,
       spawn,
     );
+    this.wildsLoreSites = spawnWildsLoreSites(this.wildsMap, this.wildsSeed, spawn);
+    this.wildsFocusKey = null;
     for (const patrol of this.wildsPatrols) {
       const isObjective =
         patrol.clearingId === this.wildsMap.objectiveId &&
@@ -1715,7 +1851,8 @@ export class Game {
     const rng = mulberry32(this.wildsSeed ^ this.runLoot ^ this.runTimer);
     const pick = pool[Math.floor(rng() * pool.length)]!;
     this.player.mutationIds = [...this.player.mutationIds, pick];
-    this.hint = `Chaos mutation awakened: ${MUTATIONS[pick]?.name ?? pick}`;
+    markMutationSemi(this.player, pick);
+    this.hint = `Chaos mutation awakened: ${MUTATIONS[pick]?.name ?? pick} (semi-permanent)`;
   }
 
   checkObjectiveProgress(): void {
@@ -1761,10 +1898,12 @@ export class Game {
       this.runLoot,
       this.player.mutationIds,
       this.runStartMutations,
+      this.player.mutationBindings,
     );
     this.player.mutationIds = applyGhostResurrectionMutations(
       this.player.mutationIds,
       this.runStartMutations,
+      this.player.mutationBindings,
     );
     this.runLoot = 0;
     this.paused = true;
@@ -1817,10 +1956,13 @@ export class Game {
   }
 
   finalizeReturnToInn(): void {
-    const goldKept = goldFromRunLoot(this.runLoot);
+    const region = regionById(this.player.activeRegionId ?? DEFAULT_REGION_ID);
+    const lootMul = region?.rewardMultiplier ?? 1;
+    const goldKept = Math.round(goldFromRunLoot(this.runLoot) * lootMul);
     this.player.gold += goldKept;
     this.completedRuns += 1;
-    addSocialProgress(this.player, this.wildsRunMode === 'mall_expedition' ? 18 : 10);
+    const socialBase = this.wildsRunMode === 'mall_expedition' ? 18 : 10;
+    addSocialProgress(this.player, Math.round(socialBase * lootMul));
     this.player.bobaBuff = null;
     this.wildsRunMode = 'standard';
     this.mallAmbushTelegraph = 0;
@@ -2119,7 +2261,8 @@ export class Game {
         this.overlay === 'companion_inspect' ||
         this.overlay === 'species' ||
         this.overlay === 'ghost_dimension' ||
-        this.overlay === 'run_summary',
+        this.overlay === 'run_summary' ||
+        this.overlay === 'codex',
       dialogueAnchor:
         this.overlay === 'conflict' && this.scene === 'wilds'
           ? worldToPainted({ x: 14, y: 10 }, this.wildsLayout())
@@ -2737,7 +2880,11 @@ export class Game {
       return;
     }
     drawFullBleedEnv(ctx, assets.envWildsClearing, w, h, 0);
-    drawWildsAmbience(ctx, w, h, this.time);
+    const region = regionById(this.player.activeRegionId ?? DEFAULT_REGION_ID);
+    drawWildsAmbience(ctx, w, h, this.time, {
+      hue: region?.wildsHue,
+      strength: region?.wildsTintStrength,
+    });
     drawWildsSafeArrivalPad(
       ctx,
       this.wildsArrivalPos(),
@@ -2770,6 +2917,10 @@ export class Game {
     }
     if (this.wildsMap?.objectiveKind === 'relic' && !this.relicCollected) {
       drawRelicPedestal(ctx, objPos, wildsLayout, this.time, false);
+    }
+    for (const site of this.wildsLoreSites) {
+      if (site.kind === 'monolith') drawLoreMonolith(ctx, site.pos, wildsLayout, this.time);
+      else drawChaosShrineProp(ctx, site.pos, wildsLayout, this.time);
     }
     if (this.explorationDone) {
       drawReturnPortalRing(ctx, this.wildsArrivalPos(), wildsLayout, this.time);
@@ -2909,6 +3060,9 @@ export class Game {
     if (this.overlay === 'innkeeper') {
       const rumor = INNKEEPER_RUMORS[this.rumorIndex % INNKEEPER_RUMORS.length]!;
       drawInnkeeperOverlay(ctx, this.hudBase(), regions, rumor);
+    }
+    if (this.overlay === 'codex') {
+      drawCodexOverlay(ctx, this.hudBase(), regions);
     }
     if (this.overlay === 'mall_boutique') {
       drawMallBoutiqueOverlay(ctx, this.hudBase(), regions);

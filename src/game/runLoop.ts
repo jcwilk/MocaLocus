@@ -1,5 +1,6 @@
-import type { Character } from './types.ts';
+import type { Character, MutationBinding } from './types.ts';
 import { DEFAULT_STARTING_MUTATIONS } from './mutations.ts';
+import { runGrantedEphemeralMutations } from './mutationBindings.ts';
 import { nextWildsSeed } from '../scenes/wildsScene.ts';
 
 export interface RunLootLedger {
@@ -36,8 +37,13 @@ export function ghostDimensionLoss(
   runLoot: number,
   playerMutations: string[],
   runStartMutations: string[],
+  mutationBindings?: Record<string, MutationBinding>,
 ): GhostDimensionLoss {
-  const lost = runGrantedMutations(playerMutations, runStartMutations);
+  const lost = runGrantedEphemeralMutations(
+    playerMutations,
+    runStartMutations,
+    mutationBindings,
+  );
   const kept = playerMutations.filter((id) => !lost.includes(id));
   return {
     runLoot,
@@ -52,9 +58,12 @@ export function ghostDimensionLoss(
 export function applyGhostResurrectionMutations(
   playerMutations: string[],
   runStartMutations: string[],
+  mutationBindings?: Record<string, MutationBinding>,
 ): string[] {
-  const granted = new Set(runGrantedMutations(playerMutations, runStartMutations));
-  return playerMutations.filter((id) => !granted.has(id));
+  const lost = new Set(
+    runGrantedEphemeralMutations(playerMutations, runStartMutations, mutationBindings),
+  );
+  return playerMutations.filter((id) => !lost.has(id));
 }
 
 export function partyWiped(partyHp: number[]): boolean {
