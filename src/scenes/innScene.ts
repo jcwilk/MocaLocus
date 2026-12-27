@@ -183,11 +183,11 @@ export const INN_PROPS: InnProp[] = [
 ];
 
 export const INN_NPC_HOME: { id: string; pos: Vec2 }[] = [
-  { id: 'npc_ember', pos: { x: 20.5, y: 11.8 } },
-  { id: 'npc_boulder', pos: { x: 24, y: 13.8 } },
-  { id: 'npc_fenn', pos: { x: 30.5, y: 11 } },
-  { id: 'npc_prism', pos: { x: 17.5, y: 14.2 } },
-  { id: 'npc_granite', pos: { x: 26.5, y: 10.5 } },
+  { id: 'npc_ember', pos: { x: 18.8, y: 12.2 } },
+  { id: 'npc_boulder', pos: { x: 26.2, y: 14.6 } },
+  { id: 'npc_fenn', pos: { x: 31.2, y: 12.4 } },
+  { id: 'npc_prism', pos: { x: 15.8, y: 16.4 } },
+  { id: 'npc_granite', pos: { x: 28.2, y: 10.8 } },
 ];
 
 export const INN_AMBIENT_NPCS: {
@@ -197,10 +197,10 @@ export const INN_AMBIENT_NPCS: {
   species: import('../game/types.ts').SpeciesId;
 }[] = [
   { id: 'ambient_keeper', pos: { x: 10.2, y: 10.2 }, role: 'innkeeper', species: 'rainbow_goblin' },
-  { id: 'ambient_patron', pos: { x: 13.2, y: 9.6 }, role: 'patron', species: 'hibi' },
-  { id: 'ambient_dancer', pos: { x: 32.8, y: 10.6 }, role: 'dancer', species: 'elemental_elf' },
-  { id: 'ambient_spectator', pos: { x: 11.5, y: 15.4 }, role: 'spectator', species: 'material_gnome' },
-  { id: 'ambient_merchant', pos: { x: 21.5, y: 15.1 }, role: 'merchant', species: 'goli' },
+  { id: 'ambient_patron', pos: { x: 14.8, y: 11.2 }, role: 'patron', species: 'hibi' },
+  { id: 'ambient_dancer', pos: { x: 32.2, y: 11.8 }, role: 'dancer', species: 'elemental_elf' },
+  { id: 'ambient_spectator', pos: { x: 11.8, y: 16.1 }, role: 'spectator', species: 'material_gnome' },
+  { id: 'ambient_merchant', pos: { x: 24.5, y: 15.8 }, role: 'merchant', species: 'goli' },
 ];
 
 export const INN_WANDERERS: { id: string; species: import('../game/types.ts').SpeciesId }[] = [

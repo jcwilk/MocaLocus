@@ -231,7 +231,7 @@ export class Game {
   runSummaryXp = 0;
 
   innPlayerPos = { x: 20.5, y: 13.4 };
-  innCam = { ...INN_HALL.danceCenter };
+  innCam = { x: 21, y: 10.5 };
   uiRegions: UiRegion[] = [];
   socketSelectedPart: number | null = null;
   socketSelectedGem: number | null = null;
@@ -362,7 +362,7 @@ export class Game {
       const npcMap = new Map(INN_NPCS.map((n) => [n.id, this.innNpcWorldPos(n.id)]));
       const prop = innPropTapHit(world);
       const station = prop ? undefined : innStationTapHit(world) ?? innInteractableAt(world, 0.35);
-      const npcId = station || prop ? null : innNpcAt(world, npcMap);
+      const npcId = station || prop ? null : innNpcAt(world, npcMap, 0.55);
       const focusKey = station
         ? `zone:${station.zone}`
         : prop
@@ -370,17 +370,22 @@ export class Game {
           : npcId
             ? `npc:${npcId}`
             : null;
-      if (focusKey && this.innFocusKey !== focusKey) {
+      const mouseClick = this.input.lastPointerType === 'mouse';
+      if (
+        focusKey &&
+        this.innFocusKey !== focusKey &&
+        !(prop && mouseClick)
+      ) {
         this.innFocusKey = focusKey;
         const label = npcId
           ? (this.companions.find((c) => c.id === npcId)?.name ?? 'Companion')
           : prop
             ? `${prop.label} — sit or inspect`
             : (station?.action ?? station?.label ?? '');
-        this.hint = `${label} — tap again to go`;
-        return;
+        this.hint = mouseClick && prop ? `${label}` : `${label} — tap again to go`;
+        if (!(mouseClick && prop)) return;
       }
-      if (npcId) {
+      if (npcId && !prop) {
         this.innFocusKey = null;
         this.queueWalkTo(this.innNpcWorldPos(npcId), () => {
           this.recruitInspectId = npcId;
@@ -911,7 +916,18 @@ export class Game {
         }
       }
       if (!consumed) {
-        const interactive = this.uiRegions.filter((r) => r.id !== 'menu_backdrop');
+        const modalBlocksParty =
+          this.overlay === 'innkeeper' ||
+          this.overlay === 'mall_boutique' ||
+          this.overlay === 'portal_travel' ||
+          this.overlay === 'menu';
+        const interactive = this.uiRegions.filter((r) => {
+          if (r.id === 'menu_backdrop') return false;
+          if (modalBlocksParty && r.id.startsWith('party_member_')) return false;
+          if (modalBlocksParty && (r.id.startsWith('hub_emote_') || r.id === 'open_party_roster'))
+            return false;
+          return true;
+        });
         for (const r of interactive) {
           if (pointInRegion(mx, my, r)) {
             this.handleUiAction(r.id);
@@ -1238,10 +1254,17 @@ export class Game {
     ) {
       const world = this.screenToWorld(this.input.mouseX, this.input.mouseY);
       const npcMap = new Map(INN_NPCS.map((n) => [n.id, this.innNpcWorldPos(n.id)]));
-      const hoverZone = innStationTapHit(world) ?? innInteractableAt(world, 0.45);
-      const hoverNpc = hoverZone ? null : innNpcAt(world, npcMap, 0.85);
-      if (hoverZone || hoverNpc) {
-        const key = hoverZone ? `zone:${hoverZone.zone}` : `npc:${hoverNpc}`;
+      const hoverProp = innPropTapHit(world);
+      const hoverZone = hoverProp
+        ? null
+        : innStationTapHit(world) ?? innInteractableAt(world, 0.45);
+      const hoverNpc = hoverProp || hoverZone ? null : innNpcAt(world, npcMap, 0.65);
+      if (hoverProp || hoverZone || hoverNpc) {
+        const key = hoverProp
+          ? `prop:${hoverProp.id}`
+          : hoverZone
+            ? `zone:${hoverZone.zone}`
+            : `npc:${hoverNpc}`;
         if (this.innFocusKey !== key) this.innFocusKey = key;
       } else if (!this.input.mouseDown) {
         this.innFocusKey = null;
@@ -2945,7 +2968,7 @@ export class Game {
     ];
     this.scene = 'inn';
     this.innPlayerPos = { x: 20.5, y: 13.4 };
-    this.innCam = { x: 19.2, y: 11.4 };
+    this.innCam = { x: 21, y: 10.5 };
     this.walkTarget = null;
     this.walkOnArrive = null;
     this.overlay = null;

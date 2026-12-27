@@ -26,6 +26,7 @@ import type { Gem, ItemPart, MagicItem } from '../game/types.ts';
 import {
   drawClickableButton,
   drawDisabledButton,
+  MIN_TOUCH_TARGET,
   touchHitRegion,
   type UiRegion,
 } from '../game/uiRegions.ts';
@@ -567,8 +568,16 @@ function drawPausedQueueBanner(
   ctx.textBaseline = 'middle';
   ctx.fillText(truncateText(ctx, qLabel, queueW - 24), queueX + queueW / 2, y + queueH / 2);
   const touchH = Math.max(queueH, 44);
-  const touchY = y + queueH - touchH;
-  regions.push(touchHitRegion('combat_queue_action', queueX, touchY, queueW, touchH));
+  const touchW = Math.min(Math.max(queueW, MIN_TOUCH_TARGET), h.width - 24);
+  const touchX = Math.max(12, Math.min(queueX, h.width - 12 - touchW));
+  const touchY = Math.min(y, h.height - touchH - 8);
+  regions.push({
+    id: 'combat_queue_action',
+    x: touchX,
+    y: touchY,
+    w: touchW,
+    h: touchH,
+  });
   return queueH;
 }
 
@@ -702,9 +711,16 @@ export function drawHubPartyBar(
     ctx.fillText(`${hp}/${mhp}`, slotRight, barTop + (compactSlot ? 5 : 6));
     ctx.fillText(`${mana}/${mmana}`, slotRight, barTop + (compactSlot ? 13 : 19));
     ctx.textAlign = 'left';
-    regions.push(
-      touchHitRegion(`party_member_${c.id}`, slotX, rowTop, slotW - 4, slotH - 2),
-    );
+    const hitPad = landscapeCompact ? 3 : 0;
+    const hitW = Math.max(36, slotW - 8 - hitPad * 2);
+    const hitH = Math.max(36, slotH - 6 - hitPad * 2);
+    regions.push({
+      id: `party_member_${c.id}`,
+      x: slotX + (slotW - hitW) / 2,
+      y: rowTop + (slotH - hitH) / 2,
+      w: hitW,
+      h: hitH,
+    });
   });
 
   const pauseTouchH = 44;
@@ -973,15 +989,22 @@ export function drawInnkeeperOverlay(
   rumorLine: string,
 ): void {
   const w = h.width;
+  const viewH = h.height;
   const partyTop = hubPartyBarTop(h, h.party.length + 1);
-  regions.push({ id: 'menu_backdrop', x: 0, y: 0, w, h: partyTop });
-  ctx.fillStyle = 'rgba(12, 8, 16, 0.5)';
-  ctx.fillRect(0, 0, w, partyTop);
-  const pw = Math.min(480, w - 24);
-  const rowH = 42;
-  const ph = Math.min(12 + 44 + 70 + 28 + rowH * 5 + 16, partyTop - 16);
+  const compactModal = viewH <= 420;
+  regions.push({ id: 'menu_backdrop', x: 0, y: 0, w, h: viewH });
+  ctx.fillStyle = 'rgba(12, 8, 16, 0.52)';
+  ctx.fillRect(0, 0, w, viewH);
+  const pw = Math.min(compactModal ? w - 16 : 480, w - 24);
+  const btnH = compactModal ? 36 : 40;
+  const rowStep = compactModal ? 42 : 48;
+  const gridRows = compactModal ? 3 : 5;
+  const ph = Math.min(
+    12 + 44 + (compactModal ? 58 : 70) + 28 + (compactModal ? gridRows * rowStep : rowStep * 5) + 12,
+    partyTop - 12,
+  );
   const px = (w - pw) / 2;
-  const py = Math.max(8, Math.min(16, partyTop - ph - 8));
+  const py = Math.max(6, Math.min(12, partyTop - ph - 6));
   drawParchmentPanel(ctx, px, py, pw, ph);
   const closeW = 88;
   const closeH = 40;
@@ -998,25 +1021,57 @@ export function drawInnkeeperOverlay(
   ctx.fillStyle = INK_MUTED;
   ctx.textAlign = 'center';
   const lines = rumorLine.match(/.{1,50}(\s|$)/g) ?? [rumorLine];
-  lines.slice(0, 3).forEach((ln, i) => ctx.fillText(ln.trim(), px + pw / 2, py + 58 + i * 17));
-  let by = py + 122;
+  lines.slice(0, compactModal ? 2 : 3).forEach((ln, i) =>
+    ctx.fillText(ln.trim(), px + pw / 2, py + 58 + i * 17),
+  );
+  let by = py + (compactModal ? 108 : 122);
   ctx.fillStyle = INK;
   ctx.font = 'bold 11px Cinzel, Georgia, serif';
   ctx.fillText('Boba Buff (next expedition)', px + pw / 2, by);
-  by += 14;
-  drawClickableButton(ctx, px + 16, by, pw - 32, rowH - 4, 'Taro Shield +25 HP', 'boba_taro', 'gold', regions);
-  by += rowH;
-  drawClickableButton(ctx, px + 16, by, pw - 32, rowH - 4, 'Matcha Flow +Mana Regen', 'boba_matcha', 'dark', regions);
-  by += rowH;
-  drawClickableButton(ctx, px + 16, by, pw - 32, rowH - 4, 'Mango Dash +Move Speed', 'boba_mango', 'dark', regions);
-  by += rowH;
-  drawClickableButton(ctx, px + 16, by, pw - 32, rowH - 4, 'Next rumor', 'innkeeper_rumor', 'dark', regions);
-  by += rowH;
+  by += compactModal ? 12 : 14;
   const passLabel =
     h.width < 520
       ? `Mall Pass (${PORTAL_MALL_PASS_COST}g)`
       : `Portal Mall Pass (${PORTAL_MALL_PASS_COST}g)`;
-  drawClickableButton(ctx, px + 16, by, pw - 32, rowH - 4, passLabel, 'buy_mall_pass', 'gold', regions);
+  const innerX = px + 16;
+  const innerW = pw - 32;
+  const colGap = 8;
+  const colW = (innerW - colGap) / 2;
+  if (compactModal) {
+    const labels: { text: string; id: string; style: 'gold' | 'dark' }[] = [
+      { text: 'Taro Shield +25 HP', id: 'boba_taro', style: 'gold' },
+      { text: 'Matcha Flow +Mana', id: 'boba_matcha', style: 'dark' },
+      { text: 'Mango Dash +Speed', id: 'boba_mango', style: 'dark' },
+      { text: 'Next rumor', id: 'innkeeper_rumor', style: 'dark' },
+    ];
+    for (let i = 0; i < labels.length; i++) {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const btn = labels[i]!;
+      drawClickableButton(
+        ctx,
+        innerX + col * (colW + colGap),
+        by + row * rowStep,
+        colW,
+        btnH,
+        btn.text,
+        btn.id,
+        btn.style,
+        regions,
+      );
+    }
+    drawClickableButton(ctx, innerX, by + 2 * rowStep, innerW, btnH, passLabel, 'buy_mall_pass', 'gold', regions);
+  } else {
+    drawClickableButton(ctx, innerX, by, innerW, btnH, 'Taro Shield +25 HP', 'boba_taro', 'gold', regions);
+    by += rowStep;
+    drawClickableButton(ctx, innerX, by, innerW, btnH, 'Matcha Flow +Mana Regen', 'boba_matcha', 'dark', regions);
+    by += rowStep;
+    drawClickableButton(ctx, innerX, by, innerW, btnH, 'Mango Dash +Move Speed', 'boba_mango', 'dark', regions);
+    by += rowStep;
+    drawClickableButton(ctx, innerX, by, innerW, btnH, 'Next rumor', 'innkeeper_rumor', 'dark', regions);
+    by += rowStep;
+    drawClickableButton(ctx, innerX, by, innerW, btnH, passLabel, 'buy_mall_pass', 'gold', regions);
+  }
 }
 
 export function drawMallBoutiqueOverlay(
@@ -1025,13 +1080,21 @@ export function drawMallBoutiqueOverlay(
   regions: UiRegion[],
 ): void {
   const w = h.width;
+  const viewH = h.height;
   const partyTop = hubPartyBarTop(h, h.party.length + 1);
-  regions.push({ id: 'menu_backdrop', x: 0, y: 0, w, h: partyTop });
-  ctx.fillStyle = 'rgba(12, 8, 16, 0.5)';
-  ctx.fillRect(0, 0, w, partyTop);
-  const pw = Math.min(500, w - 20);
-  const rowH = 40;
-  const ph = Math.min(12 + 44 + 52 + BOUTIQUE_PART_OFFERS.length * rowH + BOUTIQUE_CHAOS_OFFERS.length * rowH + rowH * 2 + 20, partyTop - 12);
+  const compactModal = viewH <= 420;
+  regions.push({ id: 'menu_backdrop', x: 0, y: 0, w, h: viewH });
+  ctx.fillStyle = 'rgba(12, 8, 16, 0.52)';
+  ctx.fillRect(0, 0, w, viewH);
+  const pw = Math.min(compactModal ? w - 16 : 500, w - 20);
+  const btnH = compactModal ? 36 : 40;
+  const rowStep = compactModal ? 42 : 48;
+  const offerCount =
+    BOUTIQUE_PART_OFFERS.length + BOUTIQUE_CHAOS_OFFERS.length + 2;
+  const ph = Math.min(
+    12 + 44 + 52 + offerCount * rowStep + 12,
+    partyTop - 12,
+  );
   const px = (w - pw) / 2;
   const py = Math.max(6, Math.min(10, partyTop - ph - 6));
   drawParchmentPanel(ctx, px, py, pw, ph);
@@ -1049,44 +1112,87 @@ export function drawMallBoutiqueOverlay(
   ctx.textAlign = 'center';
   ctx.fillText('Socket parts & chaos trinkets — gold prices', px + pw / 2, py + 52);
   let by = py + 64;
-  for (const offer of BOUTIQUE_PART_OFFERS) {
-    const label = `${offer.part.name} (${offer.gold}g)`;
+  const innerX = px + 14;
+  const innerW = pw - 28;
+  const colGap = 8;
+  const colW = (innerW - colGap) / 2;
+  const allOffers = [
+    ...BOUTIQUE_PART_OFFERS.map((offer) => ({
+      label: `${offer.part.name} (${offer.gold}g)`,
+      id: `buy_boutique_part_${offer.part.id}`,
+      style: 'gold' as const,
+    })),
+    ...BOUTIQUE_CHAOS_OFFERS.map((offer) => ({
+      label: `${offer.label} (${offer.gold}g)`,
+      id: `buy_boutique_chaos_${offer.id}`,
+      style: 'dark' as const,
+    })),
+  ];
+  if (compactModal) {
+    for (let i = 0; i < allOffers.length; i++) {
+      const offer = allOffers[i]!;
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      drawClickableButton(
+        ctx,
+        innerX + col * (colW + colGap),
+        by + row * rowStep,
+        colW,
+        btnH,
+        truncateText(ctx, offer.label, colW - 12),
+        offer.id,
+        offer.style,
+        regions,
+      );
+    }
+    const footerRow = Math.ceil(allOffers.length / 2);
+    by += footerRow * rowStep;
     drawClickableButton(
       ctx,
-      px + 14,
+      innerX,
       by,
-      pw - 28,
-      rowH - 4,
-      truncateText(ctx, label, pw - 40),
-      `buy_boutique_part_${offer.part.id}`,
+      colW,
+      btnH,
+      'Socket bench',
+      'open_socket_swapper',
       'gold',
       regions,
     );
-    by += rowH;
-  }
-  for (const offer of BOUTIQUE_CHAOS_OFFERS) {
-    const label = `${offer.label} (${offer.gold}g)`;
     drawClickableButton(
       ctx,
-      px + 14,
+      innerX + colW + colGap,
       by,
-      pw - 28,
-      rowH - 4,
-      truncateText(ctx, label, pw - 44),
-      `buy_boutique_chaos_${offer.id}`,
+      colW,
+      btnH,
+      'Return Inn',
+      'mall_return_inn',
       'dark',
       regions,
     );
-    by += rowH;
+    return;
   }
-  drawClickableButton(ctx, px + 14, by, pw - 28, rowH - 2, 'Open socket bench', 'open_socket_swapper', 'gold', regions);
-  by += rowH;
+  for (const offer of allOffers) {
+    drawClickableButton(
+      ctx,
+      innerX,
+      by,
+      innerW,
+      btnH,
+      truncateText(ctx, offer.label, innerW - 12),
+      offer.id,
+      offer.style,
+      regions,
+    );
+    by += rowStep;
+  }
+  drawClickableButton(ctx, innerX, by, innerW, btnH, 'Open socket bench', 'open_socket_swapper', 'gold', regions);
+  by += rowStep;
   drawClickableButton(
     ctx,
-    px + 14,
+    innerX,
     by,
-    pw - 28,
-    rowH - 2,
+    innerW,
+    btnH,
     'Start Mall expedition',
     'mall_start_expedition',
     'dark',
@@ -1330,9 +1436,20 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
         regions,
       );
       if (h.paused) {
-        const qW = Math.min(h.width - pad * 2, 420);
-        const qX = (h.width - qW) / 2;
-        drawPausedQueueBanner(ctx, h, qX, objectiveBottom + 6, qW, regions);
+        const qW = Math.min(Math.min(200, actionW), h.width - pad * 2);
+        const qY =
+          h.height <= 420
+            ? Math.max(pad + ribbonH + 4, pauseY - QUEUE_H - STACK_GAP)
+            : objectiveBottom + 6;
+        const qX = h.height <= 420 ? pauseX : (h.width - Math.min(h.width - pad * 2, 420)) / 2;
+        drawPausedQueueBanner(
+          ctx,
+          h,
+          qX,
+          qY,
+          h.height <= 420 ? qW : Math.min(h.width - pad * 2, 420),
+          regions,
+        );
       }
       void partyLayout;
     } else {

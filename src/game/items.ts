@@ -42,8 +42,8 @@ export const BOUTIQUE_CHAOS_OFFERS: {
   mutationId: string;
   gold: number;
 }[] = [
-  { id: 'mall_chaos_sip', label: 'Chaos Boba Flask (Spark Touched)', mutationId: 'fire_touched', gold: 140 },
-  { id: 'mall_chaos_veil', label: 'Void Veil Trinket (Crystal Arm)', mutationId: 'crystal_arm', gold: 175 },
+  { id: 'mall_chaos_sip', label: 'Chaos Boba Flask (Storm Sight)', mutationId: 'storm_sight', gold: 140 },
+  { id: 'mall_chaos_veil', label: 'Bubble Veil Trinket', mutationId: 'bubble_veil', gold: 175 },
 ];
 
 export const GEM_POOL: Gem[] = [

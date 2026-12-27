@@ -42,7 +42,7 @@ export function drawProceduralInnHub(
   const wh = hall.height - 0.9;
 
   drawNorthWall(ctx, layout, wx, wy, ww, t);
-  drawCornerWalls(ctx, layout, wx, wy, ww, wh);
+  drawCornerWalls(ctx, layout, wx, wy, ww, wh, t);
   drawSideWalls(ctx, layout, wx, wy, ww, wh);
   drawWarmPlankFloorScreen(ctx, layout, wx + 0.35, wy + 1.05, ww - 0.7, wh - 1.15);
 
@@ -108,15 +108,36 @@ function drawCornerWalls(
   wy: number,
   ww: number,
   wh: number,
+  t: number,
 ): void {
-  fillWorldRect(ctx, layout, wx - 0.3, wy + 0.2, 2.4, wh - 0.4, 'rgba(232, 218, 188, 0.92)');
-  fillWorldRect(ctx, layout, wx + ww - 2.1, wy + 0.2, 2.4, wh - 0.4, 'rgba(232, 218, 188, 0.92)');
-  for (let i = 0; i < 5; i++) {
-    fillWorldRect(ctx, layout, wx - 0.15, wy + 1.2 + i * 2.8, 0.18, 1.6, TIMBER_DARK);
-    fillWorldRect(ctx, layout, wx + ww - 1.85, wy + 1.2 + i * 2.8, 0.18, 1.6, TIMBER_DARK);
+  const segH = Math.min(wh * 0.62, 7.2);
+  for (const seg of [
+    { x: wx + 0.35, w: 2.35 },
+    { x: wx + ww - 2.7, w: 2.35 },
+  ]) {
+    fillWorldRect(ctx, layout, seg.x, wy + 0.15, seg.w, segH, CREAM);
+    fillWorldRect(ctx, layout, seg.x, wy + segH - 0.48, seg.w, 0.42, WAINSCOT);
+    fillWorldRect(ctx, layout, seg.x + 0.18, wy + 0.1, 0.2, segH + 0.25, TIMBER_DARK);
+    fillWorldRect(ctx, layout, seg.x + seg.w - 0.38, wy + 0.1, 0.2, segH + 0.25, TIMBER_DARK);
+    const winX = seg.x + seg.w * 0.32;
+    fillWorldRect(ctx, layout, winX, wy + 0.55, 1.15, 2.35, 'rgba(170, 215, 255, 0.62)');
+    const glow = 0.48 + Math.sin(t * 2.1 + seg.x) * 0.12;
+    fillWorldRect(ctx, layout, winX + 0.08, wy + 0.62, 0.98, 2.15, `rgba(255, 225, 150, ${glow})`);
+    drawSoftLightShaftScreen(
+      ctx,
+      layout,
+      winX + 0.55,
+      wy + 0.65,
+      winX + 1.4,
+      wy + segH - 0.2,
+      0.16 + Math.sin(t + seg.x) * 0.04,
+    );
   }
-  for (let bx = 0; bx < 4; bx++) {
-    fillWorldRect(ctx, layout, wx + 3 + bx * 5.5, wy + 0.85, 0.14, 0.32, TIMBER);
+  fillWorldRect(ctx, layout, wx - 0.15, wy + 0.35, 0.85, wh - 0.5, 'rgba(210, 192, 162, 0.75)');
+  fillWorldRect(ctx, layout, wx + ww - 0.7, wy + 0.35, 0.85, wh - 0.5, 'rgba(210, 192, 162, 0.75)');
+  for (let i = 0; i < 4; i++) {
+    fillWorldRect(ctx, layout, wx + 0.05, wy + 1.4 + i * 2.9, 0.16, 1.55, TIMBER_DARK);
+    fillWorldRect(ctx, layout, wx + ww - 0.58, wy + 1.4 + i * 2.9, 0.16, 1.55, TIMBER_DARK);
   }
 }
 
@@ -149,9 +170,9 @@ function drawSideWalls(
 function drawBobaBanners(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
   const colors = ['#f4a8c8', '#98e4c8', '#ffd87a', '#c8b0ff', '#ffb0a0'];
   const spots = [
-    { x: 14.5, y: 6.0 },
-    { x: 22, y: 5.75 },
-    { x: 29.5, y: 6.0 },
+    { x: 17.8, y: 7.1 },
+    { x: 22, y: 6.85 },
+    { x: 26.2, y: 7.1 },
   ];
   spots.forEach((b, i) => {
     const sway = Math.sin(t * 2.2 + i) * 0.06;
@@ -339,10 +360,20 @@ function drawCenterHearth(ctx: CanvasRenderingContext2D, layout: PaintedLayout, 
   const hy = INN_HALL.hearthCenter.y;
   hubContactShadowScreen(ctx, layout, hx, hy + 0.35, 1.6, 0.4, 0.28);
 
-  drawScreenIsoBox(ctx, layout, hx, hy + 0.15, 2.8, 1.6, 0.42, {
-    top: '#a89888',
-    left: '#787068',
-    right: '#585048',
+  drawScreenIsoBox(ctx, layout, hx - 0.15, hy + 0.12, 3.0, 1.75, 0.52, {
+    top: '#b0a090',
+    left: '#807870',
+    right: '#605850',
+  });
+  drawScreenIsoBox(ctx, layout, hx - 0.95, hy + 0.55, 0.35, 0.32, 0.38, {
+    top: TIMBER,
+    left: TIMBER_DARK,
+    right: '#4a3020',
+  });
+  drawScreenIsoBox(ctx, layout, hx + 0.95, hy + 0.55, 0.35, 0.32, 0.38, {
+    top: TIMBER,
+    left: TIMBER_DARK,
+    right: '#4a3020',
   });
 
   const fire = 0.72 + Math.sin(t * 9) * 0.2;
@@ -416,24 +447,42 @@ function drawTavernTables(ctx: CanvasRenderingContext2D, layout: PaintedLayout, 
     { x: 23.8, y: 13.4 },
     { x: 19.1, y: 12.5 },
   ];
+  const ppu = layout.pixelsPerUnit;
   for (const s of spots) {
-    hubContactShadowScreen(ctx, layout, s.x, s.y + 0.15, 0.45, 0.14, 0.24);
-    drawScreenIsoBox(ctx, layout, s.x, s.y, 0.95, 0.65, 0.38, {
-      top: '#c49a6c',
-      left: '#8b5a3c',
-      right: '#6b4428',
-    });
-    drawScreenIsoBox(ctx, layout, s.x - 0.35, s.y + 0.35, 0.22, 0.22, 0.3, {
-      top: TIMBER,
-      left: TIMBER_DARK,
-      right: '#4a3020',
-    });
-    if (Math.sin(t * 2 + s.x) > 0.3) {
-      const cup = worldToPainted({ x: s.x + 0.15, y: s.y - 0.22 }, layout);
-      ctx.fillStyle = '#f4c8d8';
-      ctx.beginPath();
-      ctx.arc(cup.x, cup.y, 0.09 * layout.pixelsPerUnit, 0, Math.PI * 2);
-      ctx.fill();
+    hubContactShadowScreen(ctx, layout, s.x, s.y + 0.2, 0.5, 0.16, 0.26);
+    for (const leg of [
+      { dx: -0.34, dy: 0.22 },
+      { dx: 0.34, dy: 0.22 },
+      { dx: -0.34, dy: -0.18 },
+      { dx: 0.34, dy: -0.18 },
+    ]) {
+      drawScreenIsoBox(ctx, layout, s.x + leg.dx, s.y + leg.dy, 0.16, 0.16, 0.32, {
+        top: TIMBER,
+        left: TIMBER_DARK,
+        right: '#4a3020',
+      });
     }
+    drawScreenIsoBox(ctx, layout, s.x, s.y, 1.05, 0.72, 0.44, {
+      top: '#d4a878',
+      left: '#9a6a48',
+      right: '#7a5238',
+    });
+    const mug = worldToPainted({ x: s.x - 0.18, y: s.y - 0.28 }, layout);
+    ctx.fillStyle = '#f4a8c8';
+    ctx.beginPath();
+    ctx.arc(mug.x, mug.y, 0.1 * ppu, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const candleOn = Math.sin(t * 2.2) > -0.2;
+  if (candleOn) {
+    const c = worldToPainted({ x: 20.2 + 0.22, y: 13.2 - 0.26 }, layout);
+    ctx.fillStyle = '#fff2d0';
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, 0.06 * ppu, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 180, 90, 0.45)';
+    ctx.beginPath();
+    ctx.arc(c.x, c.y - 0.08 * ppu, 0.12 * ppu, 0, Math.PI * 2);
+    ctx.fill();
   }
 }

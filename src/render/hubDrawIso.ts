@@ -70,9 +70,9 @@ export function drawWarmPlankFloorScreen(
   const tl = corners[0]!;
   const br = corners[2]!;
   const base = ctx.createLinearGradient(tl.x, tl.y, br.x, br.y);
-  base.addColorStop(0, '#efe6d4');
-  base.addColorStop(0.5, '#e8dcc8');
-  base.addColorStop(1, '#e2d4bc');
+  base.addColorStop(0, '#d4a86a');
+  base.addColorStop(0.45, '#c9975b');
+  base.addColorStop(1, '#b88346');
   ctx.fillStyle = base;
   ctx.beginPath();
   ctx.moveTo(corners[0]!.x, corners[0]!.y);
@@ -80,21 +80,26 @@ export function drawWarmPlankFloorScreen(
   ctx.closePath();
   ctx.fill();
 
-  ctx.strokeStyle = 'rgba(180, 150, 110, 0.14)';
-  ctx.lineWidth = 1;
   const ppu = layout.pixelsPerUnit;
-  for (let row = 0; row < Math.ceil(wh / 0.55); row++) {
-    const gy = wy + row * 0.55;
-    const a = worldToPainted({ x: wx, y: gy }, layout);
-    const b = worldToPainted({ x: wx + ww, y: gy }, layout);
+  const plankH = 0.52;
+  for (let row = 0; row < Math.ceil(wh / plankH); row++) {
+    const gy = wy + row * plankH;
+    const tone = row % 2 === 0 ? '#c9975b' : '#b88346';
+    fillWorldPlankBand(ctx, layout, wx, gy, ww, plankH, tone);
+    const seamA = worldToPainted({ x: wx, y: gy }, layout);
+    const seamB = worldToPainted({ x: wx + ww, y: gy }, layout);
+    ctx.strokeStyle = '#7a4f25';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
+    ctx.moveTo(seamA.x, seamA.y);
+    ctx.lineTo(seamB.x, seamB.y);
     ctx.stroke();
-    const offset = row % 2 === 0 ? 0 : 0.85;
-    for (let gx = wx + offset; gx < wx + ww; gx += 1.7) {
+    const offset = row % 2 === 0 ? 0 : 0.9;
+    ctx.strokeStyle = 'rgba(122, 79, 37, 0.55)';
+    ctx.lineWidth = 0.9;
+    for (let gx = wx + offset; gx < wx + ww; gx += 1.65) {
       const c = worldToPainted({ x: gx, y: gy }, layout);
-      const d = worldToPainted({ x: gx, y: gy + 0.55 }, layout);
+      const d = worldToPainted({ x: gx, y: gy + plankH }, layout);
       ctx.beginPath();
       ctx.moveTo(c.x, c.y);
       ctx.lineTo(d.x, d.y);
@@ -102,13 +107,48 @@ export function drawWarmPlankFloorScreen(
     }
   }
 
-  ctx.fillStyle = 'rgba(255, 248, 230, 0.28)';
-  for (let i = 0; i < 22; i++) {
-    const fx = wx + ((i * 3.7) % ww);
-    const fy = wy + ((i * 2.1) % wh);
-    const p = worldToPainted({ x: fx, y: fy }, layout);
-    ctx.fillRect(p.x, p.y, 1.1 * ppu, 0.7 * ppu);
+  const rugs = [
+    { x: wx + ww * 0.38, y: wy + wh * 0.42, rx: 1.35, ry: 0.75 },
+    { x: wx + ww * 0.62, y: wy + wh * 0.55, rx: 1.1, ry: 0.62 },
+  ];
+  for (const rug of rugs) {
+    const rc = worldToPainted({ x: rug.x, y: rug.y }, layout);
+    const grad = ctx.createRadialGradient(rc.x, rc.y, 4, rc.x, rc.y, rug.rx * ppu);
+    grad.addColorStop(0, 'rgba(176, 84, 62, 0.48)');
+    grad.addColorStop(1, 'rgba(130, 56, 44, 0.12)');
+    drawFloorInlayEllipse(ctx, layout, rug.x, rug.y, rug.rx, rug.ry, grad, 'rgba(90, 48, 36, 0.35)');
   }
+
+  ctx.fillStyle = 'rgba(255, 232, 190, 0.22)';
+  for (let i = 0; i < 18; i++) {
+    const fx = wx + ((i * 3.9) % ww);
+    const fy = wy + ((i * 2.3) % wh);
+    const p = worldToPainted({ x: fx, y: fy }, layout);
+    ctx.fillRect(p.x, p.y, 0.9 * ppu, 0.55 * ppu);
+  }
+}
+
+function fillWorldPlankBand(
+  ctx: CanvasRenderingContext2D,
+  layout: PaintedLayout,
+  wx: number,
+  gy: number,
+  ww: number,
+  gh: number,
+  color: string,
+): void {
+  const corners = [
+    { x: wx, y: gy },
+    { x: wx + ww, y: gy },
+    { x: wx + ww, y: gy + gh },
+    { x: wx, y: gy + gh },
+  ].map((p) => worldToPainted(p, layout));
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(corners[0]!.x, corners[0]!.y);
+  for (let i = 1; i < corners.length; i++) ctx.lineTo(corners[i]!.x, corners[i]!.y);
+  ctx.closePath();
+  ctx.fill();
 }
 
 export function drawSoftLightShaftScreen(
