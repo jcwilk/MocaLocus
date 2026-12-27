@@ -22,13 +22,17 @@ import {
   clampInnPos,
   INN_HALL,
   INN_INTERACTABLES,
+  INN_MILL_WAYPOINTS,
   INN_NPC_HOME,
   innInteractableAt,
   innNpcAt,
+  innPropAt,
 } from '../scenes/innScene.ts';
 import { moveInnWithSlide } from '../scenes/innCollision.ts';
 import {
+  pushAwayFromArrival,
   spawnWildsPatrols,
+  SPAWN_MIN_FROM_ARRIVAL,
   type EnemyPatrol,
   WILDS_SAFE_ARRIVAL_RADIUS,
 } from '../scenes/wildsPatrols.ts';
@@ -79,7 +83,6 @@ import {
 import { applyCanvasViewport, GAME_VERSION } from './viewport.ts';
 import {
   drawFullBleedEnv,
-  drawInnDanceFloorLabel,
   drawInnViewportVignette,
   drawInnStationLabelScreen,
   drawInnFloorRingWorld,
@@ -124,7 +127,8 @@ import {
   setCompanionStance,
   shouldEnterGhostDimension,
   syncEntitiesFullHp,
-  namedFormationTargets,
+  buildFormationTargetMap,
+  cycleFormationSlot,
   trailingFormationTargets,
 } from './party.ts';
 
@@ -245,6 +249,11 @@ export class Game {
   queuedPauseAction: 'attack' | 'heal' | 'potion' | 'skill' | 'shield' | null = null;
   damageFloats: { x: number; y: number; text: string; life: number }[] = [];
   combatShieldPulse = false;
+  dashBurstTimer = 0;
+  dashCooldown = 0;
+  innMillPos: Record<string, Vec2> = {};
+  innMillWp: Record<string, number> = {};
+  danceCelebrateTimer = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -308,12 +317,21 @@ export class Game {
       const npcMap = new Map(INN_NPCS.map((n) => [n.id, this.innNpcWorldPos(n.id)]));
       const npcId = innNpcAt(world, npcMap);
       const station = innInteractableAt(world);
-      const focusKey = npcId ? `npc:${npcId}` : station ? `zone:${station.zone}` : null;
+      const prop = innPropAt(world);
+      const focusKey = npcId
+        ? `npc:${npcId}`
+        : station
+          ? `zone:${station.zone}`
+          : prop
+            ? `prop:${prop.id}`
+            : null;
       if (focusKey && this.innFocusKey !== focusKey) {
         this.innFocusKey = focusKey;
         const label = npcId
           ? (this.companions.find((c) => c.id === npcId)?.name ?? 'Companion')
-          : (station?.action ?? station?.label ?? '');
+          : prop
+            ? `${prop.label} — sit or inspect`
+            : (station?.action ?? station?.label ?? '');
         this.hint = `${label} — tap again to go`;
         return;
       }
@@ -325,16 +343,33 @@ export class Game {
         });
         return;
       }
+      if (prop) {
+        this.innFocusKey = null;
+        const dist = Math.hypot(
+          prop.standPoint.x - this.innPlayerPos.x,
+          prop.standPoint.y - this.innPlayerPos.y,
+        );
+        if (dist < prop.radius + 0.15) {
+          this.hint = `Relaxing at ${prop.label}`;
+          this.player.socialProgress += 1;
+        } else {
+          this.queueWalkTo(prop.standPoint, () => {
+            this.hint = `Relaxing at ${prop.label}`;
+            this.player.socialProgress += 1;
+          });
+        }
+        return;
+      }
       if (station) {
         this.innFocusKey = null;
         const dist = Math.hypot(
-          station.pos.x - this.innPlayerPos.x,
-          station.pos.y - this.innPlayerPos.y,
+          station.standPoint.x - this.innPlayerPos.x,
+          station.standPoint.y - this.innPlayerPos.y,
         );
         if (dist < station.radius + 0.2) {
           this.handleInnZone(station.zone);
         } else {
-          this.queueWalkTo(station.pos, () => this.handleInnZone(station.zone));
+          this.queueWalkTo(station.standPoint, () => this.handleInnZone(station.zone));
         }
         return;
       }
@@ -371,7 +406,6 @@ export class Game {
           this.queuedPauseAction = 'attack';
         } else {
           this.queuedAim = world;
-          this.queueWalkTo(world);
         }
         return;
       }
@@ -582,7 +616,16 @@ export class Game {
       return;
     }
     if (id === 'combat_dash') {
-      if (!this.paused) this.input.keys.add('shift');
+      if (!this.paused && this.dashCooldown <= 0) {
+        this.dashBurstTimer = 0.22;
+        this.dashCooldown = 0.55;
+      }
+      return;
+    }
+    if (id.startsWith('roster_slot_')) {
+      const cid = id.replace('roster_slot_', '');
+      const c = this.companions.find((x) => x.id === cid);
+      if (c) c.formationSlot = cycleFormationSlot(c.formationSlot);
       return;
     }
     if (id === 'ghost_resurrect') {
@@ -982,12 +1025,16 @@ export class Game {
       const dy = this.walkTarget.y - this.innPlayerPos.y;
       const d = Math.hypot(dx, dy);
       const destZone = INN_INTERACTABLES.find(
-        (z) => Math.hypot(z.pos.x - this.walkTarget!.x, z.pos.y - this.walkTarget!.y) < 0.08,
+        (z) =>
+          Math.hypot(z.standPoint.x - this.walkTarget!.x, z.standPoint.y - this.walkTarget!.y) <
+          0.08,
       );
       const withinDestZone =
         destZone &&
-        Math.hypot(destZone.pos.x - this.innPlayerPos.x, destZone.pos.y - this.innPlayerPos.y) <
-          destZone.radius;
+        Math.hypot(
+          destZone.standPoint.x - this.innPlayerPos.x,
+          destZone.standPoint.y - this.innPlayerPos.y,
+        ) < destZone.radius;
       if (d < 0.35 || (this.walkOnArrive && withinDestZone)) {
         const done = this.walkOnArrive;
         this.walkTarget = null;
@@ -1012,11 +1059,11 @@ export class Game {
     const recruits = this.partyIds
       .map((id) => this.companions.find((c) => c.id === id))
       .filter((c): c is Companion => !!c);
-    const trail = trailingFormationTargets(this.innPlayerPos, recruits.length);
-    recruits.forEach((c, i) => {
+    const formMap = buildFormationTargetMap(this.innPlayerPos, this.partyIds, this.companions);
+    recruits.forEach((c) => {
       this.ensureInnCompanionPos(c.id);
       const pos = this.innCompanionPos[c.id]!;
-      const target = trail[i] ?? this.innPlayerPos;
+      const target = formMap.get(c.id) ?? this.innPlayerPos;
       const follow = Math.min(1, dt * 4.5);
       pos.x += (target.x - pos.x) * follow;
       pos.y += (target.y - pos.y) * follow;
@@ -1024,10 +1071,31 @@ export class Game {
       this.innCompanionPos[c.id] = clamped;
     });
 
+    for (const n of INN_NPC_HOME) {
+      const focused = this.innFocusKey === `npc:${n.id}`;
+      if (!this.innMillPos[n.id]) this.innMillPos[n.id] = { ...n.pos };
+      if (focused) continue;
+      const wpIdx = this.innMillWp[n.id] ?? Math.floor(Math.random() * INN_MILL_WAYPOINTS.length);
+      const wp = INN_MILL_WAYPOINTS[wpIdx % INN_MILL_WAYPOINTS.length]!;
+      const cur = this.innMillPos[n.id]!;
+      const mdx = wp.x - cur.x;
+      const mdy = wp.y - cur.y;
+      const md = Math.hypot(mdx, mdy);
+      if (md < 0.35) {
+        this.innMillWp[n.id] = (wpIdx + 1) % INN_MILL_WAYPOINTS.length;
+      } else {
+        const step = Math.min(1, dt * 0.55);
+        cur.x += (mdx / md) * step;
+        cur.y += (mdy / md) * step;
+        this.innMillPos[n.id] = clampInnPos(cur);
+      }
+    }
+
     if (!this.overlay && this.input.consumePress('e')) {
       const hit = INN_INTERACTABLES.find(
         (z) =>
-          Math.hypot(z.pos.x - this.innPlayerPos.x, z.pos.y - this.innPlayerPos.y) < z.radius,
+          Math.hypot(z.standPoint.x - this.innPlayerPos.x, z.standPoint.y - this.innPlayerPos.y) <
+          z.radius,
       );
       if (hit) this.handleInnZone(hit.zone);
     }
@@ -1050,6 +1118,7 @@ export class Game {
         if (c) this.hint = `${c.name} — tap again to visit`;
       } else if (hoverZone) this.hint = `${hoverZone.label} — tap again to go`;
     }
+    if (this.danceCelebrateTimer > 0) this.danceCelebrateTimer -= dt;
     this.updateTapRipples(dt);
   }
 
@@ -1111,7 +1180,8 @@ export class Game {
         break;
       case 'dance':
         this.player.socialProgress += 3;
-        this.hint = 'You cut a rug on the checkered floor!';
+        this.danceCelebrateTimer = 2.4;
+        this.hint = 'Dance floor celebration! Warm tiles light up under your feet.';
         break;
       default:
         break;
@@ -1207,8 +1277,7 @@ export class Game {
       this.ensureInnCompanionPos(id);
       return this.innCompanionPos[id] ?? this.innPlayerPos;
     }
-    const home = INN_NPC_HOME.find((n) => n.id === id);
-    return home ? home.pos : this.innPlayerPos;
+    return this.innMillPos[id] ?? INN_NPC_HOME.find((n) => n.id === id)?.pos ?? this.innPlayerPos;
   }
 
   wildsArrivalPos(): Vec2 {
@@ -1250,7 +1319,12 @@ export class Game {
       this.entities.push(ent);
     });
     syncEntitiesFullHp(party, this.entities);
-    this.wildsPatrols = spawnWildsPatrols(this.wildsMap, this.wildsSeed, this.runNumber);
+    this.wildsPatrols = spawnWildsPatrols(
+      this.wildsMap,
+      this.wildsSeed,
+      this.runNumber,
+      spawn,
+    );
     for (const patrol of this.wildsPatrols) {
       const isObjective =
         patrol.clearingId === this.wildsMap.objectiveId &&
@@ -1258,7 +1332,13 @@ export class Game {
       patrol.memberIds.forEach((mid, i) => {
         const wp = patrol.waypoints[i % patrol.waypoints.length] ?? patrol.center;
         const miniboss = isObjective && i === 0;
-        const ent = spawnEnemy(mid, miniboss ? 'Clearing Guardian' : 'Chaos Sprite', { ...wp }, miniboss);
+        const safeWp = pushAwayFromArrival({ ...wp }, spawn, SPAWN_MIN_FROM_ARRIVAL);
+        const ent = spawnEnemy(
+          mid,
+          miniboss ? 'Clearing Guardian' : 'Chaos Sprite',
+          safeWp,
+          miniboss,
+        );
         ent.patrolId = patrol.id;
         ent.patrolWp = i % patrol.waypoints.length;
         ent.aggro = false;
@@ -1271,12 +1351,12 @@ export class Game {
       const isObjectiveGuardian =
         cl.id === this.wildsMap.objectiveId && this.wildsMap.objectiveKind === 'guardian';
       if (cl.hasMiniboss || isObjectiveGuardian) {
-        const ent = spawnEnemy(
-          `e_${cl.id}_boss`,
-          'Clearing Guardian',
+        const bossPos = pushAwayFromArrival(
           { x: cl.center.x, y: cl.center.y },
-          true,
+          spawn,
+          SPAWN_MIN_FROM_ARRIVAL,
         );
+        const ent = spawnEnemy(`e_${cl.id}_boss`, 'Clearing Guardian', bossPos, true);
         ent.aggro = false;
         this.entities.push(ent);
       }
@@ -1455,7 +1535,11 @@ export class Game {
     }
     const aim = this.screenToWorld(this.input.mouseX, this.input.mouseY);
     let move = this.input.movement;
-    if (this.walkTarget && !(move.x || move.y)) {
+    if (this.paused) {
+      this.walkTarget = null;
+      this.walkOnArrive = null;
+      move = { x: 0, y: 0 };
+    } else if (this.walkTarget && !(move.x || move.y)) {
       const party = this.getPartyCharacters();
       const activeChar = party[this.activePartyIndex] ?? this.player;
       const activeEnt = this.entities.find((e) => e.id === activeChar.id);
@@ -1475,12 +1559,24 @@ export class Game {
       this.walkTarget = null;
       this.walkOnArrive = null;
     }
-    const formation = namedFormationTargets(activeEnt?.pos ?? this.wildsPlayerPos, this.partyIds.length);
-    const formMap = new Map<string, Vec2>();
-    this.partyIds.forEach((id, i) => {
-      formMap.set(id, formation[i] ?? activeEnt?.pos ?? this.wildsPlayerPos);
-    });
-    const dashActive = !this.paused && this.input.keys.has('shift');
+    const leader = activeEnt?.pos ?? this.wildsPlayerPos;
+    const formMap = buildFormationTargetMap(leader, this.partyIds, this.companions);
+    if (this.dashCooldown > 0) this.dashCooldown -= dt;
+    if (this.dashBurstTimer > 0) {
+      this.dashBurstTimer -= dt;
+      if (activeEnt) {
+        let dx = move.x;
+        let dy = move.y;
+        if (!dx && !dy) {
+          dx = Math.cos(activeEnt.facing);
+          dy = Math.sin(activeEnt.facing);
+        }
+        const len = Math.hypot(dx, dy) || 1;
+        activeEnt.pos.x += (dx / len) * 14 * dt;
+        activeEnt.pos.y += (dy / len) * 14 * dt;
+        activeEnt.invuln = Math.max(activeEnt.invuln, 0.12);
+      }
+    }
     updateCombat(
       this.entities,
       activeChar.id,
@@ -1489,7 +1585,7 @@ export class Game {
       dt,
       move,
       aim,
-      dashActive,
+      false,
       false,
       this.input.consumePress('q'),
       this.combatShieldPulse || this.input.consumePress('e'),
@@ -2155,7 +2251,24 @@ export class Game {
     }
     ctx.restore();
 
-    drawInnDanceFloorLabel(ctx, layout);
+    if (this.danceCelebrateTimer > 0) {
+      const dc = worldToPainted(INN_HALL.danceCenter, layout);
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, this.danceCelebrateTimer);
+      ctx.fillStyle = '#ffd87a';
+      for (let i = 0; i < 12; i++) {
+        const a = this.time * 4 + i * 0.52;
+        const r = 28 + Math.sin(a * 1.7) * 12;
+        ctx.beginPath();
+        ctx.arc(dc.x + Math.cos(a) * r, dc.y + Math.sin(a) * r * 0.55, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.font = 'bold 13px Cinzel, Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fff1c8';
+      ctx.fillText('Celebration!', dc.x, dc.y - 42);
+      ctx.restore();
+    }
     const portal = INN_INTERACTABLES.find((z) => z.zone === 'portal');
     if (portal) {
       drawPortalParticles(ctx, worldToPainted(portal.pos, layout), this.time);
@@ -2171,13 +2284,6 @@ export class Game {
           `${z.label}${z.action ? ` — ${z.action}` : ''}`,
           w,
         );
-      }
-    }
-    for (const z of INN_INTERACTABLES) {
-      const near =
-        Math.hypot(z.pos.x - this.innPlayerPos.x, z.pos.y - this.innPlayerPos.y) < z.radius + 0.35;
-      if (near && z.label && !this.innFocusKey) {
-        drawInnStationLabelScreen(ctx, z.pos, layout, z.label, w);
       }
     }
     for (const n of INN_NPCS) {

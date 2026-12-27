@@ -74,8 +74,12 @@ export function drawProceduralInnHub(
   drawTables(ctx);
   drawLanterns(ctx, t);
 
+  drawMerchantStalls(ctx, t);
+  drawRestAlcove(ctx, t);
+  drawSpeciesMachine(ctx, t);
+
   for (const z of INN_INTERACTABLES) {
-    drawStationPlinth(ctx, z.pos, z.label, ppu);
+    drawStationFootprint(ctx, z.pos, z.zone);
   }
 }
 
@@ -179,15 +183,48 @@ function drawLanterns(ctx: CanvasRenderingContext2D, t: number): void {
   }
 }
 
-function drawStationPlinth(
+function drawMerchantStalls(ctx: CanvasRenderingContext2D, t: number): void {
+  ctx.fillStyle = '#6b4a32';
+  ctx.fillRect(18.6, 14.9, 3.2, 1.1);
+  ctx.fillRect(21.8, 14.9, 3.2, 1.1);
+  for (let i = 0; i < 3; i++) {
+    ctx.fillStyle = i % 2 === 0 ? '#c89b3c' : '#8b5a3c';
+    ctx.fillRect(19 + i * 1.05, 14.75, 0.55, 1.35);
+  }
+  ctx.fillStyle = `rgba(255, 200, 120, ${0.25 + Math.sin(t * 5) * 0.08})`;
+  ctx.fillRect(19.2, 14.5, 2.8, 0.25);
+}
+
+function drawRestAlcove(ctx: CanvasRenderingContext2D, t: number): void {
+  ctx.fillStyle = '#4a3028';
+  ctx.fillRect(30.8, 5.35, 2.6, 2.55);
+  ctx.fillStyle = '#8b6914';
+  ctx.fillRect(31.1, 6.1, 2.0, 1.0);
+  const warm = 0.45 + Math.sin(t * 4) * 0.12;
+  ctx.fillStyle = `rgba(255, 170, 90, ${warm})`;
+  ctx.beginPath();
+  ctx.arc(32.0, 6.35, 0.35, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawSpeciesMachine(ctx: CanvasRenderingContext2D, t: number): void {
+  ctx.fillStyle = '#2e2248';
+  ctx.fillRect(31.0, 13.0, 2.8, 2.5);
+  for (let i = 0; i < 3; i++) {
+    const pulse = 0.35 + Math.sin(t * 6 + i) * 0.15;
+    ctx.fillStyle = `rgba(120, 200, 255, ${pulse})`;
+    ctx.fillRect(31.25 + i * 0.75, 13.35, 0.45, 1.8);
+  }
+}
+
+function drawStationFootprint(
   ctx: CanvasRenderingContext2D,
   pos: { x: number; y: number },
-  label: string,
-  _ppu: number,
+  zone: string,
 ): void {
-  if (label.includes('Portal')) return;
-  ctx.fillStyle = 'rgba(44, 29, 20, 0.55)';
+  if (zone === 'portal' || zone === 'dance') return;
+  ctx.fillStyle = 'rgba(200, 155, 60, 0.22)';
   ctx.beginPath();
-  ctx.ellipse(pos.x, pos.y + 0.15, 0.75, 0.38, 0, 0, Math.PI * 2);
+  ctx.arc(pos.x, pos.y, 0.22, 0, Math.PI * 2);
   ctx.fill();
 }

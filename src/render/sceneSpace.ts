@@ -31,7 +31,7 @@ export function innHubPixelsPerUnit(viewW: number, viewH: number): number {
   const refW = INN_HUB_REF_PX.width;
   const refH = INN_HUB_REF_PX.height;
   const scale = Math.max(viewW / refW, viewH / refH);
-  return INN_PAINTED_LAYOUT.pixelsPerUnit * scale;
+  return INN_PAINTED_LAYOUT.pixelsPerUnit * scale * 1.12;
 }
 
 export interface InnHubBackgroundWorld {

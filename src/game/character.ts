@@ -97,7 +97,7 @@ export function createNpcCompanion(
   base.id = id;
   base.level = level;
   base.gold = 0;
-  return { ...base, stance: 'attack', recruited: false };
+  return { ...base, stance: 'attack', recruited: false, formationSlot: 'flank' };
 }
 
 export const INN_NPCS: { id: string; name: string; species: SpeciesId }[] = [

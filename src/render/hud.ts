@@ -1,5 +1,10 @@
 import type { Character, Companion, Entity, Quest, Stance } from '../game/types.ts';
-import { isPartyMemberKo, MAX_PARTY_COMPANIONS, partyArchetype } from '../game/party.ts';
+import {
+  formationSlotLabel,
+  isPartyMemberKo,
+  MAX_PARTY_COMPANIONS,
+  partyArchetype,
+} from '../game/party.ts';
 import type { WildsObjectiveKind } from '../scenes/wildsScene.ts';
 import { objectiveLabel } from '../scenes/wildsScene.ts';
 import type { GhostDimensionLoss } from '../game/runLoop.ts';
@@ -469,6 +474,66 @@ export function drawStanceOrderBar(
 }
 
 /** Shared warm parchment party strip (DR-114, DR-115, DR-129). */
+function drawPauseTogglePill(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  paused: boolean,
+  regions: UiRegion[],
+): void {
+  const ph = Math.max(44, h);
+  const pw = Math.max(108, w);
+  ctx.fillStyle = 'rgba(22, 18, 14, 0.92)';
+  roundRectPath(ctx, x, y, pw, ph, 8);
+  ctx.fill();
+  ctx.strokeStyle = GOLD;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#e4c068';
+  const barX = x + (paused ? 16 : 12);
+  ctx.fillRect(barX, y + 12, 4, ph - 24);
+  ctx.fillRect(barX + (paused ? 8 : 10), y + 12, 4, ph - 24);
+  ctx.fillStyle = PARCHMENT;
+  ctx.font = paused ? 'bold 11px Cinzel, Georgia, serif' : 'bold 10px Cinzel, Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(paused ? 'PAUSED' : 'PAUSE', barX + (paused ? 24 : 22), y + ph / 2);
+  regions.push(touchHitRegion('combat_pause_toggle', x, y, pw, ph));
+}
+
+function drawPausedQueueBanner(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext,
+  x: number,
+  y: number,
+  w: number,
+  regions: UiRegion[],
+): number {
+  const queueH = 32;
+  const defaultQueue = h.prefersTouch
+    ? 'Tap to queue your next action'
+    : 'Click to queue your next action';
+  const qLabel =
+    h.queuedLabel ?? (h.queuedAttack ? 'Queued: Basic attack' : defaultQueue);
+  ctx.font = 'bold 11px Cinzel, Georgia, serif';
+  const queueW = Math.min(h.width - 24, Math.max(w, ctx.measureText(qLabel).width + 48));
+  const queueX = x + (w - queueW) / 2;
+  ctx.fillStyle = 'rgba(248, 237, 212, 0.96)';
+  roundRectPath(ctx, queueX, y, queueW, queueH, 6);
+  ctx.fill();
+  ctx.strokeStyle = '#d4a84b';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = INK;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(truncateText(ctx, qLabel, queueW - 24), queueX + queueW / 2, y + queueH / 2);
+  regions.push(touchHitRegion('combat_queue_action', queueX, y, queueW, Math.max(queueH, 44)));
+  return queueH;
+}
+
 export function drawHubPartyBar(
   ctx: CanvasRenderingContext2D,
   h: HudContext,
@@ -479,6 +544,9 @@ export function drawHubPartyBar(
     showQueue?: boolean;
     stripBottom?: number;
     stanceBarGap?: number;
+    partyOverride?: { x: number; y: number; w: number; h: number };
+    skipPauseUi?: boolean;
+    skipQueueUi?: boolean;
   } = {},
 ): HubPartyBarLayout {
   const a = h.assets;
@@ -487,16 +555,19 @@ export function drawHubPartyBar(
   const gridParty = h.width < 680;
   const membersPreview = [h.player, ...h.party.filter((c) => c.id !== 'player')].slice(0, 4);
   const gridRows = gridParty ? Math.ceil(membersPreview.length / 2) : 1;
-  const partyH = gridParty
-    ? gridRows <= 1
-      ? 80
-      : gridRows === 2
-        ? 118
-        : 136
-    : 86;
-  const partyW = Math.min(Math.max(h.width - margin * 2, 280), 920);
-  const pbx = (h.width - partyW) / 2;
-  const pby = h.height - stripBottom - partyH;
+  const partyH =
+    opts.partyOverride?.h ??
+    (gridParty
+      ? gridRows <= 1
+        ? 74
+        : gridRows === 2
+          ? 110
+          : 128
+      : 78);
+  const partyW =
+    opts.partyOverride?.w ?? Math.min(Math.max(h.width - margin * 2, 280), 920);
+  const pbx = opts.partyOverride?.x ?? (h.width - partyW) / 2;
+  const pby = opts.partyOverride?.y ?? h.height - stripBottom - partyH;
 
   ctx.fillStyle = PARCHMENT_HUB;
   roundRectPath(ctx, pbx, pby, partyW, partyH, 6);
@@ -589,7 +660,9 @@ export function drawHubPartyBar(
   let pausePillY = landscapeShort
     ? Math.max(margin + 56, pby - stackAboveParty)
     : Math.max(margin, pby - stackAboveParty);
-  if (opts.showPausePill) {
+  if (opts.skipPauseUi) {
+    pausePillY = pby;
+  } else if (opts.showPausePill) {
     const pw = Math.min(128, partyW - 16);
     const ph = pauseTouchH;
     pausePillX = Math.max(margin, pbx);
@@ -638,32 +711,10 @@ export function drawHubPartyBar(
   let queueY = pby + partyH + 10;
   let queueW = partyW;
   let queueH = 0;
-  if (opts.showQueue) {
-    const defaultQueue = h.prefersTouch
-      ? 'Tap to queue your next action'
-      : 'Click to queue your next action';
-    const qLabel =
-      h.queuedLabel ?? (h.queuedAttack ? 'Queued: Basic attack' : defaultQueue);
-    ctx.font = 'bold 14px Cinzel, Georgia, serif';
-    queueH = 46;
-    queueW = Math.min(h.width - margin * 2, Math.max(partyW, ctx.measureText(qLabel).width + 80));
-    queueX = (h.width - queueW) / 2;
-    ctx.save();
-    ctx.shadowColor = 'rgba(255, 220, 140, 0.55)';
-    ctx.shadowBlur = 12;
-    ctx.fillStyle = '#f8edd4';
-    roundRectPath(ctx, queueX, queueY, queueW, queueH, 8);
-    ctx.fill();
-    ctx.restore();
-    ctx.strokeStyle = '#d4a84b';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = INK;
-    ctx.font = 'bold 14px Cinzel, Georgia, serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(truncateText(ctx, qLabel, queueW - 32), h.width / 2, queueY + queueH / 2);
-    regions.push(touchHitRegion('combat_queue_action', queueX, queueY, queueW, Math.max(queueH, 44)));
+  if (opts.showQueue && !opts.skipQueueUi) {
+    queueH = drawPausedQueueBanner(ctx, h, pbx, queueY, partyW, regions);
+    queueW = partyW;
+    queueX = pbx;
   }
 
   return {
@@ -764,88 +815,89 @@ export function isWildsLandscapeShort(width: number, height: number): boolean {
   return width > height && height <= 420;
 }
 
-/** Thumb-friendly combat actions (DR-153) — placed above party strip without overlap. */
-function drawCombatActionBar(
+function combatActionButtons(h: HudContext, compactLabels: boolean): {
+  id: string;
+  text: string;
+  disabled?: boolean;
+}[] {
+  const potLabel = compactLabels
+    ? `Pot ${h.healingPotions ?? 0}`
+    : `Heal / Pot (${h.healingPotions ?? 0})`;
+  const healCd = (h.healCooldown ?? 0) > 0;
+  const dashHidden = h.paused;
+  const base: { id: string; text: string; disabled?: boolean }[] = [
+    { id: 'combat_basic', text: compactLabels ? 'Basic' : 'Basic' },
+    { id: 'combat_shield', text: compactLabels ? 'Shield' : 'Shield' },
+    { id: 'combat_heal', text: healCd ? 'Heal…' : 'Heal', disabled: healCd },
+    ...(dashHidden
+      ? []
+      : [{ id: 'combat_dash', text: 'Dash' as const }]),
+    {
+      id: 'combat_potion',
+      text: potLabel,
+      disabled: (h.healingPotions ?? 0) <= 0,
+    },
+    { id: 'combat_skill', text: 'Skill' },
+  ];
+  if (!compactLabels && h.width >= 520) {
+    return [
+      { id: 'combat_basic', text: 'Basic' },
+      { id: 'combat_skill', text: 'Skill' },
+      { id: 'combat_shield', text: 'Shield / Int' },
+      { id: 'combat_heal', text: healCd ? 'Heal…' : 'Heal', disabled: healCd },
+      { id: 'combat_potion', text: potLabel, disabled: (h.healingPotions ?? 0) <= 0 },
+      ...(dashHidden ? [] : [{ id: 'combat_dash', text: 'Dash' }]),
+    ];
+  }
+  return base;
+}
+
+/** Thumb-friendly combat actions at explicit anchor (DR-153, Round-2 stack). */
+function drawCombatActionBarAt(
   ctx: CanvasRenderingContext2D,
   h: HudContext,
   regions: UiRegion[],
-  partyTopY: number,
+  box: { x: number; y: number; w: number },
   landscapeShort: boolean,
 ): number {
-  const margin = 12;
+  const gap = 6;
+  const btnH = 44;
   if (landscapeShort) {
-    const btnW = 72;
-    const btnH = 34;
-    const gap = 4;
-    const x = h.width - btnW - margin;
-    let y = h.height - margin - btnH * 3;
-    const compact = [
-      { id: 'combat_basic', text: 'Atk' },
-      { id: 'combat_heal', text: 'Heal' },
-      { id: 'combat_dash', text: 'Dash', disabled: h.paused },
-      { id: 'combat_potion', text: `Pot ${h.healingPotions ?? 0}`, disabled: (h.healingPotions ?? 0) <= 0 },
-      { id: 'combat_shield', text: 'Shield' },
-      { id: 'combat_skill', text: 'Skill' },
-    ];
-    compact.forEach((btn, i) => {
-      const col = Math.floor(i / 3);
-      const row = i % 3;
-      const bx = x - col * (btnW + gap);
-      const by = y + row * (btnH + gap);
+    const cols = 2;
+    const rows = 3;
+    const btnW = Math.min(88, Math.floor((box.w - gap) / cols));
+    const buttons = combatActionButtons(h, true);
+    buttons.forEach((btn, i) => {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const bx = box.x + col * (btnW + gap);
+      const by = box.y + row * (btnH + gap);
       if (btn.disabled) drawDisabledButton(ctx, bx, by, btnW, btnH, btn.text);
       else drawClickableButton(ctx, bx, by, btnW, btnH, btn.text, btn.id, 'gold', regions);
     });
-    return 0;
+    return rows * btnH + gap * (rows - 1);
   }
-  const gap = 6;
   const cols = h.width < 520 ? 3 : 6;
   const rows = cols < 6 ? 2 : 1;
-  const btnW = Math.min(118, (h.width - margin * 2 - gap * (cols - 1)) / cols);
-  const btnH = 40;
+  const btnW = Math.min(118, (box.w - gap * (cols - 1)) / cols);
+  const buttons = combatActionButtons(h, cols < 6);
   const barH = rows * btnH + gap * (rows - 1);
-  const totalW = cols * btnW + gap * (cols - 1);
-  const startX = (h.width - totalW) / 2;
-  let y = Math.max(margin + 52, partyTopY - barH - 10);
-  if (h.height < 520) y = Math.max(margin, partyTopY - barH - 8);
-  const potLabel = `Heal / Pot (${h.healingPotions ?? 0})`;
-  const healCd = (h.healCooldown ?? 0) > 0;
-  const buttons: { id: string; text: string; disabled?: boolean }[] =
-    cols < 6
-      ? [
-          { id: 'combat_basic', text: 'Basic' },
-          { id: 'combat_shield', text: 'Shield' },
-          { id: 'combat_heal', text: healCd ? 'Heal…' : 'Heal', disabled: healCd },
-          { id: 'combat_dash', text: 'Dash', disabled: h.paused },
-          { id: 'combat_potion', text: potLabel, disabled: (h.healingPotions ?? 0) <= 0 },
-          { id: 'combat_skill', text: 'Skill' },
-        ]
-      : [
-          { id: 'combat_basic', text: 'Basic' },
-          { id: 'combat_skill', text: 'Skill' },
-          { id: 'combat_shield', text: 'Shield / Int' },
-          { id: 'combat_heal', text: healCd ? 'Heal…' : 'Heal', disabled: healCd },
-          { id: 'combat_potion', text: potLabel, disabled: (h.healingPotions ?? 0) <= 0 },
-          { id: 'combat_dash', text: 'Dash', disabled: h.paused },
-        ];
   buttons.forEach((btn, i) => {
     const col = i % cols;
     const row = Math.floor(i / cols);
-    const bx = startX + col * (btnW + gap);
-    const by = y + row * (btnH + gap);
+    const bx = box.x + col * (btnW + gap);
+    const by = box.y + row * (btnH + gap);
     if (btn.disabled) drawDisabledButton(ctx, bx, by, btnW, btnH, btn.text);
     else drawClickableButton(ctx, bx, by, btnW, btnH, btn.text, btn.id, 'gold', regions);
   });
-  return barH + 12;
+  return barH;
 }
 
 export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regions: UiRegion[]): void {
   if (h.hideCombatChrome) return;
   const pad = h.width < 520 ? 8 : 12;
-  const gridParty = h.width < 680;
   const landscapeShort = isWildsLandscapeShort(h.width, h.height);
   const aiCompanions = h.party.filter((c) => c.id !== 'player').length > 0;
-  const stanceGap = aiCompanions ? COMBAT_STANCE_BAR_H + 6 : 0;
-  const pauseStackH = 44 + 6;
 
   if (!h.hideTopHudChrome) {
     drawMenuButton(ctx, h, regions);
@@ -905,36 +957,112 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
   const ribbonH = Math.max(landscapeShort ? 46 : 56, contentH);
   const objectiveBottom = ry + ribbonH;
 
-  const partyGeom = measureHubPartyBarGeometry(
+  const STACK_GAP = 6;
+  const PAUSE_H = 44;
+  const QUEUE_H = 32;
+  const partyMeasure = measureHubPartyBarGeometry(
     { width: h.width, height: h.height, party: h.party },
     pad,
   );
-  const pauseRail = aiCompanions ? pauseStackH + stanceGap : pauseStackH;
-  let stripBottom = (h.paused ? pad + 46 + 10 : pad) + stanceGap;
-  if (gridParty && h.paused) stripBottom += 52;
-  if (landscapeShort) {
-    const clearance = 8;
-    const neededStrip =
-      h.height - partyGeom.partyH - objectiveBottom - clearance - pauseRail - pad;
-    stripBottom = Math.max(stripBottom, neededStrip);
-  }
+  const actionPortraitW = Math.min(h.width - pad * 2, 920);
+  const actionLandscapeRows = 3;
+  const actionLandscapeH = actionLandscapeRows * 44 + STACK_GAP * 2;
+  const actionPortraitRows = h.width < 520 ? 2 : 1;
+  const actionPortraitH = actionPortraitRows * 44 + (actionPortraitRows > 1 ? STACK_GAP : 0);
 
-  const partyGeomPre = measureHubPartyBarGeometry(
-    { width: h.width, height: h.height, party: h.party },
-    pad,
-  );
-  const partyTopY = h.height - stripBottom - partyGeomPre.partyH;
-  const actionReserve = drawCombatActionBar(ctx, h, regions, partyTopY, landscapeShort);
   if (!h.conflictOverlayOpen) {
-    const layout = drawHubPartyBar(ctx, h, regions, {
-      showPausePill: h.paused,
-      showPauseControl: !h.paused,
-      showQueue: h.paused,
-      stripBottom: stripBottom + actionReserve,
-      stanceBarGap: stanceGap,
-    });
-    if (aiCompanions) {
-      drawStanceOrderBar(ctx, h, regions, layout, layout.stanceY);
+    if (landscapeShort) {
+      const leftW = Math.min(340, Math.floor(h.width * 0.46));
+      const actionLeft = pad + leftW + 8;
+      const actionW = h.width - actionLeft - pad;
+      let bottom = h.height - pad;
+      const partyH = partyMeasure.partyH;
+      const partyY = bottom - partyH;
+      bottom = partyY - STACK_GAP;
+      const stanceH = aiCompanions ? COMBAT_STANCE_BAR_H : 0;
+      const stanceY = aiCompanions ? bottom - stanceH : partyY;
+      if (aiCompanions) bottom = stanceY - STACK_GAP;
+      const actionY = h.height - pad - actionLandscapeH;
+      const pauseY = actionY - STACK_GAP - PAUSE_H;
+      const pauseX = actionLeft;
+      const partyLayout = drawHubPartyBar(ctx, h, regions, {
+        partyOverride: { x: pad, y: partyY, w: leftW, h: partyH },
+        skipPauseUi: true,
+        skipQueueUi: true,
+      });
+      if (aiCompanions) {
+        drawStanceOrderBar(ctx, h, regions, { partyX: pad, partyW: leftW }, stanceY);
+      }
+      drawCombatActionBarAt(
+        ctx,
+        h,
+        regions,
+        { x: actionLeft, y: actionY, w: actionW },
+        true,
+      );
+      drawPauseTogglePill(
+        ctx,
+        pauseX,
+        pauseY,
+        Math.min(120, actionW),
+        PAUSE_H,
+        h.paused,
+        regions,
+      );
+      if (h.paused) {
+        const qW = Math.min(h.width - pad * 2, 420);
+        const qX = (h.width - qW) / 2;
+        drawPausedQueueBanner(ctx, h, qX, objectiveBottom + 6, qW, regions);
+      }
+      void partyLayout;
+    } else {
+      let cursor = h.height - pad;
+      if (h.paused) {
+        cursor -= QUEUE_H;
+        const qW = Math.min(h.width - pad * 2, partyMeasure.partyW);
+        const qX = (h.width - qW) / 2;
+        drawPausedQueueBanner(ctx, h, qX, cursor, qW, regions);
+        cursor -= STACK_GAP;
+      }
+      const partyH = partyMeasure.partyH;
+      const partyY = cursor - partyH;
+      cursor = partyY - STACK_GAP;
+      let stanceY = partyY;
+      if (aiCompanions) {
+        stanceY = cursor - COMBAT_STANCE_BAR_H;
+        cursor = stanceY - STACK_GAP;
+      }
+      const actionH = actionPortraitH;
+      const actionY = cursor - actionH;
+      cursor = actionY - STACK_GAP;
+      const pauseY = cursor - PAUSE_H;
+      const partyW = partyMeasure.partyW;
+      const partyX = (h.width - partyW) / 2;
+      const layout = drawHubPartyBar(ctx, h, regions, {
+        partyOverride: { x: partyX, y: partyY, w: partyW, h: partyH },
+        skipPauseUi: true,
+        skipQueueUi: true,
+      });
+      if (aiCompanions) {
+        drawStanceOrderBar(ctx, h, regions, layout, stanceY);
+      }
+      const actionX = (h.width - actionPortraitW) / 2;
+      drawCombatActionBarAt(
+        ctx,
+        h,
+        regions,
+        { x: actionX, y: actionY, w: actionPortraitW },
+        false,
+      );
+      drawPauseTogglePill(
+        ctx,
+        partyX,
+        pauseY,
+        Math.min(128, partyW - 16),
+        PAUSE_H,
+        h.paused,
+        regions,
+      );
     }
   }
 
@@ -1878,6 +2006,20 @@ export function drawPartyRosterOverlay(
       px + 16,
       y + 34,
     );
+    if (inParty) {
+      const slot = c.formationSlot ?? 'flank';
+      drawClickableButton(
+        ctx,
+        px + panelW - 218,
+        y + 8,
+        96,
+        36,
+        formationSlotLabel(slot),
+        `roster_slot_${c.id}`,
+        'dark',
+        regions,
+      );
+    }
     const btnX = px + panelW - 108;
     if (!inParty && partyFull) {
       drawDisabledButton(ctx, btnX, y + 8, 92, 36, 'Full');

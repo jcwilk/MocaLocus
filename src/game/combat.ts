@@ -74,10 +74,6 @@ export function updateCombat(
 ): void {
   const active = entities.find((e) => e.id === activeId);
   if (paused) {
-    if (active && active.stunned <= 0 && (move.x || move.y)) {
-      active.pos.x += move.x * MOVE_SPEED * dt;
-      active.pos.y += move.y * MOVE_SPEED * dt;
-    }
     return;
   }
 
@@ -133,7 +129,7 @@ export function updateCombat(
     const ent = entities.find((e) => e.id === c.id);
     if (!ent || ent.hp <= 0) continue;
     const form = env.formationTargets?.get(c.id);
-    aiCompanion(ent, entities, c.stance, activeId, dt, form, partyIdx);
+    aiCompanion(ent, entities, c.stance, activeId, dt, form, partyIdx, env);
     partyIdx++;
   }
 
@@ -174,7 +170,7 @@ export function updateCombat(
     }
 
     if (!e.aggro && patrol) {
-      patrolRoam(e, patrol, dt);
+      patrolRoam(e, patrol, dt, env.safeArrival ?? null);
       continue;
     }
     if (inSafe && (env.runNumber ?? 1) <= 1) continue;
@@ -202,8 +198,15 @@ export function updateCombat(
   maybeChaosTerrainShift();
 }
 
-function patrolRoam(e: Entity, patrol: EnemyPatrol, dt: number): void {
-  const wp = patrol.waypoints[e.patrolWp ?? 0] ?? patrol.center;
+function patrolRoam(e: Entity, patrol: EnemyPatrol, dt: number, arrival: Vec2 | null): void {
+  let wp = patrol.waypoints[e.patrolWp ?? 0] ?? patrol.center;
+  if (arrival) {
+    const dArr = Math.hypot(wp.x - arrival.x, wp.y - arrival.y);
+    if (dArr < 7.5) {
+      e.patrolWp = ((e.patrolWp ?? 0) + 1) % patrol.waypoints.length;
+      wp = patrol.waypoints[e.patrolWp ?? 0] ?? patrol.center;
+    }
+  }
   const dx = wp.x - e.pos.x;
   const dy = wp.y - e.pos.y;
   const dist = Math.hypot(dx, dy);
@@ -237,8 +240,9 @@ function aiCompanion(
   stance: Stance,
   controlledId: string,
   dt: number,
-  formationTarget?: Vec2,
-  _partySlot = 0,
+  formationTarget: Vec2 | undefined,
+  _partySlot: number,
+  env: CombatEnv,
 ): void {
   const enemies = all.filter((e) => e.isEnemy && e.hp > 0);
   const allies = all.filter((e) => !e.isEnemy && e.hp > 0);
@@ -246,6 +250,21 @@ function aiCompanion(
     all.find((e) => e.id === controlledId && e.hp > 0) ??
     all.find((e) => e.isPlayer && e.hp > 0) ??
     ent;
+  const heroInSafe =
+    !!env.safeArrival && !!hero && inWildsSafeArrival(hero.pos, env.safeArrival);
+  const engageRadius = 4.5;
+  const enemyNearHero = (e: Entity) =>
+    !!hero && Math.hypot(e.pos.x - hero.pos.x, e.pos.y - hero.pos.y) <= engageRadius;
+  const enemiesEngageable = enemies.filter(
+    (e) => !heroInSafe && (e.aggro === true || enemyNearHero(e)),
+  );
+  const holdFormation = (): void => {
+    const slot = formationTarget ?? hero?.pos;
+    if (slot) {
+      ent.pos.x += (slot.x - ent.pos.x) * 3 * dt;
+      ent.pos.y += (slot.y - ent.pos.y) * 3 * dt;
+    }
+  };
 
   if (stance === 'heal') {
     const healTargets = allies
@@ -270,7 +289,7 @@ function aiCompanion(
       ent.pos.x += (hero.pos.x - ent.pos.x) * 2 * dt;
       ent.pos.y += (hero.pos.y - ent.pos.y) * 2 * dt;
     }
-    const poke = nearestEnemy(enemies, ent);
+    const poke = nearestEnemy(enemiesEngageable, ent);
     if (poke && Math.hypot(poke.pos.x - ent.pos.x, poke.pos.y - ent.pos.y) < 1.1) {
       poke.hp -= 3 * dt * 60;
     }
@@ -278,7 +297,7 @@ function aiCompanion(
   }
 
   if (stance === 'defend' && hero) {
-    const threat = nearestEnemy(enemies, hero);
+    const threat = nearestEnemy(enemiesEngageable, hero);
     if (threat) {
       const midX = (hero.pos.x + threat.pos.x) / 2;
       const midY = (hero.pos.y + threat.pos.y) / 2;
@@ -303,13 +322,9 @@ function aiCompanion(
     return;
   }
 
-  const target = nearestEnemy(enemies, ent) ?? enemies[0];
+  const target = nearestEnemy(enemiesEngageable, ent);
   if (!target) {
-    const slot = formationTarget ?? hero?.pos;
-    if (slot) {
-      ent.pos.x += (slot.x - ent.pos.x) * 2.5 * dt;
-      ent.pos.y += (slot.y - ent.pos.y) * 2.5 * dt;
-    }
+    holdFormation();
     return;
   }
   const dx = target.pos.x - ent.pos.x;

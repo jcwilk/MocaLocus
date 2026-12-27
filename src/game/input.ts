@@ -103,34 +103,6 @@ export class Input {
     canvas.addEventListener('pointerup', finishPointer);
     canvas.addEventListener('pointercancel', finishPointer);
 
-    canvas.addEventListener(
-      'touchstart',
-      (e) => {
-        e.preventDefault();
-        const t = e.changedTouches[0];
-        if (!t) return;
-        this.pointerDownX = t.clientX;
-        this.pointerDownY = t.clientY;
-        updatePointer(t.clientX, t.clientY);
-        this.mouseDown = true;
-      },
-      { passive: false },
-    );
-
-    canvas.addEventListener(
-      'touchend',
-      (e) => {
-        e.preventDefault();
-        const t = e.changedTouches[0];
-        if (!t) return;
-        updatePointer(t.clientX, t.clientY);
-        this.mouseDown = false;
-        const dist = Math.hypot(t.clientX - this.pointerDownX, t.clientY - this.pointerDownY);
-        if (dist < 14) this.clickQueued = true;
-      },
-      { passive: false },
-    );
-
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 

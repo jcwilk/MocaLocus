@@ -86,9 +86,12 @@ export interface Character {
   healingPotions?: number;
 }
 
+export type FormationSlot = 'front' | 'flank' | 'back';
+
 export interface Companion extends Character {
   stance: Stance;
   recruited: boolean;
+  formationSlot?: FormationSlot;
 }
 
 export type QuestKind = 'exploration' | 'personal_conflict';
