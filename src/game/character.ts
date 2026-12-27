@@ -72,11 +72,15 @@ export function createPlayer(
     socialProgress: 0,
     relationships: {},
     healingPotions: 5,
+    bobaBuff: null,
+    portalMallPass: false,
   };
 }
 
 export function maxHpFromStats(c: Character): number {
-  return 40 + c.stats.health + c.level * 8;
+  let hp = 40 + c.stats.health + c.level * 8;
+  if (c.bobaBuff === 'taro_shield') hp += 25;
+  return hp;
 }
 
 export function maxManaFromStats(c: Character): number {

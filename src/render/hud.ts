@@ -1,4 +1,6 @@
-import type { Character, Companion, Entity, Quest, Stance } from '../game/types.ts';
+import type { BobaBuffKind, Character, Companion, Entity, Quest, Stance } from '../game/types.ts';
+import { progressTowardNext } from '../game/socialClass.ts';
+import { BOBA_BUFF_LABELS } from '../game/innContent.ts';
 import {
   formationSlotLabel,
   isPartyMemberKo,
@@ -73,6 +75,8 @@ export interface HudContext {
   wildsPartyChrome?: boolean;
   healingPotions?: number;
   healCooldown?: number;
+  bobaBuff?: BobaBuffKind | null;
+  hubEmoteHint?: string;
 }
 
 export function modalSafeTop(_h: { width: number; height: number }): number {
@@ -554,7 +558,9 @@ function drawPausedQueueBanner(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(truncateText(ctx, qLabel, queueW - 24), queueX + queueW / 2, y + queueH / 2);
-  regions.push(touchHitRegion('combat_queue_action', queueX, y, queueW, Math.max(queueH, 44)));
+  const touchH = Math.max(queueH, 44);
+  const touchY = y + queueH - touchH;
+  regions.push(touchHitRegion('combat_queue_action', queueX, touchY, queueW, touchH));
   return queueH;
 }
 
@@ -818,7 +824,20 @@ export function drawInnHud(
     ctx.fillText(`Gold: ${h.player.gold.toLocaleString()}`, pad + 76, pad + 30);
     ctx.fillStyle = INK_MUTED;
     ctx.font = '12px "Source Serif 4", Georgia, serif';
-    ctx.fillText(`Social: ${h.player.socialClass}`, pad + 76, pad + 50);
+    ctx.fillText(`Social: ${h.player.socialClass}`, pad + 76, pad + 44);
+    const prog = progressTowardNext(h.player);
+    const barX = pad + 76;
+    const barY = pad + 50;
+    const barW = topW - 80;
+    ctx.fillStyle = 'rgba(90, 61, 40, 0.35)';
+    ctx.fillRect(barX, barY, barW, 8);
+    ctx.fillStyle = GOLD;
+    ctx.fillRect(barX, barY, barW * prog.pct, 8);
+    if (prog.need > 0) {
+      ctx.fillStyle = INK_MUTED;
+      ctx.font = '9px "Source Serif 4", Georgia, serif';
+      ctx.fillText(`${prog.current}/${prog.need}`, barX + barW - 4, barY + 18);
+    }
     drawMenuButton(ctx, h, regions);
   }
 
@@ -827,7 +846,113 @@ export function drawInnHud(
   }
 
   drawInnPartyButton(ctx, h, regions);
+  drawInnEmoteBar(ctx, h, regions);
   drawHubPartyBar(ctx, h, regions, { stripBottom: pad });
+}
+
+/** Compact hub emote bar — replaces combat actions in the Inn (DR-167). */
+export function drawInnEmoteBar(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext,
+  regions: UiRegion[],
+): number {
+  const pad = h.width < 520 ? 8 : 12;
+  const barH = 48;
+  const gap = 6;
+  const buttons = [
+    { id: 'hub_emote_sip', label: 'Sip' },
+    { id: 'hub_emote_dance', label: 'Dance' },
+    { id: 'hub_emote_wave', label: 'Wave' },
+    { id: 'hub_emote_peace', label: 'Check Peace' },
+  ];
+  const totalW = Math.min(h.width - pad * 2, 420);
+  const btnW = (totalW - gap * (buttons.length - 1)) / buttons.length;
+  const x = (h.width - totalW) / 2;
+  const partyTop = hubPartyBarTop(h);
+  const y = partyTop - barH - 10;
+  ctx.fillStyle = 'rgba(248, 237, 212, 0.94)';
+  roundRectPath(ctx, x - 4, y - 6, totalW + 8, barH + 12, 8);
+  ctx.fill();
+  ctx.strokeStyle = GOLD;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  buttons.forEach((b, i) => {
+    drawClickableButton(ctx, x + i * (btnW + gap), y, btnW, barH, b.label, b.id, 'gold', regions);
+  });
+  return barH + 14;
+}
+
+export function drawPortalTravelOverlay(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext,
+  regions: UiRegion[],
+  opts: { mallUnlocked: boolean },
+): void {
+  const w = h.width;
+  const ht = h.height;
+  ctx.fillStyle = 'rgba(12, 8, 16, 0.45)';
+  ctx.fillRect(0, 0, w, ht);
+  const pw = Math.min(440, w - 24);
+  const ph = Math.min(260, ht - 48);
+  const px = (w - pw) / 2;
+  const py = (ht - ph) / 2;
+  drawParchmentPanel(ctx, px, py, pw, ph);
+  ctx.fillStyle = INK;
+  ctx.font = 'bold 16px Cinzel, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Portal Archway', w / 2, py + 36);
+  ctx.font = '12px "Source Serif 4", Georgia, serif';
+  ctx.fillStyle = INK_MUTED;
+  ctx.fillText('Choose your expedition hub', w / 2, py + 58);
+  drawClickableButton(ctx, px + 20, py + 72, pw - 40, 48, 'Enter the Wilds', 'portal_travel_wilds', 'gold', regions);
+  if (opts.mallUnlocked) {
+    drawClickableButton(
+      ctx,
+      px + 20,
+      py + 130,
+      pw - 40,
+      48,
+      'Portal Mall (upscale hub)',
+      'portal_travel_mall',
+      'dark',
+      regions,
+    );
+  } else {
+    drawDisabledButton(ctx, px + 20, py + 130, pw - 40, 48, 'Portal Mall — need Apprentice rank');
+  }
+  drawClickableButton(ctx, px + pw - 108, py + 12, 96, 44, 'Close', 'overlay_close', 'dark', regions);
+}
+
+export function drawInnkeeperOverlay(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext,
+  regions: UiRegion[],
+  rumorLine: string,
+): void {
+  const w = h.width;
+  const ht = h.height;
+  ctx.fillStyle = 'rgba(12, 8, 16, 0.4)';
+  ctx.fillRect(0, 0, w, ht);
+  const pw = Math.min(480, w - 24);
+  const ph = Math.min(320, ht - 40);
+  const px = (w - pw) / 2;
+  const py = (ht - ph) / 2;
+  drawParchmentPanel(ctx, px, py, pw, ph);
+  ctx.fillStyle = INK;
+  ctx.font = 'bold 17px Cinzel, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Innkeeper Counter', w / 2, py + 34);
+  ctx.font = '12px "Source Serif 4", Georgia, serif';
+  ctx.fillStyle = INK_MUTED;
+  const lines = rumorLine.match(/.{1,52}(\s|$)/g) ?? [rumorLine];
+  lines.slice(0, 3).forEach((ln, i) => ctx.fillText(ln.trim(), w / 2, py + 64 + i * 18));
+  ctx.fillStyle = INK;
+  ctx.font = 'bold 11px Cinzel, Georgia, serif';
+  ctx.fillText('Boba Buff (next expedition)', w / 2, py + 128);
+  drawClickableButton(ctx, px + 16, py + 142, pw - 32, 40, 'Taro Shield +25 HP', 'boba_taro', 'gold', regions);
+  drawClickableButton(ctx, px + 16, py + 188, pw - 32, 40, 'Matcha Flow +Mana Regen', 'boba_matcha', 'dark', regions);
+  drawClickableButton(ctx, px + 16, py + 234, pw - 32, 40, 'Mango Dash +Move Speed', 'boba_mango', 'dark', regions);
+  drawClickableButton(ctx, px + pw - 108, py + 12, 96, 44, 'Close', 'overlay_close', 'dark', regions);
 }
 
 export function drawInnPartyButton(
@@ -944,6 +1069,22 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
   if (!h.hideTopHudChrome) {
     drawMenuButton(ctx, h, regions);
     drawVersionBadge(ctx, h);
+    if (h.bobaBuff) {
+      const label = BOBA_BUFF_LABELS[h.bobaBuff] ?? h.bobaBuff;
+      ctx.font = 'bold 10px Cinzel, Georgia, serif';
+      const tw = ctx.measureText(label).width + 16;
+      const bx = h.width - tw - 14;
+      const by = 38;
+      ctx.fillStyle = 'rgba(22, 18, 14, 0.82)';
+      roundRectPath(ctx, bx, by, tw, 22, 6);
+      ctx.fill();
+      ctx.strokeStyle = '#98e4c8';
+      ctx.stroke();
+      ctx.fillStyle = PARCHMENT;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, bx + tw / 2, by + 11);
+    }
   }
 
   const menu = h.hideTopHudChrome ? null : menuButtonRect(h);
@@ -1020,10 +1161,8 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
       let bottom = h.height - pad;
       const partyH = partyMeasure.partyH;
       const partyY = bottom - partyH;
-      bottom = partyY - STACK_GAP;
       const stanceH = aiCompanions ? COMBAT_STANCE_BAR_H : 0;
-      const stanceY = aiCompanions ? bottom - stanceH : partyY;
-      if (aiCompanions) bottom = stanceY - STACK_GAP;
+      const stanceY = aiCompanions ? partyY - STACK_GAP - stanceH - 8 : partyY;
       const actionY = h.height - pad - actionLandscapeH;
       const pauseY = actionY - STACK_GAP - PAUSE_H;
       const pauseX = actionLeft;
@@ -1362,6 +1501,17 @@ export function drawCharacterPanel(
     ctx.font = '11px Cinzel, Georgia, serif';
     ctx.fillText(p.species.replace(/_/g, ' '), nameX, innerY + (landscape ? 62 : 80));
   }
+
+  const socProg = progressTowardNext(p);
+  ctx.fillStyle = 'rgba(244, 232, 206, 0.85)';
+  ctx.font = '11px Cinzel, Georgia, serif';
+  const socY = stackPanels && !landscape ? statStartY - 18 : innerY + (landscape ? 94 : 100);
+  ctx.fillText(`Social rank: ${p.socialClass}`, leftX + 16, socY);
+  const sBarW = panelW - 32;
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(leftX + 16, socY + 6, sBarW, 7);
+  ctx.fillStyle = GOLD;
+  ctx.fillRect(leftX + 16, socY + 6, sBarW * socProg.pct, 7);
 
   const stats: [string, number][] = [
     ['HP', maxHpFromStats(p)],

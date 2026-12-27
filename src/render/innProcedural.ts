@@ -1,215 +1,417 @@
-import { INN_HALL } from '../scenes/innScene.ts';
-import type { InnWorldPaint } from './sceneSpace.ts';
+import { INN_HALL, INN_INTERACTABLES } from '../scenes/innScene.ts';
+import type { InnWorldPaint, PaintedLayout } from './sceneSpace.ts';
+import { worldToPainted } from './sceneSpace.ts';
+import {
+  drawScreenIsoBox,
+  drawSoftLightShaftScreen,
+  drawWarmPlankFloorScreen,
+  fillWorldQuad as fillWorldRect,
+  hubContactShadowScreen,
+} from './hubDrawIso.ts';
 
-const WALL = '#4a3528';
-const WAINSCOT = '#6b4a32';
-const FLOOR_A = '#8b6914';
-const FLOOR_B = '#7a5c12';
-const RUG = '#9a3a2a';
+const TIMBER = '#7a5238';
+const TIMBER_DARK = '#5c3d28';
+const CREAM = '#f6efe2';
+const WAINSCOT = '#dcc9a8';
 
-/** Procedural isometric-flavored tavern interior (DR-157) — no flat hub JPEG. */
+/** Painterly sunlit Abobatheosis Inn — DR-170 / DR-171 visual bar. */
 export function drawProceduralInnHub(
   ctx: CanvasRenderingContext2D,
+  layout: PaintedLayout,
   hall: Pick<InnWorldPaint, 'minX' | 'minY' | 'width' | 'height'>,
-  ppu: number,
   t: number,
 ): void {
   const pad = 6;
-  ctx.fillStyle = '#2c1d14';
-  ctx.fillRect(hall.minX - pad, hall.minY - pad, hall.width + pad * 2, hall.height + pad * 2);
-  ctx.fillStyle = WALL;
-  ctx.fillRect(hall.minX - pad, hall.minY - pad, hall.width + pad * 2, hall.height + pad * 2);
-
-  const wx = hall.minX + 0.5;
-  const wy = hall.minY + 0.5;
-  const ww = hall.width - 1;
-  const wh = hall.height - 1;
-
-  // Outer walls
-  ctx.fillStyle = WALL;
-  ctx.fillRect(wx - 0.8, wy - 1.1, ww + 1.6, wh + 1.4);
-  ctx.fillStyle = WAINSCOT;
-  ctx.fillRect(wx - 0.55, wy - 0.85, ww + 1.1, wh + 1.0);
-
-  // Checkered wood floor
-  const tile = 1.1;
-  for (let gy = wy; gy < wy + wh; gy += tile * 0.55) {
-    for (let gx = wx; gx < wx + ww; gx += tile) {
-      const cx = Math.floor((gx - wx) / tile);
-      const cy = Math.floor((gy - wy) / (tile * 0.55));
-      ctx.fillStyle = (cx + cy) % 2 === 0 ? FLOOR_A : FLOOR_B;
-      ctx.fillRect(gx, gy, tile, tile * 0.55);
-    }
-  }
-
-  // Dance floor lit tiles
-  const dc = INN_HALL.danceCenter;
-  ctx.save();
-  ctx.globalAlpha = 0.85 + Math.sin(t * 3) * 0.08;
-  for (let i = -2; i <= 2; i++) {
-    for (let j = -1; j <= 1; j++) {
-      const parity = (i + j + 100) % 2;
-      ctx.fillStyle = parity ? '#c89b3c' : '#a67c28';
-      ctx.fillRect(dc.x + i * 0.9 - 0.45, dc.y + j * 0.5 - 0.25, 0.9, 0.5);
-    }
-  }
-  ctx.restore();
-
-  // Warm rugs
-  ctx.fillStyle = RUG;
-  ctx.globalAlpha = 0.55;
+  const outer = [
+    { x: hall.minX - pad, y: hall.minY - pad },
+    { x: hall.minX + hall.width + pad, y: hall.minY - pad },
+    { x: hall.minX + hall.width + pad, y: hall.minY + hall.height + pad },
+    { x: hall.minX - pad, y: hall.minY + hall.height + pad },
+  ].map((p) => worldToPainted(p, layout));
+  ctx.fillStyle = '#d4c4a8';
   ctx.beginPath();
-  ctx.ellipse(20, 11.5, 2.4, 1.1, 0, 0, Math.PI * 2);
+  ctx.moveTo(outer[0]!.x, outer[0]!.y);
+  for (let i = 1; i < outer.length; i++) ctx.lineTo(outer[i]!.x, outer[i]!.y);
+  ctx.closePath();
   ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(26, 13.5, 2, 0.9, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.globalAlpha = 1;
 
-  drawBarCounter(ctx, ppu, t);
-  drawPortalArch(ctx, t);
-  drawSpeciesBooth(ctx, t);
-  drawHearth(ctx, t);
-  drawArenaRing(ctx, t);
-  drawTables(ctx);
-  drawLanterns(ctx, t);
+  const wx = hall.minX + 0.45;
+  const wy = hall.minY + 0.45;
+  const ww = hall.width - 0.9;
+  const wh = hall.height - 0.9;
 
-  drawMerchantStalls(ctx, t);
-  drawRestAlcove(ctx, t);
-  drawSpeciesMachine(ctx, t);
+  drawNorthWall(ctx, layout, wx, wy, ww, t);
+  drawSideWalls(ctx, layout, wx, wy, ww, wh);
+  drawWarmPlankFloorScreen(ctx, layout, wx + 0.35, wy + 1.05, ww - 0.7, wh - 1.15);
 
+  drawSoftLightShaftScreen(
+    ctx,
+    layout,
+    wx + 4.5,
+    wy + 1.2,
+    wx + 9,
+    wy + wh - 0.5,
+    0.22 + Math.sin(t) * 0.04,
+  );
+  drawSoftLightShaftScreen(
+    ctx,
+    layout,
+    wx + ww - 4.5,
+    wy + 1.2,
+    wx + ww - 9,
+    wy + wh - 0.5,
+    0.2 + Math.sin(t + 1) * 0.04,
+  );
+  drawSoftLightShaftScreen(ctx, layout, wx + ww * 0.52, wy + 1.0, wx + ww * 0.58, wy + wh - 0.3, 0.18);
+
+  drawBobaBanners(ctx, layout, t);
+  drawPottedGreenery(ctx, layout);
+
+  drawNorthPortalArch(ctx, layout, t);
+  drawWestBobaBar(ctx, layout, t);
+  drawEastDancePlatform(ctx, layout, t);
+  drawCenterHearth(ctx, layout, t);
+  drawSouthArenaStalls(ctx, layout, t);
+  drawTavernTables(ctx, layout, t);
 }
 
-function drawBarCounter(ctx: CanvasRenderingContext2D, _ppu: number, t: number): void {
-  ctx.fillStyle = '#5c3d28';
-  ctx.fillRect(16.5, 5.9, 11, 1.35);
-  ctx.fillStyle = '#8b5a3c';
-  ctx.fillRect(16.6, 5.75, 10.8, 0.35);
-  const glow = 0.35 + Math.sin(t * 5) * 0.12;
-  const g = ctx.createLinearGradient(16.5, 6, 27.5, 7.5);
-  g.addColorStop(0, `rgba(255, 180, 90, ${glow})`);
-  g.addColorStop(1, 'rgba(255, 120, 60, 0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(16.5, 6.2, 11, 1.2);
+function drawNorthWall(
+  ctx: CanvasRenderingContext2D,
+  layout: PaintedLayout,
+  wx: number,
+  wy: number,
+  ww: number,
+  t: number,
+): void {
+  const h = 1.35;
+  fillWorldRect(ctx, layout, wx, wy - 0.15, ww, h, CREAM);
+  fillWorldRect(ctx, layout, wx, wy + h - 0.42, ww, 0.38, WAINSCOT);
+
+  for (const bx of [wx + 3.5, wx + ww * 0.5 - 1.2, wx + ww - 5.5]) {
+    fillWorldRect(ctx, layout, bx, wy - 0.1, 0.22, h + 0.2, TIMBER_DARK);
+  }
+
+  const windows = [wx + 5.5, wx + ww - 6.5];
+  for (const winX of windows) {
+    fillWorldRect(ctx, layout, winX, wy + 0.15, 1.6, 0.85, 'rgba(180, 220, 255, 0.55)');
+    const glow = 0.4 + Math.sin(t * 2 + winX) * 0.1;
+    fillWorldRect(ctx, layout, winX + 0.1, wy + 0.2, 1.4, 0.7, `rgba(255, 230, 160, ${glow})`);
+  }
 }
 
-function drawPortalArch(ctx: CanvasRenderingContext2D, t: number): void {
-  const px = 9.2;
-  const py = 8.5;
-  ctx.strokeStyle = '#c89b3c';
-  ctx.lineWidth = 0.12;
+function drawSideWalls(
+  ctx: CanvasRenderingContext2D,
+  layout: PaintedLayout,
+  wx: number,
+  wy: number,
+  ww: number,
+  wh: number,
+): void {
+  const leftA = worldToPainted({ x: wx - 0.5, y: wy }, layout);
+  const leftB = worldToPainted({ x: wx + 1.0, y: wy + wh }, layout);
+  const gradL = ctx.createLinearGradient(leftA.x, leftA.y, leftB.x, leftB.y);
+  gradL.addColorStop(0, '#c9b896');
+  gradL.addColorStop(1, 'rgba(201, 184, 150, 0)');
+  fillWorldRect(ctx, layout, wx - 0.5, wy, 1.5, wh, gradL);
+  const gradR = ctx.createLinearGradient(
+    worldToPainted({ x: wx + ww, y: wy }, layout).x,
+    worldToPainted({ x: wx + ww, y: wy }, layout).y,
+    worldToPainted({ x: wx + ww - 1.2, y: wy + wh }, layout).x,
+    worldToPainted({ x: wx + ww - 1.2, y: wy + wh }, layout).y,
+  );
+  gradR.addColorStop(0, '#c9b896');
+  gradR.addColorStop(1, 'rgba(201, 184, 150, 0)');
+  fillWorldRect(ctx, layout, wx + ww - 0.5, wy, 1.5, wh, gradR);
+  fillWorldRect(ctx, layout, wx, wy + wh - 0.28, ww, 0.22, TIMBER);
+}
+
+function drawBobaBanners(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
+  const colors = ['#f4a8c8', '#98e4c8', '#ffd87a', '#c8b0ff', '#ffb0a0'];
+  const spots = [
+    { x: 14.5, y: 6.0 },
+    { x: 22, y: 5.75 },
+    { x: 29.5, y: 6.0 },
+  ];
+  spots.forEach((b, i) => {
+    const sway = Math.sin(t * 2.2 + i) * 0.06;
+    const p1 = worldToPainted({ x: b.x - 0.3, y: b.y }, layout);
+    const p2 = worldToPainted({ x: b.x + 0.3, y: b.y }, layout);
+    const p3 = worldToPainted({ x: b.x + 0.22 + sway, y: b.y + 1.05 }, layout);
+    const p4 = worldToPainted({ x: b.x - 0.22 + sway, y: b.y + 1.1 }, layout);
+    ctx.fillStyle = colors[i % colors.length]!;
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.lineTo(p3.x, p3.y);
+    ctx.lineTo(p4.x, p4.y);
+    ctx.closePath();
+    ctx.fill();
+    const pc = worldToPainted({ x: b.x, y: b.y + 0.42 }, layout);
+    ctx.fillStyle = '#fff8ec';
+    ctx.beginPath();
+    ctx.arc(pc.x, pc.y, 0.16 * layout.pixelsPerUnit, 0, Math.PI * 2);
+    ctx.fill();
+    fillWorldRect(ctx, layout, b.x - 0.02, b.y - 0.35, 0.04, 0.4, 'rgba(90, 60, 40, 0.5)');
+  });
+}
+
+function drawPottedGreenery(ctx: CanvasRenderingContext2D, layout: PaintedLayout): void {
+  const pots = [
+    { x: 9.2, y: 8.8 },
+    { x: 34.8, y: 8.9 },
+    { x: 17.2, y: 16.4 },
+    { x: 26.8, y: 16.5 },
+  ];
+  for (const p of pots) {
+    hubContactShadowScreen(ctx, layout, p.x, p.y, 0.32, 0.1, 0.25);
+    drawScreenIsoBox(ctx, layout, p.x, p.y, 0.38, 0.28, 0.22, {
+      top: '#8b5a3c',
+      left: '#6b4428',
+      right: '#5a3820',
+    });
+    const ppu = layout.pixelsPerUnit;
+    const cen = worldToPainted({ x: p.x, y: p.y - 0.35 }, layout);
+    ctx.fillStyle = '#5a9a55';
+    ctx.beginPath();
+    ctx.arc(cen.x, cen.y, 0.26 * ppu, 0, Math.PI * 2);
+    ctx.fill();
+    const leaf = worldToPainted({ x: p.x - 0.12, y: p.y - 0.42 }, layout);
+    ctx.fillStyle = '#78c070';
+    ctx.beginPath();
+    ctx.arc(leaf.x, leaf.y, 0.14 * ppu, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawNorthPortalArch(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
+  const px = INN_HALL.portalCenter.x;
+  const py = INN_HALL.portalCenter.y;
+  hubContactShadowScreen(ctx, layout, px, py + 1.2, 1.5, 0.35, 0.28);
+
+  drawScreenIsoBox(ctx, layout, px - 1.1, py + 1.0, 0.35, 0.5, 1.1, {
+    top: '#b8a898',
+    left: '#8a7868',
+    right: '#6a5a4a',
+  });
+  drawScreenIsoBox(ctx, layout, px + 1.1, py + 1.0, 0.35, 0.5, 1.1, {
+    top: '#b8a898',
+    left: '#8a7868',
+    right: '#6a5a4a',
+  });
+
+  const archC = worldToPainted({ x: px, y: py + 0.35 }, layout);
+  ctx.strokeStyle = '#d4a84b';
+  ctx.lineWidth = 2.2;
   ctx.beginPath();
-  ctx.arc(px + 0.6, py, 1.4, Math.PI, 0);
+  ctx.arc(archC.x, archC.y, 1.55 * layout.pixelsPerUnit, Math.PI, 0);
   ctx.stroke();
-  ctx.fillStyle = '#2a1848';
-  ctx.fillRect(px, py - 0.2, 1.2, 2.6);
-  const pulse = 0.5 + Math.sin(t * 4) * 0.2;
-  ctx.fillStyle = `rgba(160, 100, 255, ${pulse})`;
-  ctx.fillRect(px + 0.15, py + 0.2, 0.9, 2.1);
-  ctx.fillStyle = `rgba(255, 210, 80, ${pulse * 0.6})`;
-  ctx.fillRect(px + 0.35, py + 0.5, 0.5, 1.5);
+
+  const pulse = 0.55 + Math.sin(t * 4) * 0.2;
+  const portalC = worldToPainted({ x: px, y: py + 0.9 }, layout);
+  const portalG = ctx.createRadialGradient(portalC.x, portalC.y, 6, portalC.x, portalC.y, 1.2 * layout.pixelsPerUnit);
+  portalG.addColorStop(0, `rgba(180, 255, 230, ${pulse})`);
+  portalG.addColorStop(0.45, `rgba(140, 100, 255, ${pulse * 0.7})`);
+  portalG.addColorStop(1, 'rgba(80, 40, 120, 0)');
+  ctx.fillStyle = portalG;
+  fillWorldRect(ctx, layout, px - 1.1, py + 0.2, 2.2, 2.0, portalG);
+
+  for (let i = 0; i < 5; i++) {
+    const a = t * 3 + i * 1.25;
+    const sp = worldToPainted(
+      { x: px + Math.cos(a) * 0.5, y: py + 0.7 + Math.sin(a) * 0.4 },
+      layout,
+    );
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.35 + Math.sin(a) * 0.15})`;
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y, 0.08 * layout.pixelsPerUnit, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
-function drawSpeciesBooth(ctx: CanvasRenderingContext2D, t: number): void {
-  ctx.fillStyle = '#3d2858';
-  ctx.fillRect(31.2, 13.2, 2.4, 2.2);
-  ctx.strokeStyle = '#b088ff';
-  ctx.lineWidth = 0.08;
-  ctx.strokeRect(31.3, 13.3, 2.2, 2);
-  ctx.fillStyle = `rgba(140, 80, 255, ${0.4 + Math.sin(t * 6) * 0.15})`;
+function drawWestBobaBar(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
+  const bx = 9.5;
+  const by = 10.2;
+  hubContactShadowScreen(ctx, layout, bx + 1.5, by + 0.5, 2.2, 0.45, 0.3);
+
+  drawScreenIsoBox(ctx, layout, bx, by, 2.8, 1.1, 0.55, {
+    top: '#c49a6c',
+    left: '#8b5a3c',
+    right: '#6b4428',
+  });
+  drawScreenIsoBox(ctx, layout, bx + 2.4, by + 0.15, 1.4, 0.85, 0.48, {
+    top: '#d4aa78',
+    left: '#9a6a48',
+    right: '#7a5238',
+  });
+
+  for (let i = 0; i < 3; i++) {
+    const cupColors = ['#f4a8c8', '#98e4c8', '#ffe8a0'];
+    fillWorldRect(ctx, layout, bx + 0.4 + i * 0.55, by - 0.35, 0.28, 0.32, cupColors[i]!);
+    fillWorldRect(ctx, layout, bx + 0.48 + i * 0.55, by - 0.42, 0.12, 0.08, 'rgba(40,30,20,0.25)');
+  }
+
+  const steam = 0.35 + Math.sin(t * 6) * 0.15;
+  for (let i = 0; i < 4; i++) {
+    const st = worldToPainted(
+      { x: bx + 1 + i * 0.45, y: by - 0.55 - Math.sin(t * 5 + i) * 0.08 },
+      layout,
+    );
+    ctx.fillStyle = `rgba(255, 250, 245, ${steam})`;
+    ctx.beginPath();
+    ctx.arc(st.x, st.y, 0.12 * layout.pixelsPerUnit, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  for (let s = 0; s < 2; s++) {
+    drawScreenIsoBox(ctx, layout, bx + 0.5 + s * 1.3, by + 0.85, 0.35, 0.32, 0.28, {
+      top: TIMBER,
+      left: TIMBER_DARK,
+      right: '#4a3020',
+    });
+  }
+}
+
+function drawEastDancePlatform(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
+  const dc = INN_HALL.danceCenter;
+  hubContactShadowScreen(ctx, layout, dc.x, dc.y + 0.3, 2.1, 0.55, 0.26);
+
+  drawScreenIsoBox(ctx, layout, dc.x, dc.y, 3.6, 2.0, 0.18, {
+    top: '#e8c878',
+    left: '#c49a50',
+    right: '#a07838',
+  });
+
+  const lights = 8;
+  for (let i = 0; i < lights; i++) {
+    const lx = dc.x - 1.5 + (i * 3) / (lights - 1);
+    const flick = 0.55 + Math.sin(t * 6 + i * 0.9) * 0.35;
+    const l0 = worldToPainted({ x: lx, y: dc.y - 1.1 }, layout);
+    const l1 = worldToPainted({ x: lx + 0.05, y: dc.y - 0.55 }, layout);
+    const l2 = worldToPainted({ x: lx, y: dc.y - 0.25 }, layout);
+    ctx.strokeStyle = `rgba(255, 200, 120, ${flick})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(l0.x, l0.y);
+    ctx.quadraticCurveTo(l1.x, l1.y, l2.x, l2.y);
+    ctx.stroke();
+    const bulb = worldToPainted({ x: lx, y: dc.y - 1.15 }, layout);
+    ctx.fillStyle = `rgba(255, 230, 160, ${flick})`;
+    ctx.beginPath();
+    ctx.arc(bulb.x, bulb.y, 0.07 * layout.pixelsPerUnit, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  drawScreenIsoBox(ctx, layout, dc.x + 1.4, dc.y - 0.5, 1.8, 0.55, 0.65, {
+    top: '#9a7040',
+    left: '#7a5830',
+    right: '#5a4020',
+  });
+}
+
+function drawCenterHearth(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
+  const hx = INN_HALL.hearthCenter.x;
+  const hy = INN_HALL.hearthCenter.y;
+  hubContactShadowScreen(ctx, layout, hx, hy + 0.35, 1.6, 0.4, 0.28);
+
+  drawScreenIsoBox(ctx, layout, hx, hy + 0.15, 2.8, 1.6, 0.42, {
+    top: '#a89888',
+    left: '#787068',
+    right: '#585048',
+  });
+
+  const fire = 0.72 + Math.sin(t * 9) * 0.2;
+  const fireC = worldToPainted({ x: hx, y: hy - 0.05 }, layout);
+  const fg = ctx.createRadialGradient(fireC.x, fireC.y, 4, fireC.x, fireC.y, 0.85 * layout.pixelsPerUnit);
+  fg.addColorStop(0, `rgba(255, 220, 120, ${fire})`);
+  fg.addColorStop(0.5, `rgba(255, 140, 60, ${fire * 0.85})`);
+  fg.addColorStop(1, 'rgba(200, 60, 20, 0)');
+  ctx.fillStyle = fg;
   ctx.beginPath();
-  ctx.arc(32.4, 14.2, 0.55, 0, Math.PI * 2);
+  ctx.arc(fireC.x, fireC.y, 0.75 * layout.pixelsPerUnit, 0, Math.PI * 2);
+  ctx.fill();
+
+  const rug = worldToPainted({ x: hx, y: hy + 0.55 }, layout);
+  ctx.fillStyle = 'rgba(154, 58, 42, 0.45)';
+  ctx.beginPath();
+  ctx.ellipse(rug.x, rug.y, 1.35 * layout.pixelsPerUnit, 0.55 * layout.pixelsPerUnit, 0, 0, Math.PI * 2);
   ctx.fill();
 }
 
-function drawHearth(ctx: CanvasRenderingContext2D, t: number): void {
-  ctx.fillStyle = '#3a2820';
-  ctx.fillRect(30.5, 5.5, 3.2, 2.4);
-  const fire = 0.65 + Math.sin(t * 8) * 0.2;
-  ctx.fillStyle = `rgba(255, 120, 40, ${fire})`;
-  ctx.beginPath();
-  ctx.arc(32.1, 6.8, 0.7, 0, Math.PI * 2);
-  ctx.fill();
-}
+function drawSouthArenaStalls(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
+  const arena = INN_INTERACTABLES.find((z) => z.zone === 'arena');
+  const ax = arena?.pos.x ?? 12;
+  const ay = arena?.pos.y ?? 15.9;
+  hubContactShadowScreen(ctx, layout, ax, ay, 1.7, 0.5, 0.22);
 
-function drawArenaRing(ctx: CanvasRenderingContext2D, _t: number): void {
-  ctx.strokeStyle = 'rgba(200, 155, 60, 0.75)';
-  ctx.lineWidth = 0.1;
-  ctx.setLineDash([0.25, 0.18]);
+  for (const angle of [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5]) {
+    const px = ax + Math.cos(angle) * 1.45;
+    const py = ay + Math.sin(angle) * 0.85;
+    drawScreenIsoBox(ctx, layout, px, py, 0.18, 0.18, 0.55, {
+      top: TIMBER,
+      left: TIMBER_DARK,
+      right: '#4a3020',
+    });
+  }
+  const ac = worldToPainted({ x: ax, y: ay }, layout);
+  ctx.strokeStyle = 'rgba(180, 140, 90, 0.65)';
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([5, 4]);
   ctx.beginPath();
-  ctx.ellipse(12.8, 15.2, 1.6, 1.0, 0, 0, Math.PI * 2);
+  ctx.ellipse(ac.x, ac.y, 1.55 * layout.pixelsPerUnit, 0.92 * layout.pixelsPerUnit, 0, 0, Math.PI * 2);
   ctx.stroke();
   ctx.setLineDash([]);
+
+  const stalls = [
+    { x: 15.4, y: 15.5, w: 2.6 },
+    { x: 22, y: 15.35, w: 2.4 },
+    { x: 28.6, y: 15.5, w: 2.6 },
+  ];
+  for (const s of stalls) {
+    hubContactShadowScreen(ctx, layout, s.x, s.y + 0.35, s.w * 0.45, 0.2, 0.22);
+    drawScreenIsoBox(ctx, layout, s.x, s.y, s.w, 0.75, 0.62, {
+      top: '#d4a878',
+      left: '#a07850',
+      right: '#806040',
+    });
+    fillWorldRect(
+      ctx,
+      layout,
+      s.x - s.w / 2 + 0.15,
+      s.y - 0.55,
+      s.w - 0.3,
+      0.12,
+      `rgba(255, 220, 170, ${0.3 + Math.sin(t * 4 + s.x) * 0.08})`,
+    );
+    if (s.x < 17) {
+      fillWorldRect(ctx, layout, s.x - 0.35, s.y - 0.85, 0.7, 0.55, '#f4e8ce');
+    }
+  }
 }
 
-function drawTables(ctx: CanvasRenderingContext2D): void {
-  const spots: { x: number; y: number }[] = [
-    { x: 19.5, y: 14.8 },
-    { x: 24.5, y: 15.5 },
-    { x: 28, y: 11.5 },
+function drawTavernTables(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
+  const spots = [
+    { x: 20.2, y: 13.2 },
+    { x: 23.8, y: 13.4 },
+    { x: 19.1, y: 12.5 },
   ];
   for (const s of spots) {
-    ctx.fillStyle = '#5a3f28';
-    ctx.beginPath();
-    ctx.ellipse(s.x, s.y, 0.55, 0.32, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#4a3020';
-    ctx.fillRect(s.x - 0.08, s.y + 0.1, 0.16, 0.35);
-  }
-}
-
-function drawLanterns(ctx: CanvasRenderingContext2D, t: number): void {
-  const lamps = [
-    { x: 12, y: 6.5 },
-    { x: 22, y: 6.2 },
-    { x: 32, y: 6.5 },
-    { x: 18, y: 16.8 },
-    { x: 28, y: 16.8 },
-  ];
-  for (const l of lamps) {
-    const flick = 0.5 + Math.sin(t * 7 + l.x) * 0.25;
-    ctx.fillStyle = `rgba(255, 200, 100, ${flick})`;
-    ctx.beginPath();
-    ctx.arc(l.x, l.y, 0.35, 0, Math.PI * 2);
-    ctx.fill();
-    const g = ctx.createRadialGradient(l.x, l.y, 0, l.x, l.y, 3.5);
-    g.addColorStop(0, `rgba(255, 180, 80, ${flick * 0.35})`);
-    g.addColorStop(1, 'rgba(255, 120, 40, 0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(l.x - 3.5, l.y - 3.5, 7, 7);
-  }
-}
-
-function drawMerchantStalls(ctx: CanvasRenderingContext2D, t: number): void {
-  ctx.fillStyle = '#6b4a32';
-  ctx.fillRect(18.6, 14.9, 3.2, 1.1);
-  ctx.fillRect(21.8, 14.9, 3.2, 1.1);
-  for (let i = 0; i < 3; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#c89b3c' : '#8b5a3c';
-    ctx.fillRect(19 + i * 1.05, 14.75, 0.55, 1.35);
-  }
-  ctx.fillStyle = `rgba(255, 200, 120, ${0.25 + Math.sin(t * 5) * 0.08})`;
-  ctx.fillRect(19.2, 14.5, 2.8, 0.25);
-}
-
-function drawRestAlcove(ctx: CanvasRenderingContext2D, t: number): void {
-  ctx.fillStyle = '#4a3028';
-  ctx.fillRect(30.8, 5.35, 2.6, 2.55);
-  ctx.fillStyle = '#8b6914';
-  ctx.fillRect(31.1, 6.1, 2.0, 1.0);
-  const warm = 0.45 + Math.sin(t * 4) * 0.12;
-  ctx.fillStyle = `rgba(255, 170, 90, ${warm})`;
-  ctx.beginPath();
-  ctx.arc(32.0, 6.35, 0.35, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-function drawSpeciesMachine(ctx: CanvasRenderingContext2D, t: number): void {
-  ctx.fillStyle = '#2e2248';
-  ctx.fillRect(31.0, 13.0, 2.8, 2.5);
-  for (let i = 0; i < 3; i++) {
-    const pulse = 0.35 + Math.sin(t * 6 + i) * 0.15;
-    ctx.fillStyle = `rgba(120, 200, 255, ${pulse})`;
-    ctx.fillRect(31.25 + i * 0.75, 13.35, 0.45, 1.8);
+    hubContactShadowScreen(ctx, layout, s.x, s.y + 0.15, 0.45, 0.14, 0.24);
+    drawScreenIsoBox(ctx, layout, s.x, s.y, 0.95, 0.65, 0.38, {
+      top: '#c49a6c',
+      left: '#8b5a3c',
+      right: '#6b4428',
+    });
+    drawScreenIsoBox(ctx, layout, s.x - 0.35, s.y + 0.35, 0.22, 0.22, 0.3, {
+      top: TIMBER,
+      left: TIMBER_DARK,
+      right: '#4a3020',
+    });
+    if (Math.sin(t * 2 + s.x) > 0.3) {
+      const cup = worldToPainted({ x: s.x + 0.15, y: s.y - 0.22 }, layout);
+      ctx.fillStyle = '#f4c8d8';
+      ctx.beginPath();
+      ctx.arc(cup.x, cup.y, 0.09 * layout.pixelsPerUnit, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 }

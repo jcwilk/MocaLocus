@@ -19,6 +19,10 @@ export type Stance = 'attack' | 'defend' | 'heal';
 
 export type SocialClass = 'Wanderer' | 'Apprentice' | 'Journeyman' | 'Master' | 'Legend';
 
+export type BobaBuffKind = 'taro_shield' | 'matcha_flow' | 'mango_dash';
+
+export type HubScene = 'inn' | 'mall';
+
 export interface SpeciesBonus {
   health: number;
   mana: number;
@@ -84,6 +88,10 @@ export interface Character {
   socialProgress: number;
   relationships: Record<string, number>;
   healingPotions?: number;
+  /** Boba buff for the next Wilds / Mall expedition (DR-164). */
+  bobaBuff?: BobaBuffKind | null;
+  /** Skip Apprentice gate for Portal Mall playtests (DR-165). */
+  portalMallPass?: boolean;
 }
 
 export type FormationSlot = 'front' | 'flank' | 'back';
@@ -125,8 +133,10 @@ export interface GameSnapshot {
   wildsSeed: number;
   runNumber: number;
   completedRuns: number;
-  scene: 'inn' | 'wilds' | 'create';
+  scene: 'inn' | 'wilds' | 'create' | 'mall';
   explorationDone: boolean;
+  wildsRunMode?: 'standard' | 'mall_expedition';
+  rumorIndex?: number;
 }
 
 export interface Vec2 {

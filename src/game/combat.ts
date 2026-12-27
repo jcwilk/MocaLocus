@@ -89,8 +89,9 @@ export function updateCombat(
       active.dashCooldown = 0.8;
       active.invuln = 0.25;
     } else if (move.x || move.y) {
-      active.pos.x += move.x * MOVE_SPEED * dt;
-      active.pos.y += move.y * MOVE_SPEED * dt;
+      const speedMul = active.isPlayer && playerChar.bobaBuff === 'mango_dash' ? 1.15 : 1;
+      active.pos.x += move.x * MOVE_SPEED * speedMul * dt;
+      active.pos.y += move.y * MOVE_SPEED * speedMul * dt;
     }
     active.vel.x = 0;
     active.vel.y = 0;
