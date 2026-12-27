@@ -106,6 +106,7 @@ import {
   canSwitchToPartyIndex,
   clampPartySwitchIndex,
   dismissCompanion,
+  companionIdFromPartyAction,
   recruitCompanion,
   setCompanionStance,
   shouldEnterGhostDimension,
@@ -485,14 +486,14 @@ export class Game {
       return;
     }
     if (id.startsWith('roster_recruit_') || id.startsWith('inspect_recruit_')) {
-      const cid = id.split('_').pop()!;
-      const c = this.companions.find((x) => x.id === cid);
+      const cid = companionIdFromPartyAction(id);
+      const c = cid ? this.companions.find((x) => x.id === cid) : undefined;
       if (c) this.applyRecruit(c);
       return;
     }
     if (id.startsWith('roster_dismiss_') || id.startsWith('inspect_dismiss_')) {
-      const cid = id.split('_').pop()!;
-      const c = this.companions.find((x) => x.id === cid);
+      const cid = companionIdFromPartyAction(id);
+      const c = cid ? this.companions.find((x) => x.id === cid) : undefined;
       if (c) this.applyDismiss(c);
       return;
     }
@@ -587,14 +588,17 @@ export class Game {
         'ghost_resurrect',
         'run_summary_return',
         'open_menu',
+        'open_party_roster',
         'menu_close',
         'menu_resume',
         'menu_character',
         'menu_save',
         'menu_new_hero',
-        'menu_backdrop',
         'combat_pause_toggle',
         'combat_queue_action',
+        'stance_attack',
+        'stance_defend',
+        'stance_heal',
         'overlay_close',
         'character_close',
         'socket_close',
@@ -610,12 +614,22 @@ export class Game {
         }
       }
       if (!consumed) {
-        for (const r of this.uiRegions) {
+        const interactive = this.uiRegions.filter((r) => r.id !== 'menu_backdrop');
+        for (const r of interactive) {
           if (pointInRegion(mx, my, r)) {
             this.handleUiAction(r.id);
             consumed = true;
             break;
           }
+        }
+      }
+      if (!consumed) {
+        const backdrop = this.uiRegions.find(
+          (r) => r.id === 'menu_backdrop' && pointInRegion(mx, my, r),
+        );
+        if (backdrop) {
+          this.handleUiAction('menu_backdrop');
+          consumed = true;
         }
       }
       if (!consumed && !this.overlay) this.handleScenePointerTap(mx, my);
@@ -1119,6 +1133,28 @@ export class Game {
     this.hint = '';
   }
 
+  resetInnPresenceAfterWilds(): void {
+    this.innPlayerPos = clampInnPos({
+      x: INN_HALL.danceCenter.x,
+      y: INN_HALL.danceCenter.y + 2,
+    });
+    this.walkTarget = null;
+    this.walkOnArrive = null;
+    this.innCam = clampInnCamera(
+      { x: this.innPlayerPos.x, y: this.innPlayerPos.y },
+      this.viewW,
+      this.viewH,
+    );
+    const recruits = this.partyIds
+      .map((id) => this.companions.find((c) => c.id === id))
+      .filter((c): c is Companion => !!c);
+    const trail = trailingFormationTargets(this.innPlayerPos, recruits.length);
+    recruits.forEach((c, i) => {
+      const pos = trail[i] ?? { ...this.innPlayerPos };
+      this.innCompanionPos[c.id] = clampInnPos(pos);
+    });
+  }
+
   resurrectFromGhostDimension(): void {
     this.prepareNextRunAfterFinish();
     this.scene = 'inn';
@@ -1128,6 +1164,7 @@ export class Game {
     this.ghostLossSnapshot = null;
     this.entities = [];
     this.restorePartyAtInn();
+    this.resetInnPresenceAfterWilds();
     this.hint = 'Resurrected at Abobatheosis Inn — HP and mana restored';
     this.quests.forEach((q) => {
       if (q.completed) q.active = false;
@@ -1152,6 +1189,7 @@ export class Game {
     this.runLoot = 0;
     this.entities = [];
     this.restorePartyAtInn();
+    this.resetInnPresenceAfterWilds();
     this.hint = 'Back at Abobatheosis Inn — loot banked, companions healed';
     this.quests.forEach((q) => {
       if (q.completed) q.active = false;

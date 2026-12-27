@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createNpcCompanion, createPlayer, maxHpFromStats } from '../src/game/character.ts';
 import {
   canAddCompanion,
+  companionIdFromPartyAction,
   canSwitchToPartyIndex,
   clampPartySwitchIndex,
   dismissCompanion,
@@ -98,6 +99,37 @@ function testInnRestorePersistence(): void {
   assert.equal(comp.recruited, false);
 }
 
+function testPartyActionIds(): void {
+  assert.equal(companionIdFromPartyAction('roster_recruit_npc_ember'), 'npc_ember');
+  assert.equal(companionIdFromPartyAction('roster_dismiss_npc_boulder'), 'npc_boulder');
+  assert.equal(companionIdFromPartyAction('inspect_recruit_npc_fenn'), 'npc_fenn');
+  assert.equal(companionIdFromPartyAction('inspect_dismiss_npc_prism'), 'npc_prism');
+  assert.equal(companionIdFromPartyAction('stance_attack'), null);
+}
+
+function testRosterUiRecruitDismiss(): void {
+  const player = createPlayer('Hero', 'rainbow_goblin', 0, {});
+  const companions = [
+    createNpcCompanion('npc_ember', 'Ember', 'elemental_elf', 1),
+    createNpcCompanion('npc_boulder', 'Boulder', 'material_gnome', 1),
+  ];
+  let partyIds: string[] = [];
+  const recruitId = 'roster_recruit_npc_ember';
+  const cid = companionIdFromPartyAction(recruitId);
+  assert.equal(cid, 'npc_ember');
+  const target = companions.find((c) => c.id === cid);
+  assert.ok(target);
+  partyIds = recruitCompanion(target!, partyIds, player.level);
+  assert.ok(partyIds.includes('npc_ember'));
+  const dismissId = 'roster_dismiss_npc_ember';
+  const did = companionIdFromPartyAction(dismissId);
+  const dtarget = companions.find((c) => c.id === did);
+  partyIds = dismissCompanion(dtarget!, partyIds);
+  assert.deepEqual(partyIds, []);
+}
+
+testPartyActionIds();
+testRosterUiRecruitDismiss();
 testRecruitCapAndLevel();
 testLevelScalingOnJoin();
 testSwitchKoRefusal();

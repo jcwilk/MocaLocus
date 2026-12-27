@@ -5,6 +5,21 @@ import type { Character, Companion, Entity, Stance, Vec2 } from './types.ts';
 
 export const MAX_PARTY_COMPANIONS = 3;
 
+const PARTY_ACTION_PREFIXES = [
+  'roster_recruit_',
+  'roster_dismiss_',
+  'inspect_recruit_',
+  'inspect_dismiss_',
+] as const;
+
+/** Resolve companion id from roster / inspect UI region ids (`npc_ember`, not `ember`). */
+export function companionIdFromPartyAction(actionId: string): string | null {
+  for (const prefix of PARTY_ACTION_PREFIXES) {
+    if (actionId.startsWith(prefix)) return actionId.slice(prefix.length);
+  }
+  return null;
+}
+
 export function partyArchetype(species: Companion['species']): string {
   return SPECIES[species]?.bonus.skillBonus ?? 'Adventurer';
 }

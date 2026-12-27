@@ -76,6 +76,30 @@ export function drawClickableButton(
   regions.push(touchHitRegion(id, x, y, w, h));
 }
 
+/** Non-interactive pill (e.g. roster full). No hit region registered. */
+export function drawDisabledButton(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  label: string,
+): void {
+  ctx.fillStyle = 'rgba(44, 29, 20, 0.12)';
+  ctx.strokeStyle = 'rgba(90, 61, 40, 0.45)';
+  ctx.lineWidth = 1.5;
+  roundBtn(ctx, x, y, w, h, 5);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = INK_MUTED;
+  ctx.font = '600 12px "Source Serif 4", Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x + w / 2, y + h / 2);
+}
+
+const INK_MUTED = '#5a3d28';
+
 function roundBtn(
   ctx: CanvasRenderingContext2D,
   x: number,
