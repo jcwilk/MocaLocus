@@ -1,5 +1,6 @@
 import {
   ARENA,
+  COMBAT,
   MAGMA_SLAM_RADIUS,
   TIMING,
   VERSION,
@@ -104,8 +105,8 @@ export function createInitialState(): SimState {
     id: 'hero',
     x: ARENA.w * 0.5,
     y: ARENA.groundY - 30,
-    hp: 100,
-    maxHp: 100,
+    hp: COMBAT.heroHp,
+    maxHp: COMBAT.heroHp,
     alive: true,
     state: 'idle',
     stateTimer: 0,
@@ -114,7 +115,7 @@ export function createInitialState(): SimState {
     iFrames: 0,
     shieldActive: 0,
     attackCooldown: 0,
-    healCharges: 3,
+    healCharges: COMBAT.heroHealCharges,
     facing: 1,
   };
 
@@ -158,8 +159,8 @@ export function createInitialState(): SimState {
     id: 'golem',
     x: ARENA.w * 0.5,
     y: ARENA.groundY - 110,
-    hp: 280,
-    maxHp: 280,
+    hp: COMBAT.bossHp,
+    maxHp: COMBAT.bossHp,
     alive: true,
     state: 'chase',
     windupTimer: 0,
@@ -175,8 +176,8 @@ export function createInitialState(): SimState {
     id,
     x: ARENA.w * 0.25 + (i % 2) * ARENA.w * 0.5,
     y: ARENA.groundY - 80 - Math.floor(i / 2) * 40,
-    hp: 28,
-    maxHp: 28,
+    hp: COMBAT.impHp,
+    maxHp: COMBAT.impHp,
     alive: true,
     hopPhase: i * 0.7,
     lungeCooldown: 0.5 + i * 0.15,
@@ -205,7 +206,7 @@ export function createInitialState(): SimState {
     floatTexts: [],
     hitstop: 0,
     screenShake: 0,
-    windupTriggered: false,
+    nextWindupAt: TIMING.firstWindupAt,
     magmaBurstTimer: 0,
     pendingExecuteQueue: false,
     version: VERSION,
@@ -274,13 +275,24 @@ function applyMeleeDamage(
   }
 }
 
+function scheduleNextWindup(state: SimState): void {
+  state.nextWindupAt = state.elapsed + TIMING.windupRepeatInterval;
+}
+
 function startBossWindup(state: SimState): void {
-  state.windupTriggered = true;
   state.boss.state = 'windup';
   state.boss.windupTimer = TIMING.windupDuration;
+  state.boss.windupTotal = TIMING.windupDuration;
   state.boss.ringProgress = 0;
   state.boss.interrupted = false;
   state.stats.windUpsRead += 1;
+}
+
+function tryStartScheduledWindup(state: SimState): void {
+  const boss = state.boss;
+  if (!boss.alive || boss.state !== 'chase') return;
+  if (state.elapsed + 0.001 < state.nextWindupAt) return;
+  startBossWindup(state);
 }
 
 function resolveMagmaBurst(state: SimState): void {
@@ -360,7 +372,7 @@ function executeQueued(state: SimState): void {
     case 'heal': {
       if (state.hero.healCharges > 0) {
         state.hero.healCharges -= 1;
-        const heal = Math.round(state.hero.maxHp * 0.32);
+        const heal = COMBAT.heroHealAmount;
         state.hero.hp = Math.min(state.hero.maxHp, state.hero.hp + heal);
         state.stats.healsUsed += 1;
         floatText(state, state.hero.x, state.hero.y - 55, `+${heal}`, 130);
@@ -433,9 +445,7 @@ export function stepSimulation(state: SimState, dt: number, input: SimInput): vo
   state.elapsed += dt;
   state.screenShake = Math.max(0, state.screenShake - dt * 2.5);
 
-  if (!state.windupTriggered && state.elapsed >= TIMING.windupStartAt && state.boss.alive) {
-    startBossWindup(state);
-  }
+  tryStartScheduledWindup(state);
 
   const hero = state.hero;
   if (hero.iFrames > 0) hero.iFrames -= dt;
@@ -480,7 +490,7 @@ export function stepSimulation(state: SimState, dt: number, input: SimInput): vo
 
   if (input.heal && hero.healCharges > 0) {
     hero.healCharges -= 1;
-    const heal = Math.round(hero.maxHp * 0.32);
+    const heal = COMBAT.heroHealAmount;
     hero.hp = Math.min(hero.maxHp, hero.hp + heal);
     state.stats.healsUsed += 1;
     floatText(state, hero.x, hero.y - 55, `+${heal}`, 130);
@@ -518,13 +528,13 @@ export function stepSimulation(state: SimState, dt: number, input: SimInput): vo
     comp.animPhase += dt * 3;
     comp.attackCooldown -= dt;
     if (comp.attackCooldown <= 0) {
-      comp.attackCooldown = comp.role === 'front' ? 0.85 : comp.role === 'flank' ? 0.55 : 1.1;
+      comp.attackCooldown = comp.role === 'front' ? 1.45 : comp.role === 'flank' ? 1.05 : 1.85;
       const tgt = nearestEnemy(state, comp);
       if (tgt && dist(comp, tgt) < 220) {
-        const power = comp.role === 'front' ? 14 : comp.role === 'flank' ? 9 : 6;
+        const power = comp.role === 'front' ? 5.5 : comp.role === 'flank' ? 3.5 : 2.5;
         applyMeleeDamage(state, tgt, power, 200, 1);
         if (comp.role === 'back' && hero.hp < hero.maxHp) {
-          hero.hp = Math.min(hero.maxHp, hero.hp + 2);
+          hero.hp = Math.min(hero.maxHp, hero.hp + 1);
         }
       }
     }
@@ -554,9 +564,13 @@ export function stepSimulation(state: SimState, dt: number, input: SimInput): vo
   const boss = state.boss;
   if (boss.alive) {
     boss.stompPhase += dt * 4;
-    if (boss.staggerTimer > 0) {
+    if (boss.state === 'stagger') {
       boss.staggerTimer -= dt;
-      if (boss.staggerTimer <= 0) boss.vulnerable = false;
+      if (boss.staggerTimer <= 0) {
+        boss.vulnerable = false;
+        boss.state = 'chase';
+        scheduleNextWindup(state);
+      }
     }
     if (boss.state === 'chase') {
       const toHero = norm({ x: hero.x - boss.x, y: hero.y + 20 - boss.y });
@@ -573,7 +587,12 @@ export function stepSimulation(state: SimState, dt: number, input: SimInput): vo
       state.magmaBurstTimer -= dt;
       if (state.magmaBurstTimer <= 0) {
         resolveMagmaBurst(state);
-        boss.state = boss.interrupted ? 'stagger' : 'chase';
+        if (boss.interrupted) {
+          boss.state = 'stagger';
+        } else {
+          boss.state = 'chase';
+          scheduleNextWindup(state);
+        }
       }
     }
     if (boss.hp <= 0) {
@@ -610,6 +629,16 @@ export function simWindupProgress(state: SimState): number {
 
 export function simForceWindup(state: SimState): void {
   startBossWindup(state);
+}
+
+/** Advance playing combat with no player input (for pacing tests). */
+export function simAdvancePlaying(state: SimState, seconds: number): void {
+  state.phase = 'playing';
+  const steps = Math.ceil(seconds * 60);
+  for (let i = 0; i < steps; i++) {
+    stepSimulation(state, 1 / 60, emptyInput());
+    if (state.phase !== 'playing') break;
+  }
 }
 
 export function simTickToDetonation(state: SimState): void {

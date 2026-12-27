@@ -120,7 +120,7 @@ export interface SimState {
   floatTexts: FloatText[];
   hitstop: number;
   screenShake: number;
-  windupTriggered: boolean;
+  nextWindupAt: number;
   magmaBurstTimer: number;
   pendingExecuteQueue: boolean;
   version: string;
@@ -131,9 +131,18 @@ export const VERSION = 'v0.1.0-rwu';
 /** Logical arena coordinates (16:9). */
 export const ARENA = { w: 960, h: 540, groundY: 380, pad: 48 };
 
+export const COMBAT = {
+  heroHp: 160,
+  heroHealAmount: 55,
+  heroHealCharges: 4,
+  bossHp: 900,
+  impHp: 110,
+};
+
 export const TIMING = {
-  windupStartAt: 8,
-  windupDuration: 1.4,
+  firstWindupAt: 4.75,
+  windupDuration: 2.4,
+  windupRepeatInterval: 7.5,
   introBanner: 1.2,
   staggerDuration: 2.5,
   hitstopHeavyMs: 0.055,

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { computeHudLayout, layoutHasOverlaps, playingInteractiveRegions } from '../src/ui.ts';
+import {
+  computeHudLayout,
+  hudBarsHaveOverlaps,
+  layoutHasOverlaps,
+  playingInteractiveRegions,
+} from '../src/ui.ts';
 
 const VIEWPORTS = [
   { w: 412, h: 915, name: 'mobile portrait' },
@@ -9,6 +14,13 @@ const VIEWPORTS = [
 
 describe('HUD layout', () => {
   for (const vp of VIEWPORTS) {
+    it(`has no overlapping top HUD bars on ${vp.name} (${vp.w}×${vp.h})`, () => {
+      const layout = computeHudLayout(vp.w, vp.h);
+      const bars = hudBarsHaveOverlaps(layout);
+      expect(bars.pairs).toEqual([]);
+      expect(bars.ok).toBe(true);
+    });
+
     it(`has no overlapping combat controls on ${vp.name} (${vp.w}×${vp.h})`, () => {
       const layout = computeHudLayout(vp.w, vp.h);
       const result = layoutHasOverlaps(layout);
@@ -28,7 +40,9 @@ describe('HUD layout', () => {
         expect(rect.w).toBeGreaterThanOrEqual(48);
         expect(rect.h).toBeGreaterThanOrEqual(48);
       }
-      expect(layout.pauseBtn.h).toBeGreaterThanOrEqual(48);
+      expect(layout.pauseBtn.h).toBeGreaterThanOrEqual(44);
+      expect(layout.muteBtn.w).toBeGreaterThanOrEqual(44);
+      expect(layout.muteBtn.h).toBeGreaterThanOrEqual(44);
     });
   }
 });

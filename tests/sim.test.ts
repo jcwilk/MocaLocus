@@ -3,11 +3,13 @@ import {
   createInitialState,
   emptyInput,
   queueAction,
+  simAdvancePlaying,
   simForceWindup,
   simTickToDetonation,
   simWindupProgress,
   stepSimulation,
 } from '../src/sim.ts';
+import { TIMING } from '../src/types.ts';
 
 describe('pause & action queue', () => {
   it('freezes elapsed time and simulation while paused', () => {
@@ -35,7 +37,7 @@ describe('wind-up telegraph', () => {
     s.phase = 'playing';
     simForceWindup(s);
     expect(simWindupProgress(s)).toBe(0);
-    stepSimulation(s, 0.7, emptyInput());
+    stepSimulation(s, 1.2, emptyInput());
     expect(simWindupProgress(s)).toBeGreaterThan(0.45);
     expect(simWindupProgress(s)).toBeLessThan(0.55);
   });
@@ -82,7 +84,17 @@ describe('payoff responses', () => {
     s.hero.hp = 40;
     s.hero.healCharges = 2;
     stepSimulation(s, 0.016, { ...emptyInput(), heal: true });
-    expect(s.hero.hp).toBeGreaterThan(60);
+    expect(s.hero.hp - 40).toBeGreaterThanOrEqual(55);
     expect(s.stats.healsUsed).toBe(1);
+  });
+});
+
+describe('encounter pacing', () => {
+  it('reaches the first magma wind-up before the golem dies in idle combat', () => {
+    const s = createInitialState();
+    simAdvancePlaying(s, 6);
+    expect(s.boss.alive).toBe(true);
+    expect(s.stats.windUpsRead).toBeGreaterThanOrEqual(1);
+    expect(s.elapsed).toBeGreaterThanOrEqual(TIMING.firstWindupAt - 0.2);
   });
 });
