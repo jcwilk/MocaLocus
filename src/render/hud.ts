@@ -1,4 +1,6 @@
-import type { Character, Companion, Entity, Quest, Stance } from '../game/types.ts';
+import type { BobaBuffKind, Character, Companion, Entity, Quest, Stance } from '../game/types.ts';
+import { progressTowardNext } from '../game/socialClass.ts';
+import { BOBA_BUFF_LABELS } from '../game/innContent.ts';
 import {
   formationSlotLabel,
   isPartyMemberKo,
@@ -10,13 +12,21 @@ import { objectiveLabel } from '../scenes/wildsScene.ts';
 import type { GhostDimensionLoss } from '../game/runLoop.ts';
 import { MUTATIONS } from '../game/mutations.ts';
 import { SPECIES } from '../game/species.ts';
-import { damageFromItem, GEM_POOL, PART_POOL } from '../game/items.ts';
+import {
+  BOUTIQUE_CHAOS_OFFERS,
+  BOUTIQUE_PART_OFFERS,
+  damageFromItem,
+  GEM_POOL,
+  PART_POOL,
+} from '../game/items.ts';
+import { PORTAL_MALL_PASS_COST } from '../game/socialClass.ts';
 import { maxHpFromStats, maxManaFromStats } from '../game/character.ts';
 import type { GameAssets } from './assets.ts';
 import type { Gem, ItemPart, MagicItem } from '../game/types.ts';
 import {
   drawClickableButton,
   drawDisabledButton,
+  MIN_TOUCH_TARGET,
   touchHitRegion,
   type UiRegion,
 } from '../game/uiRegions.ts';
@@ -73,6 +83,9 @@ export interface HudContext {
   wildsPartyChrome?: boolean;
   healingPotions?: number;
   healCooldown?: number;
+  bobaBuff?: BobaBuffKind | null;
+  hubEmoteHint?: string;
+  hubScene?: 'inn' | 'mall';
 }
 
 export function modalSafeTop(_h: { width: number; height: number }): number {
@@ -554,7 +567,17 @@ function drawPausedQueueBanner(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(truncateText(ctx, qLabel, queueW - 24), queueX + queueW / 2, y + queueH / 2);
-  regions.push(touchHitRegion('combat_queue_action', queueX, y, queueW, Math.max(queueH, 44)));
+  const touchH = Math.max(queueH, 44);
+  const touchW = Math.min(Math.max(queueW, MIN_TOUCH_TARGET), h.width - 24);
+  const touchX = Math.max(12, Math.min(queueX, h.width - 12 - touchW));
+  const touchY = Math.min(y, h.height - touchH - 8);
+  regions.push({
+    id: 'combat_queue_action',
+    x: touchX,
+    y: touchY,
+    w: touchW,
+    h: touchH,
+  });
   return queueH;
 }
 
@@ -688,9 +711,16 @@ export function drawHubPartyBar(
     ctx.fillText(`${hp}/${mhp}`, slotRight, barTop + (compactSlot ? 5 : 6));
     ctx.fillText(`${mana}/${mmana}`, slotRight, barTop + (compactSlot ? 13 : 19));
     ctx.textAlign = 'left';
-    regions.push(
-      touchHitRegion(`party_member_${c.id}`, slotX, rowTop, slotW - 4, slotH - 2),
-    );
+    const hitPad = landscapeCompact ? 3 : 0;
+    const hitW = Math.max(36, slotW - 8 - hitPad * 2);
+    const hitH = Math.max(36, slotH - 6 - hitPad * 2);
+    regions.push({
+      id: `party_member_${c.id}`,
+      x: slotX + (slotW - hitW) / 2,
+      y: rowTop + (slotH - hitH) / 2,
+      w: hitW,
+      h: hitH,
+    });
   });
 
   const pauseTouchH = 44;
@@ -800,12 +830,37 @@ function drawVersionBadge(ctx: CanvasRenderingContext2D, h: { width: number; hei
   ctx.fillText(GAME_VERSION, x + w / 2, y + badgeH / 2);
 }
 
+function drawHubBobaPill(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext,
+  anchorX: number,
+  anchorY: number,
+): void {
+  if (!h.bobaBuff) return;
+  const label = (BOBA_BUFF_LABELS[h.bobaBuff] ?? h.bobaBuff).toUpperCase();
+  ctx.font = 'bold 10px Cinzel, Georgia, serif';
+  const tw = Math.min(ctx.measureText(label).width + 18, h.width - anchorX - 12);
+  const bx = h.width - tw - 14;
+  const by = anchorY;
+  ctx.fillStyle = 'rgba(22, 18, 14, 0.88)';
+  roundRectPath(ctx, bx, by, tw, 24, 6);
+  ctx.fill();
+  ctx.strokeStyle = '#98e4c8';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = PARCHMENT;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(truncateText(ctx, label, tw - 12), bx + tw / 2, by + 12);
+}
+
 export function drawInnHud(
   ctx: CanvasRenderingContext2D,
   h: HudContext & { hint: string },
   regions: UiRegion[],
 ): void {
   const pad = h.width < 520 ? 8 : 12;
+  const hubLandscape = isWildsLandscapeShort(h.width, h.height);
   if (!h.hideTopHudChrome) {
     const topW = Math.min(248, h.width - pad * 2 - 150);
     drawWoodGoldFrame(ctx, pad, pad, topW, 78);
@@ -818,8 +873,24 @@ export function drawInnHud(
     ctx.fillText(`Gold: ${h.player.gold.toLocaleString()}`, pad + 76, pad + 30);
     ctx.fillStyle = INK_MUTED;
     ctx.font = '12px "Source Serif 4", Georgia, serif';
-    ctx.fillText(`Social: ${h.player.socialClass}`, pad + 76, pad + 50);
+    ctx.fillText(`Social: ${h.player.socialClass}`, pad + 76, pad + 44);
+    const prog = progressTowardNext(h.player);
+    const barX = pad + 76;
+    const barY = pad + 50;
+    const barW = topW - 84;
+    ctx.fillStyle = 'rgba(90, 61, 40, 0.35)';
+    ctx.fillRect(barX, barY, barW, 8);
+    ctx.fillStyle = GOLD;
+    ctx.fillRect(barX, barY, barW * prog.pct, 8);
+    if (prog.need > 0) {
+      ctx.fillStyle = INK_MUTED;
+      ctx.font = '9px "Source Serif 4", Georgia, serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(`${prog.current}/${prog.need}`, barX + barW, barY + 16);
+      ctx.textAlign = 'left';
+    }
     drawMenuButton(ctx, h, regions);
+    drawHubBobaPill(ctx, h, pad, pad + 82);
   }
 
   if (!h.hideTopHudChrome) {
@@ -827,7 +898,309 @@ export function drawInnHud(
   }
 
   drawInnPartyButton(ctx, h, regions);
+  if (h.hubScene === 'mall') {
+    const btnW = Math.min(148, h.width * 0.38);
+    const x = pad;
+    const y = pad + 86 + 50;
+    drawClickableButton(ctx, x, y, btnW, 40, '← Return Inn', 'mall_return_inn', 'dark', regions);
+  }
+  drawInnEmoteBar(ctx, h, regions, { hubLandscape });
   drawHubPartyBar(ctx, h, regions, { stripBottom: pad });
+}
+
+/** Compact hub emote bar — replaces combat actions in the Inn (DR-167). */
+export function drawInnEmoteBar(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext,
+  regions: UiRegion[],
+  opts: { hubLandscape?: boolean } = {},
+): number {
+  const pad = h.width < 520 ? 8 : 12;
+  const barH = 44;
+  const gap = 6;
+  const buttons = [
+    { id: 'hub_emote_sip', label: 'Sip' },
+    { id: 'hub_emote_dance', label: 'Dance' },
+    { id: 'hub_emote_wave', label: 'Wave' },
+    { id: 'hub_emote_peace', label: 'Check Peace' },
+  ];
+  const totalW = Math.min(h.width - pad * 2, opts.hubLandscape ? 360 : 420);
+  const btnW = (totalW - gap * (buttons.length - 1)) / buttons.length;
+  const x = (h.width - totalW) / 2;
+  const partyTop = hubPartyBarTop(h);
+  const y = opts.hubLandscape ? pad + 86 + 98 : partyTop - barH - 10;
+  ctx.fillStyle = 'rgba(248, 237, 212, 0.94)';
+  roundRectPath(ctx, x - 4, y - 6, totalW + 8, barH + 12, 8);
+  ctx.fill();
+  ctx.strokeStyle = GOLD;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  buttons.forEach((b, i) => {
+    drawClickableButton(ctx, x + i * (btnW + gap), y, btnW, barH, b.label, b.id, 'gold', regions);
+  });
+  return barH + 14;
+}
+
+export function drawPortalTravelOverlay(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext,
+  regions: UiRegion[],
+  opts: { mallUnlocked: boolean },
+): void {
+  const w = h.width;
+  const ht = h.height;
+  ctx.fillStyle = 'rgba(12, 8, 16, 0.45)';
+  ctx.fillRect(0, 0, w, ht);
+  const pw = Math.min(440, w - 24);
+  const ph = Math.min(260, ht - 48);
+  const px = (w - pw) / 2;
+  const py = (ht - ph) / 2;
+  drawParchmentPanel(ctx, px, py, pw, ph);
+  ctx.fillStyle = INK;
+  ctx.font = 'bold 16px Cinzel, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Portal Archway', w / 2, py + 36);
+  ctx.font = '12px "Source Serif 4", Georgia, serif';
+  ctx.fillStyle = INK_MUTED;
+  ctx.fillText('Choose your expedition hub', w / 2, py + 58);
+  drawClickableButton(ctx, px + 20, py + 72, pw - 40, 48, 'Enter the Wilds', 'portal_travel_wilds', 'gold', regions);
+  if (opts.mallUnlocked) {
+    drawClickableButton(
+      ctx,
+      px + 20,
+      py + 130,
+      pw - 40,
+      48,
+      'Portal Mall (upscale hub)',
+      'portal_travel_mall',
+      'dark',
+      regions,
+    );
+  } else {
+    drawDisabledButton(ctx, px + 20, py + 130, pw - 40, 48, 'Portal Mall — need Apprentice rank');
+  }
+  drawClickableButton(ctx, px + pw - 108, py + 12, 96, 44, 'Close', 'overlay_close', 'dark', regions);
+}
+
+export function drawInnkeeperOverlay(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext,
+  regions: UiRegion[],
+  rumorLine: string,
+): void {
+  const w = h.width;
+  const viewH = h.height;
+  const partyTop = hubPartyBarTop(h, h.party.length + 1);
+  const compactModal = viewH <= 420;
+  regions.push({ id: 'menu_backdrop', x: 0, y: 0, w, h: viewH });
+  ctx.fillStyle = 'rgba(12, 8, 16, 0.52)';
+  ctx.fillRect(0, 0, w, viewH);
+  const pw = Math.min(compactModal ? w - 16 : 480, w - 24);
+  const btnH = compactModal ? 36 : 40;
+  const rowStep = compactModal ? 42 : 48;
+  const gridRows = compactModal ? 3 : 5;
+  const ph = Math.min(
+    12 + 44 + (compactModal ? 58 : 70) + 28 + (compactModal ? gridRows * rowStep : rowStep * 5) + 12,
+    partyTop - 12,
+  );
+  const px = (w - pw) / 2;
+  const py = Math.max(6, Math.min(12, partyTop - ph - 6));
+  drawParchmentPanel(ctx, px, py, pw, ph);
+  const closeW = 88;
+  const closeH = 40;
+  const closeX = px + pw - closeW - 10;
+  const titleLeft = px + 14;
+  const titleMaxW = closeX - titleLeft - 8;
+  ctx.fillStyle = INK;
+  ctx.font = 'bold 16px Cinzel, Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(truncateText(ctx, 'INNKEEPER COUNTER', titleMaxW), titleLeft, py + 30);
+  drawClickableButton(ctx, closeX, py + 8, closeW, closeH, 'Close', 'overlay_close', 'dark', regions);
+  ctx.font = '12px "Source Serif 4", Georgia, serif';
+  ctx.fillStyle = INK_MUTED;
+  ctx.textAlign = 'center';
+  const lines = rumorLine.match(/.{1,50}(\s|$)/g) ?? [rumorLine];
+  lines.slice(0, compactModal ? 2 : 3).forEach((ln, i) =>
+    ctx.fillText(ln.trim(), px + pw / 2, py + 58 + i * 17),
+  );
+  let by = py + (compactModal ? 108 : 122);
+  ctx.fillStyle = INK;
+  ctx.font = 'bold 11px Cinzel, Georgia, serif';
+  ctx.fillText('Boba Buff (next expedition)', px + pw / 2, by);
+  by += compactModal ? 12 : 14;
+  const passLabel =
+    h.width < 520
+      ? `Mall Pass (${PORTAL_MALL_PASS_COST}g)`
+      : `Portal Mall Pass (${PORTAL_MALL_PASS_COST}g)`;
+  const innerX = px + 16;
+  const innerW = pw - 32;
+  const colGap = 8;
+  const colW = (innerW - colGap) / 2;
+  if (compactModal) {
+    const labels: { text: string; id: string; style: 'gold' | 'dark' }[] = [
+      { text: 'Taro Shield +25 HP', id: 'boba_taro', style: 'gold' },
+      { text: 'Matcha Flow +Mana', id: 'boba_matcha', style: 'dark' },
+      { text: 'Mango Dash +Speed', id: 'boba_mango', style: 'dark' },
+      { text: 'Next rumor', id: 'innkeeper_rumor', style: 'dark' },
+    ];
+    for (let i = 0; i < labels.length; i++) {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const btn = labels[i]!;
+      drawClickableButton(
+        ctx,
+        innerX + col * (colW + colGap),
+        by + row * rowStep,
+        colW,
+        btnH,
+        btn.text,
+        btn.id,
+        btn.style,
+        regions,
+      );
+    }
+    drawClickableButton(ctx, innerX, by + 2 * rowStep, innerW, btnH, passLabel, 'buy_mall_pass', 'gold', regions);
+  } else {
+    drawClickableButton(ctx, innerX, by, innerW, btnH, 'Taro Shield +25 HP', 'boba_taro', 'gold', regions);
+    by += rowStep;
+    drawClickableButton(ctx, innerX, by, innerW, btnH, 'Matcha Flow +Mana Regen', 'boba_matcha', 'dark', regions);
+    by += rowStep;
+    drawClickableButton(ctx, innerX, by, innerW, btnH, 'Mango Dash +Move Speed', 'boba_mango', 'dark', regions);
+    by += rowStep;
+    drawClickableButton(ctx, innerX, by, innerW, btnH, 'Next rumor', 'innkeeper_rumor', 'dark', regions);
+    by += rowStep;
+    drawClickableButton(ctx, innerX, by, innerW, btnH, passLabel, 'buy_mall_pass', 'gold', regions);
+  }
+}
+
+export function drawMallBoutiqueOverlay(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext,
+  regions: UiRegion[],
+): void {
+  const w = h.width;
+  const viewH = h.height;
+  const partyTop = hubPartyBarTop(h, h.party.length + 1);
+  const compactModal = viewH <= 420;
+  regions.push({ id: 'menu_backdrop', x: 0, y: 0, w, h: viewH });
+  ctx.fillStyle = 'rgba(12, 8, 16, 0.52)';
+  ctx.fillRect(0, 0, w, viewH);
+  const pw = Math.min(compactModal ? w - 16 : 500, w - 20);
+  const btnH = compactModal ? 36 : 40;
+  const rowStep = compactModal ? 42 : 48;
+  const offerCount =
+    BOUTIQUE_PART_OFFERS.length + BOUTIQUE_CHAOS_OFFERS.length + 2;
+  const ph = Math.min(
+    12 + 44 + 52 + offerCount * rowStep + 12,
+    partyTop - 12,
+  );
+  const px = (w - pw) / 2;
+  const py = Math.max(6, Math.min(10, partyTop - ph - 6));
+  drawParchmentPanel(ctx, px, py, pw, ph);
+  const closeW = 88;
+  const closeX = px + pw - closeW - 10;
+  const titleLeft = px + 14;
+  const titleMaxW = closeX - titleLeft - 8;
+  ctx.fillStyle = INK;
+  ctx.font = 'bold 15px Cinzel, Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(truncateText(ctx, 'RARE / EPIC BOUTIQUE', titleMaxW), titleLeft, py + 30);
+  drawClickableButton(ctx, closeX, py + 8, closeW, 40, 'Close', 'overlay_close', 'dark', regions);
+  ctx.font = '11px "Source Serif 4", Georgia, serif';
+  ctx.fillStyle = INK_MUTED;
+  ctx.textAlign = 'center';
+  ctx.fillText('Socket parts & chaos trinkets — gold prices', px + pw / 2, py + 52);
+  let by = py + 64;
+  const innerX = px + 14;
+  const innerW = pw - 28;
+  const colGap = 8;
+  const colW = (innerW - colGap) / 2;
+  const allOffers = [
+    ...BOUTIQUE_PART_OFFERS.map((offer) => ({
+      label: `${offer.part.name} (${offer.gold}g)`,
+      id: `buy_boutique_part_${offer.part.id}`,
+      style: 'gold' as const,
+    })),
+    ...BOUTIQUE_CHAOS_OFFERS.map((offer) => ({
+      label: `${offer.label} (${offer.gold}g)`,
+      id: `buy_boutique_chaos_${offer.id}`,
+      style: 'dark' as const,
+    })),
+  ];
+  if (compactModal) {
+    for (let i = 0; i < allOffers.length; i++) {
+      const offer = allOffers[i]!;
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      drawClickableButton(
+        ctx,
+        innerX + col * (colW + colGap),
+        by + row * rowStep,
+        colW,
+        btnH,
+        truncateText(ctx, offer.label, colW - 12),
+        offer.id,
+        offer.style,
+        regions,
+        { exactTouch: true },
+      );
+    }
+    const footerRow = Math.ceil(allOffers.length / 2);
+    by += footerRow * rowStep;
+    drawClickableButton(
+      ctx,
+      innerX,
+      by,
+      colW,
+      btnH,
+      'Socket bench',
+      'open_socket_swapper',
+      'gold',
+      regions,
+      { exactTouch: true },
+    );
+    drawClickableButton(
+      ctx,
+      innerX + colW + colGap,
+      by,
+      colW,
+      btnH,
+      'Return Inn',
+      'mall_return_inn',
+      'dark',
+      regions,
+      { exactTouch: true },
+    );
+    return;
+  }
+  for (const offer of allOffers) {
+    drawClickableButton(
+      ctx,
+      innerX,
+      by,
+      innerW,
+      btnH,
+      truncateText(ctx, offer.label, innerW - 12),
+      offer.id,
+      offer.style,
+      regions,
+    );
+    by += rowStep;
+  }
+  drawClickableButton(ctx, innerX, by, innerW, btnH, 'Open socket bench', 'open_socket_swapper', 'gold', regions);
+  by += rowStep;
+  drawClickableButton(
+    ctx,
+    innerX,
+    by,
+    innerW,
+    btnH,
+    'Start Mall expedition',
+    'mall_start_expedition',
+    'dark',
+    regions,
+  );
 }
 
 export function drawInnPartyButton(
@@ -944,6 +1317,10 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
   if (!h.hideTopHudChrome) {
     drawMenuButton(ctx, h, regions);
     drawVersionBadge(ctx, h);
+    if (h.bobaBuff) {
+      const badge = versionBadgeRect(ctx, h);
+      drawHubBobaPill(ctx, h, pad, badge.y + badge.h + 4);
+    }
   }
 
   const menu = h.hideTopHudChrome ? null : menuButtonRect(h);
@@ -973,7 +1350,7 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
   let rw = h.width - pad * 2;
   if (landscapeShort && menu) {
     const gap = 10;
-    rw = Math.max(200, Math.min(menu.x - pad - gap, h.width * 0.46));
+    rw = Math.max(180, Math.min(menu.x - pad - gap, h.width * (landscapeShort && h.height <= 380 ? 0.36 : 0.44)));
   }
 
   const innerW = rw - 20;
@@ -1014,18 +1391,16 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
 
   if (!h.conflictOverlayOpen) {
     if (landscapeShort) {
-      const leftW = Math.min(340, Math.floor(h.width * 0.46));
+      const leftW = Math.min(300, Math.floor(h.width * (h.height <= 380 ? 0.38 : 0.44)));
       const actionLeft = pad + leftW + 8;
       const actionW = h.width - actionLeft - pad;
       let bottom = h.height - pad;
       const partyH = partyMeasure.partyH;
       const partyY = bottom - partyH;
-      bottom = partyY - STACK_GAP;
       const stanceH = aiCompanions ? COMBAT_STANCE_BAR_H : 0;
-      const stanceY = aiCompanions ? bottom - stanceH : partyY;
-      if (aiCompanions) bottom = stanceY - STACK_GAP;
+      const stanceY = aiCompanions ? partyY - STACK_GAP - stanceH - 8 : partyY;
       const actionY = h.height - pad - actionLandscapeH;
-      const pauseY = actionY - STACK_GAP - PAUSE_H;
+      const pauseY = actionY - STACK_GAP - PAUSE_H - (h.height <= 380 ? 6 : 0);
       const pauseX = actionLeft;
       const partyLayout = drawHubPartyBar(ctx, h, regions, {
         partyOverride: { x: pad, y: partyY, w: leftW, h: partyH },
@@ -1052,9 +1427,23 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
         regions,
       );
       if (h.paused) {
-        const qW = Math.min(h.width - pad * 2, 420);
-        const qX = (h.width - qW) / 2;
-        drawPausedQueueBanner(ctx, h, qX, objectiveBottom + 6, qW, regions);
+        const qW = Math.min(Math.min(200, actionW), h.width - pad * 2);
+        const queueTouchH = 44;
+        const queueGap = 4;
+        const l780Lift = h.height <= 420 ? 14 : 0;
+        const qY =
+          h.height <= 420
+            ? pauseY - queueTouchH - queueGap - l780Lift
+            : objectiveBottom + 6;
+        const qX = h.height <= 420 ? pauseX : (h.width - Math.min(h.width - pad * 2, 420)) / 2;
+        drawPausedQueueBanner(
+          ctx,
+          h,
+          qX,
+          qY,
+          h.height <= 420 ? qW : Math.min(h.width - pad * 2, 420),
+          regions,
+        );
       }
       void partyLayout;
     } else {
@@ -1362,6 +1751,17 @@ export function drawCharacterPanel(
     ctx.font = '11px Cinzel, Georgia, serif';
     ctx.fillText(p.species.replace(/_/g, ' '), nameX, innerY + (landscape ? 62 : 80));
   }
+
+  const socProg = progressTowardNext(p);
+  ctx.fillStyle = 'rgba(244, 232, 206, 0.85)';
+  ctx.font = '11px Cinzel, Georgia, serif';
+  const socY = stackPanels && !landscape ? statStartY - 18 : innerY + (landscape ? 94 : 100);
+  ctx.fillText(`Social rank: ${p.socialClass}`, leftX + 16, socY);
+  const sBarW = panelW - 32;
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(leftX + 16, socY + 6, sBarW, 7);
+  ctx.fillStyle = GOLD;
+  ctx.fillRect(leftX + 16, socY + 6, sBarW * socProg.pct, 7);
 
   const stats: [string, number][] = [
     ['HP', maxHpFromStats(p)],
@@ -2045,11 +2445,15 @@ export function drawPartyRosterOverlay(
     ctx.font = '11px "Source Serif 4", Georgia, serif';
     ctx.fillStyle = INK_MUTED;
     const slotBtnX = inParty ? px + panelW - 218 : px + panelW;
-    const subLine = `${species} · ${partyArchetype(c.species)} · Lv ${c.level}`;
-  const subMaxW = inParty ? slotBtnX - textX - 8 : panelW - 140;
+    const slot = c.formationSlot ?? 'flank';
+    const subLine = narrowPortrait
+      ? inParty
+        ? `${species} · ${formationSlotLabel(slot)}`
+        : `${species} · ${partyArchetype(c.species)}`
+      : `${species} · ${partyArchetype(c.species)} · Lv ${c.level}`;
+    const subMaxW = inParty ? slotBtnX - textX - 8 : panelW - 140;
     ctx.fillText(truncateText(ctx, subLine, subMaxW), textX, y + 34);
     if (inParty) {
-      const slot = c.formationSlot ?? 'flank';
       drawClickableButton(
         ctx,
         slotBtnX,

@@ -20,6 +20,32 @@ export const PART_POOL: ItemPart[] = [
   { id: 'tentacle_orb', name: 'Tentacle Orb', icon: '◎', magicMod: 4 },
 ];
 
+/** Mall boutique stock (DR-174) — purchased items land in inventory. */
+export const BOUTIQUE_PART_OFFERS: { part: ItemPart; gold: number }[] = [
+  {
+    part: { id: 'mall_rare_sigil', name: 'Rare Socket Sigil', icon: '✦', atkMod: 3, magicMod: 2 },
+    gold: 95,
+  },
+  {
+    part: { id: 'mall_epic_halo', name: 'Epic Halo Crest', icon: '◈', magicMod: 5, atkMod: 2 },
+    gold: 165,
+  },
+  {
+    part: { id: 'mall_epic_tines', name: 'Epic Star Tines', icon: '✧', atkMod: 4, magicMod: 4 },
+    gold: 195,
+  },
+];
+
+export const BOUTIQUE_CHAOS_OFFERS: {
+  id: string;
+  label: string;
+  mutationId: string;
+  gold: number;
+}[] = [
+  { id: 'mall_chaos_sip', label: 'Chaos Boba Flask (Storm Sight)', mutationId: 'storm_sight', gold: 140 },
+  { id: 'mall_chaos_veil', label: 'Bubble Veil Trinket', mutationId: 'bubble_veil', gold: 175 },
+];
+
 export const GEM_POOL: Gem[] = [
   { id: 'sapphire', name: 'Sapphire', color: '#4da6ff', stat: 'mana', value: 8 },
   { id: 'amethyst', name: 'Amethyst', color: '#b366ff', stat: 'magic', value: 3 },

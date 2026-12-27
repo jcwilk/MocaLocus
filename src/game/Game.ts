@@ -17,18 +17,44 @@ import type {
   StatKey,
   Vec2,
 } from './types.ts';
-import { GEM_POOL, PART_POOL } from './items.ts';
+import { BOUTIQUE_CHAOS_OFFERS, BOUTIQUE_PART_OFFERS, GEM_POOL, PART_POOL } from './items.ts';
 import {
   clampInnPos,
+  INN_AMBIENT_NPCS,
   INN_HALL,
   INN_INTERACTABLES,
   INN_MILL_WAYPOINTS,
   INN_NPC_HOME,
+  INN_WANDERERS,
   innInteractableAt,
   innNpcAt,
-  innPropAt,
+  innPropTapHit,
   innStationTapHit,
+  isOnDanceFloor,
 } from '../scenes/innScene.ts';
+import {
+  clampMallCamera,
+  clampMallPos,
+  mallInteractableAt,
+  MALL_HALL,
+  MALL_INTERACTABLES,
+  MALL_NPC_SPOTS,
+  mallStationTapHit,
+  moveMallWithSlide,
+} from '../scenes/mallScene.ts';
+import { mallWorldHallBounds } from '../render/mallProcedural.ts';
+import {
+  addSocialProgress,
+  canAccessPortalMall,
+  PORTAL_MALL_PASS_COST,
+} from './socialClass.ts';
+import {
+  BOBA_BUFF_LABELS,
+  INN_PEACE_QUIPS,
+  INN_PROP_LORE,
+  INNKEEPER_RUMORS,
+} from './innContent.ts';
+import { drawHubCharacterWorld } from '../render/hubAvatars.ts';
 import { moveInnWithSlide } from '../scenes/innCollision.ts';
 import {
   pushAwayFromArrival,
@@ -61,7 +87,10 @@ import {
   drawGameMenuOverlay,
   drawGhostDimensionOverlay,
   drawInnHud,
+  drawInnkeeperOverlay,
+  drawMallBoutiqueOverlay,
   drawPartyRosterOverlay,
+  drawPortalTravelOverlay,
   drawParchmentPanel,
   drawQuestBoardTimber,
   drawRunSummaryOverlay,
@@ -87,6 +116,7 @@ import {
   drawInnViewportVignette,
   drawInnStationLabelScreen,
   drawInnHubBackgroundWorld,
+  drawMallHubBackgroundWorld,
   drawPauseCanvasFx,
   drawPickups,
   drawPortalParticles,
@@ -156,7 +186,7 @@ function truncateCreateDesc(
   return `${s}…`;
 }
 
-type Scene = 'create' | 'inn' | 'wilds';
+type Scene = 'create' | 'inn' | 'wilds' | 'mall';
 type Overlay =
   | null
   | 'quest_board'
@@ -170,7 +200,10 @@ type Overlay =
   | 'socket_swapper'
   | 'ghost_dimension'
   | 'run_summary'
-  | 'menu';
+  | 'menu'
+  | 'portal_travel'
+  | 'innkeeper'
+  | 'mall_boutique';
 
 export class Game {
   canvas: HTMLCanvasElement;
@@ -197,8 +230,8 @@ export class Game {
   ghostLossSnapshot: ReturnType<typeof ghostDimensionLoss> | null = null;
   runSummaryXp = 0;
 
-  innPlayerPos = { x: INN_HALL.danceCenter.x, y: INN_HALL.danceCenter.y + 2 };
-  innCam = { ...INN_HALL.danceCenter };
+  innPlayerPos = { x: 20.5, y: 13.4 };
+  innCam = { x: 21, y: 10.5 };
   uiRegions: UiRegion[] = [];
   socketSelectedPart: number | null = null;
   socketSelectedGem: number | null = null;
@@ -254,6 +287,17 @@ export class Game {
   innMillPos: Record<string, Vec2> = {};
   innMillWp: Record<string, number> = {};
   danceCelebrateTimer = 0;
+  hubEmoteSpin = 0;
+  innSipTimer = 0;
+  rumorIndex = 0;
+  mallPlayerPos = { x: MALL_HALL.center.x, y: MALL_HALL.center.y + 1.5 };
+  mallCam = { ...MALL_HALL.center };
+  mallFocusKey: string | null = null;
+  wildsRunMode: 'standard' | 'mall_expedition' = 'standard';
+  mallExpeditionsStarted = 0;
+  mallAmbushTelegraph = 0;
+  mallAmbushSpawned = false;
+  mallAmbushActive = false;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -265,7 +309,7 @@ export class Game {
     const auto = loadAutosave();
     if (auto?.player) {
       this.loadSnapshot(auto);
-      this.scene = auto.scene === 'wilds' ? 'inn' : auto.scene;
+      this.scene = auto.scene === 'wilds' ? 'inn' : auto.scene === 'mall' ? 'inn' : auto.scene;
     } else {
       this.initCreate();
     }
@@ -295,7 +339,8 @@ export class Game {
     if (this.scene === 'wilds') {
       return paintedToWorld(sx, sy, this.wildsLayout());
     }
-    return paintedToWorld(sx, sy, innLayoutForView(this.innCam, this.viewW, this.viewH));
+    const cam = this.scene === 'mall' ? this.mallCam : this.innCam;
+    return paintedToWorld(sx, sy, innLayoutForView(cam, this.viewW, this.viewH));
   }
 
   addTapRipple(sx: number, sy: number): void {
@@ -315,9 +360,9 @@ export class Game {
       const world = this.screenToWorld(mx, my);
       this.addTapRipple(mx, my);
       const npcMap = new Map(INN_NPCS.map((n) => [n.id, this.innNpcWorldPos(n.id)]));
-      const station = innStationTapHit(world) ?? innInteractableAt(world, 0.35);
-      const prop = station ? undefined : innPropAt(world);
-      const npcId = station || prop ? null : innNpcAt(world, npcMap);
+      const prop = innPropTapHit(world);
+      const station = prop ? undefined : innStationTapHit(world) ?? innInteractableAt(world, 0.35);
+      const npcId = station || prop ? null : innNpcAt(world, npcMap, 0.55);
       const focusKey = station
         ? `zone:${station.zone}`
         : prop
@@ -325,17 +370,22 @@ export class Game {
           : npcId
             ? `npc:${npcId}`
             : null;
-      if (focusKey && this.innFocusKey !== focusKey) {
+      const mouseClick = this.input.lastPointerType === 'mouse';
+      if (
+        focusKey &&
+        this.innFocusKey !== focusKey &&
+        !(prop && mouseClick)
+      ) {
         this.innFocusKey = focusKey;
         const label = npcId
           ? (this.companions.find((c) => c.id === npcId)?.name ?? 'Companion')
           : prop
             ? `${prop.label} — sit or inspect`
             : (station?.action ?? station?.label ?? '');
-        this.hint = `${label} — tap again to go`;
-        return;
+        this.hint = mouseClick && prop ? `${label}` : `${label} — tap again to go`;
+        if (!(mouseClick && prop)) return;
       }
-      if (npcId) {
+      if (npcId && !prop) {
         this.innFocusKey = null;
         this.queueWalkTo(this.innNpcWorldPos(npcId), () => {
           this.recruitInspectId = npcId;
@@ -350,13 +400,9 @@ export class Game {
           prop.standPoint.y - this.innPlayerPos.y,
         );
         if (dist < prop.radius + 0.15) {
-          this.hint = `Relaxing at ${prop.label}`;
-          this.player.socialProgress += 1;
+          this.interactInnProp(prop.id, prop.label);
         } else {
-          this.queueWalkTo(prop.standPoint, () => {
-            this.hint = `Relaxing at ${prop.label}`;
-            this.player.socialProgress += 1;
-          });
+          this.queueWalkTo(prop.standPoint, () => this.interactInnProp(prop.id, prop.label));
         }
         return;
       }
@@ -375,6 +421,23 @@ export class Game {
       }
       this.innFocusKey = null;
       this.queueWalkTo(clampInnPos(world));
+      return;
+    }
+
+    if (this.scene === 'mall') {
+      const world = this.screenToWorld(mx, my);
+      this.addTapRipple(mx, my);
+      const station = mallStationTapHit(world) ?? mallInteractableAt(world, 0.35);
+      if (station) {
+        const dist = Math.hypot(
+          station.standPoint.x - this.mallPlayerPos.x,
+          station.standPoint.y - this.mallPlayerPos.y,
+        );
+        if (dist < station.radius + 0.2) this.handleMallZone(station.zone);
+        else this.queueWalkTo(station.standPoint, () => this.handleMallZone(station.zone));
+        return;
+      }
+      this.queueWalkTo(clampMallPos(world));
       return;
     }
 
@@ -464,7 +527,10 @@ export class Game {
     if (!q || q.active) return;
     q.active = true;
     this.overlay = null;
-    this.hint = `Quest accepted: ${q.title}`;
+    const promoted = addSocialProgress(this.player, 14);
+    this.hint = promoted
+      ? `Promoted to ${promoted}! Quest accepted: ${q.title}`
+      : `Quest accepted: ${q.title}`;
   }
 
   performSocketSwapIn(): void {
@@ -703,6 +769,69 @@ export class Game {
       this.pendingSwapGemId = id.replace('inv_gem_', '');
       return;
     }
+    if (id === 'hub_emote_sip') this.handleHubEmote('sip');
+    if (id === 'hub_emote_dance') this.handleHubEmote('dance');
+    if (id === 'hub_emote_wave') this.handleHubEmote('wave');
+    if (id === 'hub_emote_peace') this.handleHubEmote('peace');
+    if (id === 'portal_travel_wilds') {
+      this.overlay = null;
+      if (this.quests.some((q) => q.active)) this.startWilds('standard');
+      else this.hint = 'Accept a quest at the Quest Board first';
+    }
+    if (id === 'portal_travel_mall') {
+      this.overlay = null;
+      if (canAccessPortalMall(this.player)) this.enterMall();
+      else this.hint = 'Reach Apprentice rank or buy a Portal Mall Pass at the bar';
+    }
+    if (id === 'boba_taro') this.pickBobaBuff('taro_shield');
+    if (id === 'boba_matcha') this.pickBobaBuff('matcha_flow');
+    if (id === 'boba_mango') this.pickBobaBuff('mango_dash');
+    if (id === 'innkeeper_rumor') {
+      this.rumorIndex = (this.rumorIndex + 1) % INNKEEPER_RUMORS.length;
+    }
+    if (id === 'buy_mall_pass' && this.player.gold >= PORTAL_MALL_PASS_COST) {
+      this.player.gold -= PORTAL_MALL_PASS_COST;
+      this.player.portalMallPass = true;
+      this.hint = 'Permanent Portal Mall access unlocked (DR-171) — your pass never expires!';
+    }
+    if (id === 'mall_return_inn') {
+      this.scene = 'inn';
+      this.overlay = null;
+      this.hint = 'Back in the sunlit Inn — boba steam hugs you hello';
+    }
+    if (id === 'mall_start_expedition') {
+      this.overlay = null;
+      if (this.quests.some((q) => q.active)) this.startWilds('mall_expedition');
+      else this.hint = 'Grab a quest slip before riding the Mall gate';
+    }
+    if (id.startsWith('buy_boutique_part_')) {
+      const partId = id.replace('buy_boutique_part_', '');
+      const offer = BOUTIQUE_PART_OFFERS.find((o) => o.part.id === partId);
+      if (!offer) return;
+      if (this.player.gold < offer.gold) {
+        this.hint = `Need ${offer.gold} gold for ${offer.part.name}`;
+        return;
+      }
+      this.player.gold -= offer.gold;
+      this.inventoryParts.push({ ...offer.part });
+      this.hint = `Purchased ${offer.part.name} — find it in socket inventory`;
+    }
+    if (id.startsWith('buy_boutique_chaos_')) {
+      const chaosId = id.replace('buy_boutique_chaos_', '');
+      const offer = BOUTIQUE_CHAOS_OFFERS.find((o) => o.id === chaosId);
+      if (!offer) return;
+      if (this.player.gold < offer.gold) {
+        this.hint = `Need ${offer.gold} gold for chaos gear`;
+        return;
+      }
+      if (this.player.mutationIds.includes(offer.mutationId)) {
+        this.hint = 'You already carry that chaos mutation!';
+        return;
+      }
+      this.player.gold -= offer.gold;
+      this.player.mutationIds = [...this.player.mutationIds, offer.mutationId].slice(0, 5);
+      this.hint = `Acquired ${offer.label} — mutation socketed for your next run`;
+    }
   }
 
   handleOverlayInput(): void {
@@ -787,7 +916,18 @@ export class Game {
         }
       }
       if (!consumed) {
-        const interactive = this.uiRegions.filter((r) => r.id !== 'menu_backdrop');
+        const modalBlocksParty =
+          this.overlay === 'innkeeper' ||
+          this.overlay === 'mall_boutique' ||
+          this.overlay === 'portal_travel' ||
+          this.overlay === 'menu';
+        const interactive = this.uiRegions.filter((r) => {
+          if (r.id === 'menu_backdrop') return false;
+          if (modalBlocksParty && r.id.startsWith('party_member_')) return false;
+          if (modalBlocksParty && (r.id.startsWith('hub_emote_') || r.id === 'open_party_roster'))
+            return false;
+          return true;
+        });
         for (const r of interactive) {
           if (pointInRegion(mx, my, r)) {
             this.handleUiAction(r.id);
@@ -927,12 +1067,16 @@ export class Game {
     this.runNumber = Math.max(1, s.runNumber ?? 1);
     this.completedRuns = s.completedRuns ?? 0;
     this.explorationDone = s.explorationDone;
-    this.scene = s.scene === 'wilds' ? 'inn' : s.scene;
+    this.scene = s.scene === 'wilds' || s.scene === 'mall' ? 'inn' : s.scene;
+    this.wildsRunMode = s.wildsRunMode ?? 'standard';
+    this.rumorIndex = s.rumorIndex ?? 0;
+    if (this.player.portalMallPass === undefined) this.player.portalMallPass = false;
+    if (this.player.bobaBuff === undefined) this.player.bobaBuff = null;
   }
 
   snapshot(): GameSnapshot {
     return {
-      version: 2,
+      version: 3,
       player: this.player,
       companions: this.companions,
       partyIds: this.partyIds,
@@ -943,8 +1087,10 @@ export class Game {
       wildsSeed: this.wildsSeed,
       runNumber: this.runNumber,
       completedRuns: this.completedRuns,
-      scene: this.scene,
+      scene: this.scene === 'mall' ? 'inn' : this.scene,
       explorationDone: this.explorationDone,
+      wildsRunMode: this.wildsRunMode,
+      rumorIndex: this.rumorIndex,
     };
   }
 
@@ -969,6 +1115,8 @@ export class Game {
       this.updateCreate();
     } else if (this.scene === 'inn') {
       this.updateInn(dt);
+    } else if (this.scene === 'mall') {
+      this.updateMall(dt);
     } else if (this.scene === 'wilds') {
       this.updateWilds(dt);
     }
@@ -1106,10 +1254,17 @@ export class Game {
     ) {
       const world = this.screenToWorld(this.input.mouseX, this.input.mouseY);
       const npcMap = new Map(INN_NPCS.map((n) => [n.id, this.innNpcWorldPos(n.id)]));
-      const hoverZone = innStationTapHit(world) ?? innInteractableAt(world, 0.45);
-      const hoverNpc = hoverZone ? null : innNpcAt(world, npcMap, 0.85);
-      if (hoverZone || hoverNpc) {
-        const key = hoverZone ? `zone:${hoverZone.zone}` : `npc:${hoverNpc}`;
+      const hoverProp = innPropTapHit(world);
+      const hoverZone = hoverProp
+        ? null
+        : innStationTapHit(world) ?? innInteractableAt(world, 0.45);
+      const hoverNpc = hoverProp || hoverZone ? null : innNpcAt(world, npcMap, 0.65);
+      if (hoverProp || hoverZone || hoverNpc) {
+        const key = hoverProp
+          ? `prop:${hoverProp.id}`
+          : hoverZone
+            ? `zone:${hoverZone.zone}`
+            : `npc:${hoverNpc}`;
         if (this.innFocusKey !== key) this.innFocusKey = key;
       } else if (!this.input.mouseDown) {
         this.innFocusKey = null;
@@ -1123,7 +1278,109 @@ export class Game {
       } else if (hoverZone) this.hint = `${hoverZone.label} — tap again to go`;
     }
     if (this.danceCelebrateTimer > 0) this.danceCelebrateTimer -= dt;
+    if (this.hubEmoteSpin > 0) this.hubEmoteSpin -= dt;
+    if (this.innSipTimer > 0) this.innSipTimer -= dt;
+    if (isOnDanceFloor(this.innPlayerPos) && !this.walkTarget) {
+      this.danceCelebrateTimer = Math.max(this.danceCelebrateTimer, 0.15);
+    }
+    for (const w of INN_WANDERERS) {
+      if (!this.innMillPos[w.id])
+        this.innMillPos[w.id] = { x: 18 + Math.random() * 8, y: 12 + Math.random() * 2 };
+    }
     this.updateTapRipples(dt);
+  }
+
+  updateMall(dt: number): void {
+    let move = this.input.movement;
+    if (this.walkTarget && !(move.x || move.y)) {
+      const dx = this.walkTarget.x - this.mallPlayerPos.x;
+      const dy = this.walkTarget.y - this.mallPlayerPos.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 0.35) {
+        const done = this.walkOnArrive;
+        this.walkTarget = null;
+        this.walkOnArrive = null;
+        done?.();
+      } else {
+        move = { x: dx / d, y: dy / d };
+      }
+    } else if (move.x || move.y) {
+      this.walkTarget = null;
+      this.walkOnArrive = null;
+    }
+    const speed = 5.2;
+    this.mallPlayerPos = moveMallWithSlide(
+      this.mallPlayerPos,
+      move.x * speed * dt,
+      move.y * speed * dt,
+    );
+    const camLerp = 1 - Math.exp(-dt * 7);
+    this.mallCam.x += (this.mallPlayerPos.x - this.mallCam.x) * camLerp;
+    this.mallCam.y += (this.mallPlayerPos.y - this.mallCam.y) * camLerp;
+    this.mallCam = clampMallCamera(this.mallCam, this.viewW, this.viewH);
+    if (!this.overlay && this.input.consumePress('e')) {
+      const hit = MALL_INTERACTABLES.find(
+        (z) =>
+          Math.hypot(z.standPoint.x - this.mallPlayerPos.x, z.standPoint.y - this.mallPlayerPos.y) <
+          z.radius,
+      );
+      if (hit) this.handleMallZone(hit.zone);
+    }
+    this.updateTapRipples(dt);
+  }
+
+  handleMallZone(zone: string): void {
+    switch (zone) {
+      case 'return_inn':
+        this.scene = 'inn';
+        this.hint = 'Sunlit Inn warmth washes off the marble';
+        break;
+      case 'boutique':
+        this.overlay = 'mall_boutique';
+        break;
+      case 'mall_expedition':
+        if (this.quests.some((q) => q.active)) this.startWilds('mall_expedition');
+        else this.hint = 'Need an active quest contract for Mall expeditions';
+        break;
+      case 'lounge':
+        addSocialProgress(this.player, 2);
+        this.hint = 'Tourists nod approvingly at your socket fashion.';
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** DR-173: raiders visible outside the arrival pad before the telegraph ends. */
+  setupMallAmbushIfRolled(spawn: Vec2): void {
+    const rng = mulberry32(this.wildsSeed ^ this.runNumber ^ 0x4d414c4c);
+    const forceFirst = this.mallExpeditionsStarted <= 1;
+    if (!forceFirst && rng() > 0.48) return;
+    this.mallAmbushActive = true;
+    this.mallAmbushSpawned = true;
+    this.mallAmbushTelegraph = 2.0;
+    for (let i = 0; i < 3; i++) {
+      const ent = spawnEnemy(
+        `ambush_${i}`,
+        'Mall Raider',
+        { x: spawn.x + (i - 1) * 1.15, y: spawn.y - 2.9 },
+        false,
+      );
+      ent.aggro = false;
+      ent.attackCooldown = 8;
+      this.entities.push(ent);
+    }
+    this.hint = 'Mall expedition — raiders wait beyond the pad. Telegraph flicker incoming…';
+  }
+
+  armMallAmbush(): void {
+    if (!this.mallAmbushActive) return;
+    for (const e of this.entities) {
+      if (!e.isEnemy || !e.id.startsWith('ambush_')) continue;
+      e.aggro = true;
+      e.attackCooldown = 0.6 + Math.random() * 0.8;
+    }
+    this.hint = 'Ambush live! Raiders you spotted outside the pad are closing in.';
   }
 
   updateTapRipples(dt: number): void {
@@ -1132,11 +1389,71 @@ export class Game {
       .filter((r) => r.life > 0);
   }
 
+  interactInnProp(propId: string, label: string): void {
+    const lines = INN_PROP_LORE[propId] ?? [`${label} hums with cozy tavern energy.`];
+    const line = lines[Math.floor(Math.random() * lines.length)]!;
+    if (propId.startsWith('table') || propId === 'chair_w') {
+      this.innSipTimer = 2.2;
+      addSocialProgress(this.player, +2);
+      this.hint = `*sip* ${line}`;
+    } else {
+      this.hint = line;
+    }
+  }
+
+  pickBobaBuff(kind: 'taro_shield' | 'matcha_flow' | 'mango_dash'): void {
+    if (this.player.gold < 12) {
+      this.hint = 'Need 12 gold for a boba buff — arena tips help!';
+      return;
+    }
+    this.player.gold -= 12;
+    this.player.bobaBuff = kind;
+    const promoted = addSocialProgress(this.player, 4);
+    this.overlay = null;
+    this.hint = promoted
+      ? `Promoted to ${promoted}! Boba: ${BOBA_BUFF_LABELS[kind] ?? kind}`
+      : `Boba ready: ${BOBA_BUFF_LABELS[kind] ?? kind} (next expedition)`;
+  }
+
+  handleHubEmote(kind: 'sip' | 'dance' | 'wave' | 'peace'): void {
+    switch (kind) {
+      case 'sip':
+        this.innSipTimer = 2;
+        addSocialProgress(this.player, 2);
+        this.hint = 'You sip imaginary taro boba. Cozy. +social vibes.';
+        break;
+      case 'dance':
+        this.danceCelebrateTimer = 2.6;
+        this.hubEmoteSpin = 2.6;
+        addSocialProgress(this.player, 3);
+        if (isOnDanceFloor(this.innPlayerPos)) {
+          this.hint = 'Dance floor sparkles swirl with you!';
+        } else {
+          this.hint = 'You twirl anyway — the Inn approves.';
+        }
+        break;
+      case 'wave':
+        addSocialProgress(this.player, 1);
+        this.hint = 'You wave at patrons. Someone waves back with a spoon.';
+        break;
+      case 'peace':
+        this.hint = INN_PEACE_QUIPS[Math.floor(Math.random() * INN_PEACE_QUIPS.length)]!;
+        break;
+    }
+  }
+
+  enterMall(): void {
+    this.scene = 'mall';
+    this.overlay = null;
+    this.mallPlayerPos = { x: MALL_HALL.center.x, y: MALL_HALL.center.y + 1.8 };
+    this.mallCam = clampMallCamera({ ...MALL_HALL.center }, this.viewW, this.viewH);
+    this.hint = 'Portal Mall — marble hush, epic sockets, risky gates';
+  }
+
   handleInnZone(zone: string): void {
     switch (zone) {
       case 'portal':
-        if (this.quests.some((q) => q.active)) this.startWilds();
-        else this.hint = 'Accept a quest at the Quest Board first';
+        this.overlay = 'portal_travel';
         break;
       case 'quest_board':
         this.overlay = 'quest_board';
@@ -1158,12 +1475,24 @@ export class Game {
       case 'species_machine':
         this.overlay = 'species';
         break;
-      case 'arena':
-        this.player.socialProgress += 8;
+      case 'arena': {
+        const arena = INN_INTERACTABLES.find((z) => z.zone === 'arena');
+        const nearArena =
+          arena &&
+          Math.hypot(arena.standPoint.x - this.innPlayerPos.x, arena.standPoint.y - this.innPlayerPos.y) <
+            arena.radius + 0.2;
+        if (!nearArena) {
+          this.hint = INN_PEACE_QUIPS[0]!;
+          break;
+        }
+        const promoted = addSocialProgress(this.player, 12);
         this.player.skillPoints += 1;
         this.player.relationships['arena_master'] = (this.player.relationships['arena_master'] ?? 0) + 5;
-        this.hint = 'Friendly duel won! +Social progress, +1 skill point';
+        this.hint = promoted
+          ? `Promoted to ${promoted}! Friendly duel won (+skill point)`
+          : 'Friendly duel won! +Social progress, +1 skill point';
         break;
+      }
       case 'recruit':
         this.overlay = 'party_roster';
         break;
@@ -1172,20 +1501,15 @@ export class Game {
         this.hint = 'Hearth rest — party HP & MP restored';
         break;
       case 'bar':
-        this.hint =
-          this.player.gold >= 15
-            ? 'Innkeeper: piping-hot boba buff (+mana). Press [E] or buy at counter.'
-            : 'Innkeeper lore: the portal remembers every run.';
-        if (this.player.gold >= 15) {
-          this.player.gold -= 15;
-          this.player.healingPotions = (this.player.healingPotions ?? 0) + 2;
-          this.hint = 'Boba boost & 2 healing potions stocked!';
-        }
+        this.overlay = 'innkeeper';
         break;
       case 'dance':
-        this.player.socialProgress += 3;
-        this.danceCelebrateTimer = 2.4;
-        this.hint = 'Dance floor celebration! Warm tiles light up under your feet.';
+        addSocialProgress(this.player, 4);
+        this.danceCelebrateTimer = 2.8;
+        this.hubEmoteSpin = 2.8;
+        this.hint = isOnDanceFloor(this.innPlayerPos)
+          ? 'Dance floor joy! Sparkle lights orbit your boots.'
+          : 'You hear the beat from the east stage — step closer to shine.';
         break;
       default:
         break;
@@ -1300,12 +1624,17 @@ export class Game {
     this.wildsSeed = next.wildsSeed;
   }
 
-  startWilds(): void {
+  startWilds(mode: 'standard' | 'mall_expedition' = 'standard'): void {
     this.scene = 'wilds';
     this.overlay = null;
-    this.wildsMap = generateWildsMap(this.wildsSeed, this.runNumber);
+    this.wildsRunMode = mode;
+    this.mallAmbushSpawned = false;
+    this.mallAmbushActive = false;
+    this.mallAmbushTelegraph = 0;
+    const runBoost = mode === 'mall_expedition' ? 2 : 1;
+    this.wildsMap = generateWildsMap(this.wildsSeed, this.runNumber * runBoost);
     this.runTimer = 0;
-    this.runLoot = 0;
+    this.runLoot = mode === 'mall_expedition' ? 4 : 0;
     this.explorationDone = false;
     this.objectiveComplete = false;
     this.relicCollected = false;
@@ -1365,11 +1694,19 @@ export class Game {
         this.entities.push(ent);
       }
     }
+    if (mode === 'mall_expedition') {
+      this.mallExpeditionsStarted += 1;
+      this.setupMallAmbushIfRolled(spawn);
+    }
+
     this.activePartyIndex = 0;
     this.paused = false;
     this.queuedPauseAction = null;
     this.pendingAttackEnemyId = null;
-    this.hint = objectiveLabel(this.wildsMap.objectiveKind);
+    this.hint =
+      this.mallAmbushActive
+        ? this.hint
+        : objectiveLabel(this.wildsMap.objectiveKind);
   }
 
   maybeGrantRunChaosMutation(): void {
@@ -1412,7 +1749,10 @@ export class Game {
     this.explorationDone = true;
     const eq = this.quests.find((q) => q.kind === 'exploration' && q.active);
     if (eq) eq.completed = true;
-    this.hint = 'Objective complete — Return Portal open at arrival clearing';
+    this.hint =
+      this.wildsRunMode === 'mall_expedition'
+        ? 'Mall expedition objective clear — richer loot sealed for return'
+        : 'Objective complete — Return Portal open at arrival clearing';
   }
 
   enterGhostDimension(): void {
@@ -1434,8 +1774,8 @@ export class Game {
 
   resetInnPresenceAfterWilds(): void {
     this.innPlayerPos = clampInnPos({
-      x: INN_HALL.danceCenter.x,
-      y: INN_HALL.danceCenter.y + 2,
+      x: INN_HALL.hearthCenter.x,
+      y: INN_HALL.hearthCenter.y + 1.6,
     });
     this.walkTarget = null;
     this.walkOnArrive = null;
@@ -1480,6 +1820,11 @@ export class Game {
     const goldKept = goldFromRunLoot(this.runLoot);
     this.player.gold += goldKept;
     this.completedRuns += 1;
+    addSocialProgress(this.player, this.wildsRunMode === 'mall_expedition' ? 18 : 10);
+    this.player.bobaBuff = null;
+    this.wildsRunMode = 'standard';
+    this.mallAmbushTelegraph = 0;
+    this.mallAmbushActive = false;
     this.prepareNextRunAfterFinish();
     this.scene = 'inn';
     this.overlay = null;
@@ -1530,6 +1875,10 @@ export class Game {
       }
     }
     if (!this.paused) this.runTimer += dt;
+    if (this.mallAmbushTelegraph > 0 && !this.paused) {
+      this.mallAmbushTelegraph -= dt;
+      if (this.mallAmbushTelegraph <= 0 && this.mallAmbushActive) this.armMallAmbush();
+    }
 
     const party = this.getPartyCharacters();
     const activeChar = party[this.activePartyIndex] ?? this.player;
@@ -1681,7 +2030,8 @@ export class Game {
       return;
     }
     if (this.scene === 'inn') this.renderInn(regions);
-    else this.renderWilds(regions);
+    else if (this.scene === 'mall') this.renderMall(regions);
+    else if (this.scene === 'wilds') this.renderWilds(regions);
     this.renderOverlays(regions);
     if (this.scene === 'wilds' && this.overlay === 'ghost_dimension') {
       drawGhostDimensionOverlay(ctx, this.hudBase(), regions);
@@ -1748,6 +2098,7 @@ export class Game {
       prefersTouch: this.input.prefersPointer || this.viewW < 720,
       wildsPartyChrome: this.scene === 'wilds',
       healingPotions: this.player.healingPotions ?? 0,
+      bobaBuff: this.player.bobaBuff ?? null,
       healCooldown:
         this.entities.find(
           (e) => e.id === (this.getPartyCharacters()[this.activePartyIndex]?.id ?? 'player'),
@@ -1759,6 +2110,9 @@ export class Game {
         this.overlay === 'quest_board' ||
         this.overlay === 'conflict' ||
         this.overlay === 'menu' ||
+        this.overlay === 'portal_travel' ||
+        this.overlay === 'innkeeper' ||
+        this.overlay === 'mall_boutique' ||
         this.overlay === 'merchant_gear' ||
         this.overlay === 'recruit' ||
         this.overlay === 'party_roster' ||
@@ -1816,8 +2170,11 @@ export class Game {
     if (!active) return;
     this.pickups = this.pickups.filter((o) => {
       if (Math.hypot(o.pos.x - active.pos.x, o.pos.y - active.pos.y) < 1.3) {
-        if (o.kind === 'mana') active.mana = Math.min(active.maxMana, active.mana + o.amount);
-        else if (o.kind === 'stamina') active.mana = Math.min(active.maxMana, active.mana + o.amount * 0.5);
+        const manaMul = this.player.bobaBuff === 'matcha_flow' ? 1.3 : 1;
+        if (o.kind === 'mana')
+          active.mana = Math.min(active.maxMana, active.mana + o.amount * manaMul);
+        else if (o.kind === 'stamina')
+          active.mana = Math.min(active.maxMana, active.mana + o.amount * 0.5 * manaMul);
         return false;
       }
       o.t += dt;
@@ -2219,25 +2576,48 @@ export class Game {
       return;
     }
     const hall = innWorldHallBounds();
+    const layout = innLayoutForView(this.innCam, w, h);
+    drawInnHubBackgroundWorld(ctx, layout, hall, this.time);
     ctx.save();
-    const layout = applyInnCameraTransform(ctx, this.innCam, w, h);
+    applyInnCameraTransform(ctx, this.innCam, w, h);
     const ppu = layout.pixelsPerUnit;
-    drawInnHubBackgroundWorld(ctx, assets.envInnHub, ppu, hall, this.time);
-    const fakePlayer = characterToEntity(this.player, this.innPlayerPos);
-    drawSpriteEntityWorld(
-      ctx,
-      fakePlayer,
-      assets,
-      ppu,
-      this.player.mutationIds,
-      this.time,
-    );
+    const playerEnt = characterToEntity(this.player, this.innPlayerPos);
+    if (this.hubEmoteSpin > 0) playerEnt.facing = this.time * 8;
+    drawSpriteEntityWorld(ctx, playerEnt, assets, ppu, this.player.mutationIds, this.time);
     for (const n of INN_NPCS) {
       const comp = this.companions.find((c) => c.id === n.id);
       if (!comp) continue;
       const npos = this.innNpcWorldPos(n.id);
-      const fakeNpc = characterToEntity(comp, npos);
-      drawSpriteEntityWorld(ctx, fakeNpc, assets, ppu, comp.mutationIds, this.time + 0.3);
+      drawHubCharacterWorld(ctx, npos.x, npos.y, ppu, this.time, assets, {
+        id: n.id,
+        species: comp.species,
+        role: this.partyIds.includes(n.id) ? 'patron' : 'wanderer',
+      });
+    }
+    for (const amb of INN_AMBIENT_NPCS) {
+      drawHubCharacterWorld(ctx, amb.pos.x, amb.pos.y, ppu, this.time + amb.pos.x, assets, {
+        id: amb.id,
+        species: amb.species,
+        role: amb.role,
+        dancing: amb.role === 'dancer',
+        facing: amb.role === 'innkeeper' ? 1 : -1,
+      });
+    }
+    for (const w of INN_WANDERERS) {
+      const pos = this.innMillPos[w.id] ?? { x: 20, y: 13 };
+      drawHubCharacterWorld(ctx, pos.x, pos.y, ppu, this.time, assets, {
+        id: w.id,
+        species: w.species,
+        role: 'wanderer',
+      });
+    }
+    if (this.completedRuns > 0) {
+      const mascotPos = { x: INN_HALL.hearthCenter.x + 1.4, y: INN_HALL.hearthCenter.y + 0.4 };
+      drawHubCharacterWorld(ctx, mascotPos.x, mascotPos.y, ppu, this.time, assets, {
+        id: 'mascot_fox',
+        species: 'hibi',
+        role: 'mascot',
+      });
     }
     if (this.walkTarget) {
       drawWalkDestinationMarkerWorld(ctx, this.walkTarget, ppu, this.time);
@@ -2312,7 +2692,37 @@ export class Game {
     drawTapRipples(ctx, this.tapRipples);
     drawInnViewportVignette(ctx, w, h);
     const partyForBar = this.getPartyCharacters().slice(1) as Companion[];
-    drawInnHud(ctx, { ...this.hudBase(), party: partyForBar, hint: this.hint }, regions);
+    drawInnHud(ctx, { ...this.hudBase(), party: partyForBar, hint: this.hint, hubScene: 'inn' }, regions);
+  }
+
+  renderMall(regions: UiRegion[]): void {
+    const ctx = this.ctx;
+    const w = this.viewW;
+    const h = this.viewH;
+    this.mallCam = clampMallCamera(this.mallCam, w, h);
+    const assets = this.assets ?? getGameAssets();
+    const hall = mallWorldHallBounds();
+    const layout = innLayoutForView(this.mallCam, w, h);
+    drawMallHubBackgroundWorld(ctx, layout, hall, this.time);
+    ctx.save();
+    applyInnCameraTransform(ctx, this.mallCam, w, h);
+    const ppu = layout.pixelsPerUnit;
+    const playerEnt = characterToEntity(this.player, this.mallPlayerPos);
+    if (assets) {
+      drawSpriteEntityWorld(ctx, playerEnt, assets, ppu, this.player.mutationIds, this.time);
+    }
+    for (const spot of MALL_NPC_SPOTS) {
+      drawHubCharacterWorld(ctx, spot.pos.x, spot.pos.y, ppu, this.time, assets, {
+        id: spot.id,
+        species: spot.species,
+        role: spot.role === 'guard' ? 'guard' : spot.role === 'merchant' ? 'merchant' : 'tourist',
+      });
+    }
+    if (this.walkTarget) drawWalkDestinationMarkerWorld(ctx, this.walkTarget, ppu, this.time);
+    ctx.restore();
+    drawInnViewportVignette(ctx, w, h);
+    const partyForBar = this.getPartyCharacters().slice(1) as Companion[];
+    drawInnHud(ctx, { ...this.hudBase(), party: partyForBar, hint: this.hint, hubScene: 'mall' }, regions);
   }
 
   renderWilds(regions: UiRegion[]): void {
@@ -2335,6 +2745,22 @@ export class Game {
       this.time,
       WILDS_SAFE_ARRIVAL_RADIUS,
     );
+    if (this.mallAmbushTelegraph > 0) {
+      const ap = worldToPainted(this.wildsArrivalPos(), wildsLayout);
+      const flick = Math.sin(this.time * 28) > 0 ? 0.85 : 0.25;
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 60, 120, ${flick})`;
+      ctx.lineWidth = 4;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.arc(ap.x, ap.y, 36, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = `rgba(255, 80, 140, ${flick * 0.35})`;
+      ctx.font = 'bold 12px Cinzel, Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Ambush telegraph!', ap.x, ap.y - 44);
+      ctx.restore();
+    }
     for (const patrol of this.wildsPatrols) {
       drawPatrolAggroRing(ctx, patrol.center, wildsLayout, patrol.aggroRadius, this.time);
     }
@@ -2475,6 +2901,18 @@ export class Game {
     if (this.overlay === 'menu') {
       drawGameMenuOverlay(ctx, this.hudBase(), regions, this.saveToastTimer > 0);
     }
+    if (this.overlay === 'portal_travel') {
+      drawPortalTravelOverlay(ctx, this.hudBase(), regions, {
+        mallUnlocked: canAccessPortalMall(this.player),
+      });
+    }
+    if (this.overlay === 'innkeeper') {
+      const rumor = INNKEEPER_RUMORS[this.rumorIndex % INNKEEPER_RUMORS.length]!;
+      drawInnkeeperOverlay(ctx, this.hudBase(), regions, rumor);
+    }
+    if (this.overlay === 'mall_boutique') {
+      drawMallBoutiqueOverlay(ctx, this.hudBase(), regions);
+    }
   }
 
   /** Used by scripts/capture-screenshots.mjs */
@@ -2529,8 +2967,10 @@ export class Game {
       },
     ];
     this.scene = 'inn';
-    this.innPlayerPos = { x: 22, y: 12 };
-    this.innCam = { x: 22, y: 12 };
+    this.innPlayerPos = { x: 20.5, y: 13.4 };
+    this.innCam = { x: 21, y: 10.5 };
+    this.walkTarget = null;
+    this.walkOnArrive = null;
     this.overlay = null;
     this.showCharacter = false;
     this.hint = '';
@@ -2728,7 +3168,8 @@ export class Game {
     const isBackdropFill = (rgb: [number, number, number]) => {
       const old = Math.abs(rgb[0] - 44) < 6 && Math.abs(rgb[1] - 29) < 6 && Math.abs(rgb[2] - 20) < 6;
       const dark = Math.abs(rgb[0] - 26) < 8 && Math.abs(rgb[1] - 18) < 8 && Math.abs(rgb[2] - 12) < 8;
-      return old || dark;
+      const sunlit = Math.abs(rgb[0] - 248) < 12 && Math.abs(rgb[1] - 240) < 12 && Math.abs(rgb[2] - 224) < 12;
+      return old || dark || sunlit;
     };
     const midY = Math.floor(h * 0.46);
     let count = 0;

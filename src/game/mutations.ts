@@ -36,6 +36,20 @@ export const MUTATIONS: Record<string, Mutation> = {
     passiveName: 'High Jump',
     visualTag: 'rabbit',
   },
+  storm_sight: {
+    id: 'storm_sight',
+    name: 'Storm Sight',
+    activeName: 'Boba Thunder',
+    passiveName: '+Perception bursts',
+    visualTag: 'storm',
+  },
+  bubble_veil: {
+    id: 'bubble_veil',
+    name: 'Bubble Veil',
+    activeName: 'Tapioca Shield',
+    passiveName: '+Charm shimmer',
+    visualTag: 'bubble',
+  },
 };
 
 export const DEFAULT_STARTING_MUTATIONS = ['crystal_arm', 'fire_touched', 'rabbit_legs'];

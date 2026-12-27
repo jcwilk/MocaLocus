@@ -1,6 +1,7 @@
 import type { Entity, Vec2 } from '../game/types.ts';
 import type { GameAssets } from './assets.ts';
 import { drawProceduralInnHub } from './innProcedural.ts';
+import { drawProceduralMallHub } from './mallProcedural.ts';
 import { drawImageCover } from './imageFit.ts';
 import {
   type InnWorldPaint,
@@ -628,12 +629,20 @@ export function drawGlowingPortal(): void {}
  */
 export function drawInnHubBackgroundWorld(
   ctx: CanvasRenderingContext2D,
-  _img: HTMLImageElement | null,
-  pixelsPerUnit: number,
+  layout: PaintedLayout,
   hall: Pick<InnWorldPaint, 'minX' | 'minY' | 'width' | 'height'>,
   t: number,
 ): void {
-  drawProceduralInnHub(ctx, hall, pixelsPerUnit, t);
+  drawProceduralInnHub(ctx, layout, hall, t);
+}
+
+export function drawMallHubBackgroundWorld(
+  ctx: CanvasRenderingContext2D,
+  layout: PaintedLayout,
+  hall: Pick<InnWorldPaint, 'minX' | 'minY' | 'width' | 'height'>,
+  t: number,
+): void {
+  drawProceduralMallHub(ctx, layout, hall, t);
 }
 
 /** Screen-space vignette after the world pass. */
@@ -712,15 +721,15 @@ export function drawDamageFloats(
 export function drawInnFocusHighlight(
   ctx: CanvasRenderingContext2D,
   pos: Vec2,
-  ppu: number,
+  _ppu: number,
   t: number,
 ): void {
-  const pulse = 1 + Math.sin(t * 8) * 0.08;
+  const pulse = 0.45 + Math.sin(t * 6) * 0.15;
   ctx.save();
-  ctx.strokeStyle = `rgba(255, 220, 120, ${0.85})`;
-  ctx.lineWidth = 3 / ppu;
+  ctx.strokeStyle = `rgba(228, 192, 104, ${pulse})`;
+  ctx.lineWidth = 0.08;
   ctx.beginPath();
-  ctx.ellipse(pos.x, pos.y, (0.95 * pulse) / 1, (0.5 * pulse) / 1, 0, 0, Math.PI * 2);
+  ctx.arc(pos.x, pos.y - 0.05, 0.55, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
 }
