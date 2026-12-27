@@ -2714,7 +2714,10 @@ function drawSpareInventoryColumn(
   }
 
   ctx.font = compact ? 'bold 12px Cinzel, Georgia, serif' : 'bold 16px Cinzel, Georgia, serif';
-  ctx.fillText('Spare Parts & Gems', rightX, y);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = PARCHMENT;
+  const spareHeadingX = compact && !landscape ? rightX + 2 : rightX;
+  ctx.fillText('Spare Parts & Gems', spareHeadingX, y);
   y += compact ? 18 : 24;
   const cell = compact ? 34 : 40;
   const cellStep = cell + (compact ? 16 : 22);
@@ -2894,8 +2897,9 @@ export function drawSocketSwapper(
   const bodyBottom = frameBottom - previewReserve;
 
   if (stack) {
-    const equipBottom = frameTop + Math.floor((frameBottom - frameTop) * 0.47);
-    drawEquippedSocketsColumn(ctx, h, regions, leftX, frameTop, innerW, equipBottom, true);
+    const portraitEquipTop = frameTop + 10;
+    const equipBottom = portraitEquipTop + Math.floor((frameBottom - portraitEquipTop) * 0.47);
+    drawEquippedSocketsColumn(ctx, h, regions, leftX, portraitEquipTop, innerW, equipBottom, true);
     ctx.strokeStyle = 'rgba(200,155,60,0.45)';
     ctx.beginPath();
     ctx.moveTo(leftX, equipBottom + 4);
