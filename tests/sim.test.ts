@@ -97,4 +97,15 @@ describe('encounter pacing', () => {
     expect(s.stats.windUpsRead).toBeGreaterThanOrEqual(1);
     expect(s.elapsed).toBeGreaterThanOrEqual(TIMING.firstWindupAt - 0.2);
   });
+
+  it('reaches the first wind-up even under nonstop attack input', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    for (let i = 0; i < 5 * 60; i++) {
+      stepSimulation(s, 1 / 60, { ...emptyInput(), attack: true });
+      if (s.phase !== 'playing') break;
+    }
+    expect(s.stats.windUpsRead).toBeGreaterThanOrEqual(1);
+    expect(s.boss.alive).toBe(true);
+  });
 });

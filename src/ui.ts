@@ -52,6 +52,20 @@ export function rectsOverlap(a: Rect, b: Rect): boolean {
   return overlaps(a, b);
 }
 
+export const TACTICAL_PAUSE_TEXT = 'MAGMA SLAM · 1.7s — INTERRUPT, SHIELD, OR DODGE';
+
+/** Conservative width for layout (bold ~13px Source Serif 4). */
+export function estimateTacticalTextWidth(text: string, _canvasW: number): number {
+  return text.length * 7.55;
+}
+
+export function resolveTacticalBannerRect(base: Rect, canvasW: number, measuredTextW?: number): Rect {
+  const textW = measuredTextW ?? estimateTacticalTextWidth(TACTICAL_PAUSE_TEXT, canvasW);
+  const w = Math.min(canvasW - 24, Math.max(base.w, textW + 24));
+  const x = (canvasW - w) / 2;
+  return { ...base, x, w };
+}
+
 export function computeHudLayout(width: number, height: number): HudLayout {
   const pad = Math.max(10, Math.min(width, height) * 0.022);
   const gap = 12;
@@ -102,7 +116,10 @@ export function computeHudLayout(width: number, height: number): HudLayout {
     const y2 = y1 + row1H + gap;
     bossHp = r('boss-hp', pad, y2, width - pad * 2, bossBarH);
     windupBar = r('windup-bar', pad, y2 + bossBarH + 4, width - pad * 2, windupH);
-    tacticalBanner = r('tactical-banner', pad, windupBar.y + windupBar.h + 6, width - pad * 2, tacticalH);
+    tacticalBanner = resolveTacticalBannerRect(
+      r('tactical-banner', pad, windupBar.y + windupBar.h + 6, width - pad * 2, tacticalH),
+      width,
+    );
     versionLabel = r('version', pad, tacticalBanner.y + tacticalBanner.h + 4, 96, 11);
     topHudBottom = versionLabel.y + versionLabel.h + pad;
   } else {
@@ -132,12 +149,9 @@ export function computeHudLayout(width: number, height: number): HudLayout {
 
     pauseBtn = r('pause', width - pad - pauseW, yTop, pauseW, topH);
 
-    tacticalBanner = r(
-      'tactical-banner',
-      bossX,
-      windupBar.y + windupBar.h + 4,
-      centerW,
-      tacticalH,
+    tacticalBanner = resolveTacticalBannerRect(
+      r('tactical-banner', bossX, windupBar.y + windupBar.h + 4, centerW, tacticalH),
+      width,
     );
     topHudBottom = Math.max(pauseBtn.y + pauseBtn.h, tacticalBanner.y + tacticalBanner.h) + pad;
     versionLabel = r('version', width - pad - 96, yTop + topH + 4, 96, 12);

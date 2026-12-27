@@ -4,6 +4,8 @@ import {
   hudBarsHaveOverlaps,
   layoutHasOverlaps,
   playingInteractiveRegions,
+  TACTICAL_PAUSE_TEXT,
+  resolveTacticalBannerRect,
 } from '../src/ui.ts';
 
 const VIEWPORTS = [
@@ -44,5 +46,18 @@ describe('HUD layout', () => {
       expect(layout.muteBtn.w).toBeGreaterThanOrEqual(44);
       expect(layout.muteBtn.h).toBeGreaterThanOrEqual(44);
     });
+
+    if (vp.w === 780) {
+      it('fits tactical pause copy inside the banner pill on landscape 780', () => {
+        const layout = computeHudLayout(780, 360);
+        const tb = layout.tacticalBanner;
+        const minW = TACTICAL_PAUSE_TEXT.length * 7;
+        expect(tb.w).toBeGreaterThanOrEqual(Math.min(780 - 24, minW + 24));
+        expect(tb.x).toBeGreaterThanOrEqual(0);
+        expect(tb.x + tb.w).toBeLessThanOrEqual(780 + 1);
+        const resolved = resolveTacticalBannerRect(tb, 780, minW);
+        expect(resolved.w).toBeGreaterThanOrEqual(tb.w);
+      });
+    }
   }
 });

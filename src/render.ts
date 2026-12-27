@@ -1,5 +1,10 @@
 import { ARENA, MAGMA_SLAM_RADIUS, type SimState } from './types.ts';
-import { ACTION_IDS, ACTION_LABELS, type HudLayout } from './ui.ts';
+import {
+  ACTION_IDS,
+  ACTION_LABELS,
+  resolveTacticalBannerRect,
+  type HudLayout,
+} from './ui.ts';
 
 export interface RenderMetrics {
   scale: number;
@@ -581,17 +586,17 @@ function drawHudChrome(ctx: CanvasRenderingContext2D, state: SimState, layout: H
 
   if (state.paused && state.boss.state === 'windup') {
     const remain = Math.max(0, state.boss.windupTimer);
-    const tb = layout.tacticalBanner;
+    const line = `MAGMA SLAM · ${remain.toFixed(1)}s — INTERRUPT, SHIELD, OR DODGE`;
+    const font = `bold ${Math.min(14, layout.tacticalBanner.h * 0.38)}px "Source Serif 4", serif`;
+    ctx.font = font;
+    const measured = ctx.measureText(line).width;
+    const tb = resolveTacticalBannerRect(layout.tacticalBanner, layout.canvas.w, measured);
     pill(ctx, tb.x, tb.y, tb.w, tb.h, 'rgba(12, 10, 20, 0.88)', 'rgba(210, 170, 70, 0.75)');
     ctx.fillStyle = '#fff5e0';
-    ctx.font = `bold ${Math.min(14, tb.h * 0.38)}px "Source Serif 4", serif`;
+    ctx.font = font;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(
-      `MAGMA SLAM · ${remain.toFixed(1)}s — INTERRUPT, SHIELD, OR DODGE`,
-      tb.x + tb.w / 2,
-      tb.y + tb.h / 2 - (state.queued ? 6 : 0),
-    );
+    ctx.fillText(line, tb.x + tb.w / 2, tb.y + tb.h / 2 - (state.queued ? 6 : 0));
     if (state.queued) {
       ctx.fillStyle = '#ffd86a';
       ctx.font = '11px sans-serif';

@@ -135,12 +135,12 @@ export const COMBAT = {
   heroHp: 160,
   heroHealAmount: 55,
   heroHealCharges: 4,
-  bossHp: 900,
+  bossHp: 1350,
   impHp: 110,
 };
 
 export const TIMING = {
-  firstWindupAt: 4.75,
+  firstWindupAt: 3.5,
   windupDuration: 2.4,
   windupRepeatInterval: 7.5,
   introBanner: 1.2,
