@@ -1,31 +1,151 @@
-import { Game } from './game/Game.ts';
-import { registerSW } from 'virtual:pwa-register';
+import {
+  createInitialState,
+  emptyInput,
+  queueAction,
+  stepSimulation,
+  type SimInput,
+} from './sim.ts';
+import { InputManager } from './input.ts';
+import { renderFrame } from './render.ts';
+import { computeHudLayout, playingInteractiveRegions } from './ui.ts';
+import * as audio from './audio.ts';
+import type { QueuedActionKind, SimState } from './types.ts';
 
-registerSW({ immediate: true });
+const FIXED_DT = 1 / 60;
 
-const app = document.querySelector<HTMLDivElement>('#app');
-if (!app) throw new Error('Missing #app');
-
-const canvas = document.createElement('canvas');
-canvas.id = 'game';
-app.appendChild(canvas);
-
-const game = new Game(canvas);
-
-let last = performance.now();
-function frame(now: number): void {
-  const dt = Math.min(0.05, (now - last) / 1000);
-  last = now;
-  game.tick(dt);
-  game.render();
-  requestAnimationFrame(frame);
+function mountCanvas(): HTMLCanvasElement {
+  const root = document.querySelector('#app');
+  const canvas = document.createElement('canvas');
+  canvas.id = 'game';
+  root?.appendChild(canvas);
+  return canvas;
 }
-requestAnimationFrame(frame);
 
-// Expose for screenshot automation
-declare global {
-  interface Window {
-    __MOCALOCUS__: Game;
+function resizeCanvas(canvas: HTMLCanvasElement, input: InputManager): number {
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const w = Math.floor(window.innerWidth);
+  const h = Math.floor(window.innerHeight);
+  canvas.width = Math.floor(w * dpr);
+  canvas.height = Math.floor(h * dpr);
+  canvas.style.width = `${w}px`;
+  canvas.style.height = `${h}px`;
+  input.setSize(w, h);
+  return dpr;
+}
+
+function main(): void {
+  const canvas = mountCanvas();
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D unavailable');
+
+  const inputMgr = new InputManager();
+  inputMgr.attach(canvas);
+
+  let state: SimState = createInitialState();
+  let accum = 0;
+  let last = performance.now();
+  let layout = computeHudLayout(window.innerWidth, window.innerHeight);
+  let dpr = resizeCanvas(canvas, inputMgr);
+
+  const unlock = (): void => {
+    audio.unlockAudio();
+    window.removeEventListener('pointerdown', unlock);
+    window.removeEventListener('keydown', unlock);
+  };
+  window.addEventListener('pointerdown', unlock);
+  window.addEventListener('keydown', unlock);
+
+  window.addEventListener('resize', () => {
+    dpr = resizeCanvas(canvas, inputMgr);
+    layout = computeHudLayout(window.innerWidth, window.innerHeight);
+  });
+
+  function applySimInput(sim: SimInput): void {
+    if (inputMgr.uiHitQueue.includes('__mute__')) {
+      inputMgr.uiHitQueue = inputMgr.uiHitQueue.filter((h) => h !== '__mute__');
+      audio.toggleMute();
+    }
+    stepSimulation(state, FIXED_DT, sim);
   }
+
+  function togglePause(): void {
+    audio.sfxPause();
+    applySimInput({ ...emptyInput(), togglePause: true });
+  }
+
+  function step(dt: number): void {
+    accum += dt;
+    while (accum >= FIXED_DT) {
+      const frame = inputMgr.consumeFrame(state.paused);
+      layout = frame.layout;
+      const sim = frame.sim;
+      const prev = state.hero.state;
+      applySimInput(sim);
+      if (state.hero.state === 'attack' && prev !== 'attack') audio.sfxSwing();
+      if (state.stats.interrupts > 0 && state.boss.interrupted) audio.sfxInterrupt();
+      accum -= FIXED_DT;
+    }
+  }
+
+  function loop(now: number): void {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    step(dt);
+    const g = ctx!;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    renderFrame(g, state, layout, now / 1000);
+    requestAnimationFrame(loop);
+  }
+
+  window.__RWU__ = {
+    get phase() {
+      return state.phase;
+    },
+    get paused() {
+      return state.paused;
+    },
+    get elapsed() {
+      return state.elapsed;
+    },
+    get hero() {
+      return state.hero;
+    },
+    get companions() {
+      return state.companions;
+    },
+    get boss() {
+      return state.boss;
+    },
+    get imps() {
+      return state.imps;
+    },
+    get queuedAction() {
+      return state.queued;
+    },
+    get stats() {
+      return state.stats;
+    },
+    get uiRegions() {
+      return playingInteractiveRegions(layout);
+    },
+    get state() {
+      return state;
+    },
+    get layout() {
+      return layout;
+    },
+    step,
+    togglePause,
+    queue(kind: QueuedActionKind) {
+      queueAction(state, kind);
+    },
+    restart() {
+      state = createInitialState();
+      state.phase = 'playing';
+    },
+  };
+
+  requestAnimationFrame(loop);
 }
-window.__MOCALOCUS__ = game;
+
+main();

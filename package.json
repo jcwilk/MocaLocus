@@ -1,21 +1,19 @@
 {
   "name": "mocalocus",
   "private": true,
-  "version": "0.10.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "screenshots": "node scripts/capture-screenshots.mjs",
-    "test": "tsx scripts/run-loop-tests.ts && tsx scripts/party-orders-tests.ts && tsx scripts/image-fit-tests.ts && node scripts/mobile-compat-tests.mjs"
+    "test": "vitest run"
   },
   "devDependencies": {
-    "playwright": "^1.57.0",
-    "tsx": "^4.19.2",
     "typescript": "~5.9.3",
     "vite": "^7.3.1",
-    "vite-plugin-pwa": "^1.2.0"
+    "vite-plugin-pwa": "^1.2.0",
+    "vitest": "^3.2.4"
   }
 }

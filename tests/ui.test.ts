@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+import { computeHudLayout, layoutHasOverlaps, playingInteractiveRegions } from '../src/ui.ts';
+
+const VIEWPORTS = [
+  { w: 412, h: 915, name: 'mobile portrait' },
+  { w: 780, h: 360, name: 'mobile landscape' },
+  { w: 1280, h: 720, name: 'desktop' },
+] as const;
+
+describe('HUD layout', () => {
+  for (const vp of VIEWPORTS) {
+    it(`has no overlapping combat controls on ${vp.name} (${vp.w}×${vp.h})`, () => {
+      const layout = computeHudLayout(vp.w, vp.h);
+      const result = layoutHasOverlaps(layout);
+      expect(result.pairs).toEqual([]);
+      expect(result.ok).toBe(true);
+    });
+
+    it(`keeps controls on-screen for ${vp.name}`, () => {
+      const layout = computeHudLayout(vp.w, vp.h);
+      for (const rect of playingInteractiveRegions(layout)) {
+        expect(rect.x).toBeGreaterThanOrEqual(0);
+        expect(rect.y).toBeGreaterThanOrEqual(0);
+        expect(rect.x + rect.w).toBeLessThanOrEqual(vp.w + 1);
+        expect(rect.y + rect.h).toBeLessThanOrEqual(vp.h + 1);
+      }
+      for (const rect of layout.actions) {
+        expect(rect.w).toBeGreaterThanOrEqual(48);
+        expect(rect.h).toBeGreaterThanOrEqual(48);
+      }
+      expect(layout.pauseBtn.h).toBeGreaterThanOrEqual(48);
+    });
+  }
+});
