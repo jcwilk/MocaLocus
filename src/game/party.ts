@@ -111,19 +111,39 @@ export function syncEntitiesFullHp(party: Character[], entities: Entity[]): void
   }
 }
 
-export function trailingFormationTargets(
-  leader: Vec2,
-  count: number,
-  spacing = 0.85,
-): { x: number; y: number }[] {
-  const out: { x: number; y: number }[] = [];
+export type FormationRole = 'front_guard' | 'flanker' | 'backline';
+
+const FORMATION_LAYOUT: { role: FormationRole; ox: number; oy: number }[] = [
+  { role: 'front_guard', ox: -0.55, oy: 0 },
+  { role: 'flanker', ox: -1.05, oy: 0.55 },
+  { role: 'flanker', ox: -1.05, oy: -0.55 },
+  { role: 'backline', ox: -1.65, oy: 0 },
+];
+
+/** Named party formation (DR-149): Front Guard, Flankers, Backline. */
+export function namedFormationTargets(leader: Vec2, count: number): Vec2[] {
+  const out: Vec2[] = [];
   for (let i = 0; i < count; i++) {
-    out.push({
-      x: leader.x - spacing * (i + 1) * 0.65,
-      y: leader.y + (i % 2 === 0 ? 0.35 : -0.35) * (i + 1),
-    });
+    const slot = FORMATION_LAYOUT[i % FORMATION_LAYOUT.length]!;
+    out.push({ x: leader.x + slot.ox, y: leader.y + slot.oy });
   }
   return out;
+}
+
+export function trailingFormationTargets(leader: Vec2, count: number, _spacing = 0.85): Vec2[] {
+  return namedFormationTargets(leader, count);
+}
+
+export function formationRoleLabel(index: number): string {
+  const role = FORMATION_LAYOUT[index % FORMATION_LAYOUT.length]?.role ?? 'backline';
+  switch (role) {
+    case 'front_guard':
+      return 'Front Guard';
+    case 'flanker':
+      return 'Flanker';
+    case 'backline':
+      return 'Backline';
+  }
 }
 
 export function shouldEnterGhostDimension(allyEntities: Entity[]): boolean {

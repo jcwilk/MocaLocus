@@ -71,6 +71,7 @@ export function createPlayer(
     socialClass: 'Wanderer',
     socialProgress: 0,
     relationships: {},
+    healingPotions: 5,
   };
 }
 

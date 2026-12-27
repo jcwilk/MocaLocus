@@ -66,6 +66,8 @@ export interface HudContext {
   stanceFocusCompanionId?: string | null;
   /** Wilds combat strip highlights active controller. */
   wildsPartyChrome?: boolean;
+  healingPotions?: number;
+  healCooldown?: number;
 }
 
 export function modalSafeTop(_h: { width: number; height: number }): number {
@@ -487,11 +489,11 @@ export function drawHubPartyBar(
   const gridRows = gridParty ? Math.ceil(membersPreview.length / 2) : 1;
   const partyH = gridParty
     ? gridRows <= 1
-      ? 74
+      ? 80
       : gridRows === 2
-        ? 110
-        : 128
-    : 78;
+        ? 118
+        : 136
+    : 86;
   const partyW = Math.min(Math.max(h.width - margin * 2, 280), 920);
   const pbx = (h.width - partyW) / 2;
   const pby = h.height - stripBottom - partyH;
@@ -557,21 +559,21 @@ export function drawHubPartyBar(
     if (i === h.activeIndex) {
       ctx.fillStyle = '#7a5a20';
       ctx.font = '8px Cinzel, Georgia, serif';
-      ctx.fillText(h.wildsPartyChrome ? 'CONTROLLING' : 'LEADER', textX, nameY + 11);
+      ctx.fillText(h.wildsPartyChrome ? 'CONTROLLING' : 'LEADER', textX, nameY + 14);
     }
     if (ko) {
       ctx.fillStyle = '#6b1a1a';
       ctx.font = 'bold 9px Cinzel, Georgia, serif';
       ctx.fillText('KO', slotX + slotW - 28, rowTop + 14);
     }
-    const barTop = rowTop + (gridParty ? 34 : 42);
+    const barTop = rowTop + (gridParty ? 38 : 46);
     drawStatBar(ctx, textX, barTop, barW, 7, hp / mhp, '#c0392b');
-    drawStatBar(ctx, textX, barTop + 12, barW, 6, mana / mmana, '#2a9d8f');
+    drawStatBar(ctx, textX, barTop + 13, barW, 6, mana / mmana, '#2a9d8f');
     ctx.fillStyle = INK_MUTED;
     ctx.font = '9px "Source Serif 4", Georgia, serif';
     ctx.textAlign = 'right';
-    ctx.fillText(`${hp}/${mhp}`, slotRight, barTop + 5);
-    ctx.fillText(`${mana}/${mmana}`, slotRight, barTop + 17);
+    ctx.fillText(`${hp}/${mhp}`, slotRight, barTop + 6);
+    ctx.fillText(`${mana}/${mmana}`, slotRight, barTop + 19);
     ctx.textAlign = 'left';
     regions.push(
       touchHitRegion(`party_member_${c.id}`, slotX, rowTop, slotW - 4, slotH - 2),
@@ -579,11 +581,14 @@ export function drawHubPartyBar(
   });
 
   const pauseTouchH = 44;
+  const landscapeShort = isWildsLandscapeShort(h.width, h.height);
   const stackAboveParty =
     (opts.showPausePill || opts.showPauseControl ? pauseTouchH + 6 : 0) +
     (opts.stanceBarGap ?? 0);
   let pausePillX = Math.max(margin, pbx);
-  let pausePillY = Math.max(margin, pby - stackAboveParty);
+  let pausePillY = landscapeShort
+    ? Math.max(margin + 56, pby - stackAboveParty)
+    : Math.max(margin, pby - stackAboveParty);
   if (opts.showPausePill) {
     const pw = Math.min(128, partyW - 16);
     const ph = pauseTouchH;
@@ -759,6 +764,80 @@ export function isWildsLandscapeShort(width: number, height: number): boolean {
   return width > height && height <= 420;
 }
 
+/** Thumb-friendly combat actions (DR-153) — placed above party strip without overlap. */
+function drawCombatActionBar(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext,
+  regions: UiRegion[],
+  partyTopY: number,
+  landscapeShort: boolean,
+): number {
+  const margin = 12;
+  if (landscapeShort) {
+    const btnW = 72;
+    const btnH = 34;
+    const gap = 4;
+    const x = h.width - btnW - margin;
+    let y = h.height - margin - btnH * 3;
+    const compact = [
+      { id: 'combat_basic', text: 'Atk' },
+      { id: 'combat_heal', text: 'Heal' },
+      { id: 'combat_dash', text: 'Dash', disabled: h.paused },
+      { id: 'combat_potion', text: `Pot ${h.healingPotions ?? 0}`, disabled: (h.healingPotions ?? 0) <= 0 },
+      { id: 'combat_shield', text: 'Shield' },
+      { id: 'combat_skill', text: 'Skill' },
+    ];
+    compact.forEach((btn, i) => {
+      const col = Math.floor(i / 3);
+      const row = i % 3;
+      const bx = x - col * (btnW + gap);
+      const by = y + row * (btnH + gap);
+      if (btn.disabled) drawDisabledButton(ctx, bx, by, btnW, btnH, btn.text);
+      else drawClickableButton(ctx, bx, by, btnW, btnH, btn.text, btn.id, 'gold', regions);
+    });
+    return 0;
+  }
+  const gap = 6;
+  const cols = h.width < 520 ? 3 : 6;
+  const rows = cols < 6 ? 2 : 1;
+  const btnW = Math.min(118, (h.width - margin * 2 - gap * (cols - 1)) / cols);
+  const btnH = 40;
+  const barH = rows * btnH + gap * (rows - 1);
+  const totalW = cols * btnW + gap * (cols - 1);
+  const startX = (h.width - totalW) / 2;
+  let y = Math.max(margin + 52, partyTopY - barH - 10);
+  if (h.height < 520) y = Math.max(margin, partyTopY - barH - 8);
+  const potLabel = `Heal / Pot (${h.healingPotions ?? 0})`;
+  const healCd = (h.healCooldown ?? 0) > 0;
+  const buttons: { id: string; text: string; disabled?: boolean }[] =
+    cols < 6
+      ? [
+          { id: 'combat_basic', text: 'Basic' },
+          { id: 'combat_shield', text: 'Shield' },
+          { id: 'combat_heal', text: healCd ? 'Heal…' : 'Heal', disabled: healCd },
+          { id: 'combat_dash', text: 'Dash', disabled: h.paused },
+          { id: 'combat_potion', text: potLabel, disabled: (h.healingPotions ?? 0) <= 0 },
+          { id: 'combat_skill', text: 'Skill' },
+        ]
+      : [
+          { id: 'combat_basic', text: 'Basic' },
+          { id: 'combat_skill', text: 'Skill' },
+          { id: 'combat_shield', text: 'Shield / Int' },
+          { id: 'combat_heal', text: healCd ? 'Heal…' : 'Heal', disabled: healCd },
+          { id: 'combat_potion', text: potLabel, disabled: (h.healingPotions ?? 0) <= 0 },
+          { id: 'combat_dash', text: 'Dash', disabled: h.paused },
+        ];
+  buttons.forEach((btn, i) => {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const bx = startX + col * (btnW + gap);
+    const by = y + row * (btnH + gap);
+    if (btn.disabled) drawDisabledButton(ctx, bx, by, btnW, btnH, btn.text);
+    else drawClickableButton(ctx, bx, by, btnW, btnH, btn.text, btn.id, 'gold', regions);
+  });
+  return barH + 12;
+}
+
 export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regions: UiRegion[]): void {
   if (h.hideCombatChrome) return;
   const pad = h.width < 520 ? 8 : 12;
@@ -840,12 +919,18 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
     stripBottom = Math.max(stripBottom, neededStrip);
   }
 
+  const partyGeomPre = measureHubPartyBarGeometry(
+    { width: h.width, height: h.height, party: h.party },
+    pad,
+  );
+  const partyTopY = h.height - stripBottom - partyGeomPre.partyH;
+  const actionReserve = drawCombatActionBar(ctx, h, regions, partyTopY, landscapeShort);
   if (!h.conflictOverlayOpen) {
     const layout = drawHubPartyBar(ctx, h, regions, {
       showPausePill: h.paused,
       showPauseControl: !h.paused,
       showQueue: h.paused,
-      stripBottom,
+      stripBottom: stripBottom + actionReserve,
       stanceBarGap: stanceGap,
     });
     if (aiCompanions) {

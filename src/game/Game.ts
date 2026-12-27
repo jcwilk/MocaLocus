@@ -23,7 +23,15 @@ import {
   INN_HALL,
   INN_INTERACTABLES,
   INN_NPC_HOME,
+  innInteractableAt,
+  innNpcAt,
 } from '../scenes/innScene.ts';
+import { moveInnWithSlide } from '../scenes/innCollision.ts';
+import {
+  spawnWildsPatrols,
+  type EnemyPatrol,
+  WILDS_SAFE_ARRIVAL_RADIUS,
+} from '../scenes/wildsPatrols.ts';
 import { drawClickableButton, pointInRegion, type UiRegion } from './uiRegions.ts';
 import {
   generateWildsMap,
@@ -91,6 +99,10 @@ import {
   drawWalkDestinationMarkerWorld,
   drawWildsAmbience,
   drawWindupTelegraph,
+  drawWildsSafeArrivalPad,
+  drawPatrolAggroRing,
+  drawDamageFloats,
+  drawInnFocusHighlight,
   type TapRippleFx,
   type FxProjectile,
   type FxSlash,
@@ -98,6 +110,7 @@ import {
 } from '../render/painter.ts';
 import {
   characterToEntity,
+  meleeAttack,
   pickupMana,
   spawnEnemy,
   updateCombat,
@@ -111,6 +124,7 @@ import {
   setCompanionStance,
   shouldEnterGhostDimension,
   syncEntitiesFullHp,
+  namedFormationTargets,
   trailingFormationTargets,
 } from './party.ts';
 
@@ -225,6 +239,12 @@ export class Game {
   innCompanionPos: Record<string, Vec2> = {};
   stanceFocusCompanionId: string | null = null;
   recruitInspectId: string | null = null;
+  innFocusKey: string | null = null;
+  wildsPatrols: EnemyPatrol[] = [];
+  pendingAttackEnemyId: string | null = null;
+  queuedPauseAction: 'attack' | 'heal' | 'potion' | 'skill' | 'shield' | null = null;
+  damageFloats: { x: number; y: number; text: string; life: number }[] = [];
+  combatShieldPulse = false;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -285,22 +305,41 @@ export class Game {
     if (this.scene === 'inn') {
       const world = this.screenToWorld(mx, my);
       this.addTapRipple(mx, my);
-      for (const n of INN_NPCS) {
-        const pos = this.innNpcWorldPos(n.id);
-        if (Math.hypot(pos.x - world.x, pos.y - world.y) < 0.95) {
-          this.recruitInspectId = n.id;
+      const npcMap = new Map(INN_NPCS.map((n) => [n.id, this.innNpcWorldPos(n.id)]));
+      const npcId = innNpcAt(world, npcMap);
+      const station = innInteractableAt(world);
+      const focusKey = npcId ? `npc:${npcId}` : station ? `zone:${station.zone}` : null;
+      if (focusKey && this.innFocusKey !== focusKey) {
+        this.innFocusKey = focusKey;
+        const label = npcId
+          ? (this.companions.find((c) => c.id === npcId)?.name ?? 'Companion')
+          : (station?.action ?? station?.label ?? '');
+        this.hint = `${label} — tap again to go`;
+        return;
+      }
+      if (npcId) {
+        this.innFocusKey = null;
+        this.queueWalkTo(this.innNpcWorldPos(npcId), () => {
+          this.recruitInspectId = npcId;
           this.overlay = 'companion_inspect';
-          return;
+        });
+        return;
+      }
+      if (station) {
+        this.innFocusKey = null;
+        const dist = Math.hypot(
+          station.pos.x - this.innPlayerPos.x,
+          station.pos.y - this.innPlayerPos.y,
+        );
+        if (dist < station.radius + 0.2) {
+          this.handleInnZone(station.zone);
+        } else {
+          this.queueWalkTo(station.pos, () => this.handleInnZone(station.zone));
         }
+        return;
       }
-      const hit = INN_INTERACTABLES.find(
-        (z) => Math.hypot(z.pos.x - world.x, z.pos.y - world.y) < z.radius + 0.55,
-      );
-      if (hit) {
-        this.queueWalkTo(hit.pos, () => this.handleInnZone(hit.zone));
-      } else {
-        this.queueWalkTo(clampInnPos(world));
-      }
+      this.innFocusKey = null;
+      this.queueWalkTo(clampInnPos(world));
       return;
     }
 
@@ -329,6 +368,7 @@ export class Game {
         if (enemyHit) {
           this.queuedAim = { ...enemyHit.pos };
           this.queuedAttack = true;
+          this.queuedPauseAction = 'attack';
         } else {
           this.queuedAim = world;
           this.queueWalkTo(world);
@@ -336,12 +376,52 @@ export class Game {
         return;
       }
       if (enemyHit) {
-        this.queueWalkTo(enemyHit.pos, () => {
-          this.queuedAim = { ...enemyHit!.pos };
-        });
+        this.beginManualAttack(enemyHit.id);
         return;
       }
       this.queueWalkTo(world);
+    }
+  }
+
+  beginManualAttack(enemyId: string): void {
+    const enemy = this.entities.find((e) => e.id === enemyId && e.isEnemy && e.hp > 0);
+    if (!enemy) return;
+    const party = this.getPartyCharacters();
+    const active = party[this.activePartyIndex] ?? this.player;
+    const activeEnt = this.entities.find((e) => e.id === active.id);
+    if (!activeEnt) return;
+    const inRange = Math.hypot(enemy.pos.x - activeEnt.pos.x, enemy.pos.y - activeEnt.pos.y) < 2.15;
+    if (inRange && activeEnt.attackCooldown <= 0) {
+      this.performBasicAttack(activeEnt, active, enemy.pos);
+    } else {
+      this.pendingAttackEnemyId = enemyId;
+      this.queueWalkTo(enemy.pos, () => {
+        const ent = this.entities.find((e) => e.id === active.id);
+        const tgt = this.entities.find((e) => e.id === enemyId && e.hp > 0);
+        if (ent && tgt) this.performBasicAttack(ent, active, tgt.pos);
+        this.pendingAttackEnemyId = null;
+      });
+    }
+  }
+
+  performBasicAttack(activeEnt: ReturnType<typeof characterToEntity>, char: Character, aim: Vec2): void {
+    activeEnt.facing = Math.atan2(aim.y - activeEnt.pos.y, aim.x - activeEnt.pos.x);
+    const dmg = meleeAttack(this.entities, activeEnt, char, aim);
+    activeEnt.attackCooldown = 0.35;
+    this.attackLunge = 1;
+    this.slashes.push({
+      pos: { ...activeEnt.pos },
+      angle: activeEnt.facing,
+      life: 0.25,
+      color: '#e4c068',
+    });
+    if (dmg > 0) {
+      this.damageFloats.push({
+        x: aim.x,
+        y: aim.y,
+        text: `-${Math.round(dmg)}`,
+        life: 0.9,
+      });
     }
   }
 
@@ -390,6 +470,9 @@ export class Game {
       const touch = this.input.prefersPointer || this.viewW < 720;
       return touch ? 'Tap to queue your next action' : 'Click to queue your next action';
     }
+    if (this.queuedPauseAction === 'heal') return 'Queued: Heal spell';
+    if (this.queuedPauseAction === 'potion') return 'Queued: Healing potion';
+    if (this.queuedPauseAction === 'shield') return 'Queued: Shield / Interrupt';
     if (!this.queuedAim) return 'Queued: Basic attack';
     let best: { name: string; d: number } | null = null;
     for (const e of this.entities.filter((en) => en.isEnemy && en.hp > 0)) {
@@ -455,10 +538,51 @@ export class Game {
     if (id === 'combat_pause_toggle') {
       if (this.paused && this.queuedAttack) this.fireQueuedAttack();
       this.paused = !this.paused;
+      if (!this.paused) this.queuedPauseAction = null;
       return;
     }
     if (id === 'combat_queue_action') {
       this.queuedAttack = true;
+      this.queuedPauseAction = this.queuedPauseAction ?? 'attack';
+      return;
+    }
+    if (id === 'combat_basic') {
+      if (this.paused) {
+        this.queuedAttack = true;
+        this.queuedPauseAction = 'attack';
+      } else {
+        const aim = this.queuedAim ?? this.screenToWorld(this.input.mouseX, this.input.mouseY);
+        const target = this.nearestEnemyTo(aim);
+        if (target) this.beginManualAttack(target.id);
+      }
+      return;
+    }
+    if (id === 'combat_skill') {
+      if (this.paused) {
+        this.queuedPauseAction = 'skill';
+        this.queuedAttack = true;
+      }
+      return;
+    }
+    if (id === 'combat_shield') {
+      if (this.paused) {
+        this.queuedPauseAction = 'shield';
+        this.queuedAttack = true;
+      } else {
+        this.combatShieldPulse = true;
+      }
+      return;
+    }
+    if (id === 'combat_heal') {
+      this.triggerCombatHeal();
+      return;
+    }
+    if (id === 'combat_potion') {
+      this.triggerCombatPotion();
+      return;
+    }
+    if (id === 'combat_dash') {
+      if (!this.paused) this.input.keys.add('shift');
       return;
     }
     if (id === 'ghost_resurrect') {
@@ -596,6 +720,12 @@ export class Game {
         'menu_new_hero',
         'combat_pause_toggle',
         'combat_queue_action',
+        'combat_dash',
+        'combat_basic',
+        'combat_skill',
+        'combat_shield',
+        'combat_heal',
+        'combat_potion',
         'stance_attack',
         'stance_defend',
         'stance_heal',
@@ -734,6 +864,7 @@ export class Game {
 
   loadSnapshot(s: GameSnapshot): void {
     this.player = s.player;
+    if (this.player.healingPotions === undefined) this.player.healingPotions = 5;
     this.companions =
       s.companions?.length > 0
         ? s.companions
@@ -857,7 +988,7 @@ export class Game {
         destZone &&
         Math.hypot(destZone.pos.x - this.innPlayerPos.x, destZone.pos.y - this.innPlayerPos.y) <
           destZone.radius;
-      if (d < 0.22 || (this.walkOnArrive && withinDestZone)) {
+      if (d < 0.35 || (this.walkOnArrive && withinDestZone)) {
         const done = this.walkOnArrive;
         this.walkTarget = null;
         this.walkOnArrive = null;
@@ -869,9 +1000,10 @@ export class Game {
       this.walkTarget = null;
       this.walkOnArrive = null;
     }
-    this.innPlayerPos.x += move.x * 3.5 * dt;
-    this.innPlayerPos.y += move.y * 3.5 * dt;
-    this.innPlayerPos = clampInnPos(this.innPlayerPos);
+    const innSpeed = 5.4;
+    const dx = move.x * innSpeed * dt;
+    const dy = move.y * innSpeed * dt;
+  this.innPlayerPos = moveInnWithSlide(this.innPlayerPos, dx, dy);
     const camLerp = Math.min(1, dt * 5);
     this.innCam.x += (this.innPlayerPos.x - this.innCam.x) * camLerp;
     this.innCam.y += (this.innPlayerPos.y - this.innCam.y) * camLerp;
@@ -899,12 +1031,24 @@ export class Game {
       );
       if (hit) this.handleInnZone(hit.zone);
     }
-    if (!this.overlay) {
-      const near = INN_INTERACTABLES.find(
-        (z) =>
-          Math.hypot(z.pos.x - this.innPlayerPos.x, z.pos.y - this.innPlayerPos.y) < z.radius + 0.5,
-      );
-      this.hint = near ? `${near.label} — Tap ring or [E]` : '';
+    if (!this.overlay && !this.walkTarget) {
+      const world = this.screenToWorld(this.input.mouseX, this.input.mouseY);
+      const npcMap = new Map(INN_NPCS.map((n) => [n.id, this.innNpcWorldPos(n.id)]));
+      const hoverNpc = innNpcAt(world, npcMap, 0.85);
+      const hoverZone = innInteractableAt(world, 0.45);
+      if (hoverNpc || hoverZone) {
+        const key = hoverNpc ? `npc:${hoverNpc}` : `zone:${hoverZone!.zone}`;
+        if (this.innFocusKey !== key) this.innFocusKey = key;
+      } else if (!this.input.mouseDown) {
+        this.innFocusKey = null;
+      }
+      const near = innInteractableAt(this.innPlayerPos, 0.15);
+      if (near) this.hint = `${near.label} — [E] or tap twice`;
+      else if (this.innFocusKey?.startsWith('npc:')) {
+        const id = this.innFocusKey.slice(4);
+        const c = this.companions.find((x) => x.id === id);
+        if (c) this.hint = `${c.name} — tap again to visit`;
+      } else if (hoverZone) this.hint = `${hoverZone.label} — tap again to go`;
     }
     this.updateTapRipples(dt);
   }
@@ -951,7 +1095,23 @@ export class Game {
         this.overlay = 'party_roster';
         break;
       case 'rest':
-        this.hint = 'Rested and healed (cosmetic)';
+        syncEntitiesFullHp(this.getPartyCharacters(), this.entities);
+        this.hint = 'Hearth rest — party HP & MP restored';
+        break;
+      case 'bar':
+        this.hint =
+          this.player.gold >= 15
+            ? 'Innkeeper: piping-hot boba buff (+mana). Press [E] or buy at counter.'
+            : 'Innkeeper lore: the portal remembers every run.';
+        if (this.player.gold >= 15) {
+          this.player.gold -= 15;
+          this.player.healingPotions = (this.player.healingPotions ?? 0) + 2;
+          this.hint = 'Boba boost & 2 healing potions stocked!';
+        }
+        break;
+      case 'dance':
+        this.player.socialProgress += 3;
+        this.hint = 'You cut a rug on the checkered floor!';
         break;
       default:
         break;
@@ -961,7 +1121,50 @@ export class Game {
   buyConsumable(): void {
     if (this.player.gold >= 25) {
       this.player.gold -= 25;
-      this.hint = 'Bought Healing Draught & Mana Tonic';
+      this.player.healingPotions = (this.player.healingPotions ?? 0) + 3;
+      this.hint = 'Bought Healing Draught pack (+3 potions) & Mana Tonic';
+    }
+  }
+
+  useHealingPotion(ent: ReturnType<typeof characterToEntity>): boolean {
+    const n = this.player.healingPotions ?? 0;
+    if (n <= 0) return false;
+    this.player.healingPotions = n - 1;
+    ent.hp = Math.min(ent.maxHp, ent.hp + 40);
+    return true;
+  }
+
+  triggerCombatHeal(): void {
+    const party = this.getPartyCharacters();
+    const active = party[this.activePartyIndex] ?? this.player;
+    const ent = this.entities.find((e) => e.id === active.id);
+    if (!ent) return;
+    if (this.paused) {
+      this.queuedPauseAction = 'heal';
+      this.queuedAttack = true;
+      return;
+    }
+    if ((ent.healCooldown ?? 0) > 0 || ent.mana < 5) return;
+    ent.mana -= 5;
+    ent.healCooldown = 2.2;
+    ent.hp = Math.min(ent.maxHp, ent.hp + 22);
+    this.damageFloats.push({ x: ent.pos.x, y: ent.pos.y, text: '+22', life: 0.8 });
+  }
+
+  triggerCombatPotion(): void {
+    const party = this.getPartyCharacters();
+    const active = party[this.activePartyIndex] ?? this.player;
+    const ent = this.entities.find((e) => e.id === active.id);
+    if (!ent) return;
+    if (this.paused) {
+      this.queuedPauseAction = 'potion';
+      this.queuedAttack = true;
+      return;
+    }
+    if (this.useHealingPotion(ent)) {
+      this.damageFloats.push({ x: ent.pos.x, y: ent.pos.y, text: '+40', life: 0.8 });
+    } else {
+      this.hint = 'No potions — restock at the Bar or Merchant';
     }
   }
 
@@ -1047,29 +1250,41 @@ export class Game {
       this.entities.push(ent);
     });
     syncEntitiesFullHp(party, this.entities);
-    const spawnRng = mulberry32(this.wildsSeed ^ 0xdeadbeef);
+    this.wildsPatrols = spawnWildsPatrols(this.wildsMap, this.wildsSeed, this.runNumber);
+    for (const patrol of this.wildsPatrols) {
+      const isObjective =
+        patrol.clearingId === this.wildsMap.objectiveId &&
+        this.wildsMap.objectiveKind === 'guardian';
+      patrol.memberIds.forEach((mid, i) => {
+        const wp = patrol.waypoints[i % patrol.waypoints.length] ?? patrol.center;
+        const miniboss = isObjective && i === 0;
+        const ent = spawnEnemy(mid, miniboss ? 'Clearing Guardian' : 'Chaos Sprite', { ...wp }, miniboss);
+        ent.patrolId = patrol.id;
+        ent.patrolWp = i % patrol.waypoints.length;
+        ent.aggro = false;
+        this.entities.push(ent);
+      });
+    }
     for (const cl of this.wildsMap.clearings) {
       if (cl.id === this.wildsMap.arrivalId) continue;
+      if (this.wildsPatrols.some((p) => p.clearingId === cl.id)) continue;
       const isObjectiveGuardian =
         cl.id === this.wildsMap.objectiveId && this.wildsMap.objectiveKind === 'guardian';
-      const n = cl.hasMiniboss || isObjectiveGuardian ? 2 : 2 + Math.floor(spawnRng() * 2);
-      for (let i = 0; i < n; i++) {
-        const miniboss = (cl.hasMiniboss && i === 0) || (isObjectiveGuardian && i === 0);
-        this.entities.push(
-          spawnEnemy(
-            `e_${cl.id}_${i}`,
-            miniboss ? 'Clearing Guardian' : 'Chaos Sprite',
-            {
-              x: cl.center.x + (spawnRng() - 0.5) * 2.4,
-              y: cl.center.y + (spawnRng() - 0.5) * 2.4,
-            },
-            miniboss,
-          ),
+      if (cl.hasMiniboss || isObjectiveGuardian) {
+        const ent = spawnEnemy(
+          `e_${cl.id}_boss`,
+          'Clearing Guardian',
+          { x: cl.center.x, y: cl.center.y },
+          true,
         );
+        ent.aggro = false;
+        this.entities.push(ent);
       }
     }
     this.activePartyIndex = 0;
     this.paused = false;
+    this.queuedPauseAction = null;
+    this.pendingAttackEnemyId = null;
     this.hint = objectiveLabel(this.wildsMap.objectiveKind);
   }
 
@@ -1260,6 +1475,12 @@ export class Game {
       this.walkTarget = null;
       this.walkOnArrive = null;
     }
+    const formation = namedFormationTargets(activeEnt?.pos ?? this.wildsPlayerPos, this.partyIds.length);
+    const formMap = new Map<string, Vec2>();
+    this.partyIds.forEach((id, i) => {
+      formMap.set(id, formation[i] ?? activeEnt?.pos ?? this.wildsPlayerPos);
+    });
+    const dashActive = !this.paused && this.input.keys.has('shift');
     updateCombat(
       this.entities,
       activeChar.id,
@@ -1268,13 +1489,20 @@ export class Game {
       dt,
       move,
       aim,
-      this.input.keys.has('shift'),
-      this.input.mouseDown,
+      dashActive,
+      false,
       this.input.consumePress('q'),
-      this.input.consumePress('e'),
+      this.combatShieldPulse || this.input.consumePress('e'),
       this.input.consumePress('r'),
       this.paused,
+      {
+        patrols: this.wildsPatrols,
+        safeArrival: this.wildsArrivalPos(),
+        formationTargets: formMap,
+        runNumber: this.runNumber,
+      },
     );
+    this.combatShieldPulse = false;
 
     // Pickups
     const deadEnemies = this.entities.filter((x) => x.isEnemy && x.hp <= 0);
@@ -1345,7 +1573,7 @@ export class Game {
   render(): void {
     const ctx = this.ctx;
     const regions: UiRegion[] = [];
-    ctx.fillStyle = '#120818';
+    ctx.fillStyle = this.scene === 'inn' ? '#2c1d14' : '#120818';
     ctx.fillRect(0, 0, this.viewW, this.viewH);
     if (this.scene === 'create') {
       this.renderCreate(regions);
@@ -1419,6 +1647,11 @@ export class Game {
           : null,
       prefersTouch: this.input.prefersPointer || this.viewW < 720,
       wildsPartyChrome: this.scene === 'wilds',
+      healingPotions: this.player.healingPotions ?? 0,
+      healCooldown:
+        this.entities.find(
+          (e) => e.id === (this.getPartyCharacters()[this.activePartyIndex]?.id ?? 'player'),
+        )?.healCooldown ?? 0,
       stanceFocusCompanionId: this.stanceFocusCompanionId,
       hideTopHudChrome:
         this.showCharacter ||
@@ -1440,24 +1673,41 @@ export class Game {
     };
   }
 
+  nearestEnemyTo(aim: Vec2): ReturnType<typeof characterToEntity> | undefined {
+    let best: (typeof this.entities)[0] | undefined;
+    let bestD = 999;
+    for (const e of this.entities) {
+      if (!e.isEnemy || e.hp <= 0) continue;
+      const d = Math.hypot(e.pos.x - aim.x, e.pos.y - aim.y);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
   fireQueuedAttack(): void {
     const party = this.getPartyCharacters();
     const active = party[this.activePartyIndex] ?? this.player;
     const activeEnt = this.entities.find((e) => e.id === active.id);
-    if (activeEnt && this.queuedAim) {
-      activeEnt.facing = Math.atan2(
-        this.queuedAim.y - activeEnt.pos.y,
-        this.queuedAim.x - activeEnt.pos.x,
-      );
-      this.attackLunge = 1;
-      this.slashes.push({
-        pos: { ...activeEnt.pos },
-        angle: activeEnt.facing,
-        life: 0.25,
-        color: '#e4c068',
-      });
+    const action = this.queuedPauseAction ?? 'attack';
+    if (activeEnt) {
+      if (action === 'heal' && activeEnt.mana >= 5) {
+        activeEnt.mana -= 5;
+        activeEnt.healCooldown = 2.2;
+        activeEnt.hp = Math.min(activeEnt.maxHp, activeEnt.hp + 22);
+      } else if (action === 'potion') {
+        this.useHealingPotion(activeEnt);
+      } else if (action === 'shield' && activeEnt.mana >= 12) {
+        activeEnt.mana -= 12;
+        activeEnt.shieldBubble = 0.6;
+      } else if (this.queuedAim) {
+        this.performBasicAttack(activeEnt, active, this.queuedAim);
+      }
     }
     this.queuedAttack = false;
+    this.queuedPauseAction = null;
   }
 
   updatePickups(dt: number): void {
@@ -1486,6 +1736,9 @@ export class Game {
       s.life -= dt;
       return s.life > 0;
     });
+    this.damageFloats = this.damageFloats
+      .map((d) => ({ ...d, life: d.life - dt }))
+      .filter((d) => d.life > 0);
     if (this.attackLunge > 0) this.attackLunge = Math.max(0, this.attackLunge - dt * 3.5);
   }
 
@@ -1892,6 +2145,14 @@ export class Game {
     if (this.walkTarget) {
       drawWalkDestinationMarkerWorld(ctx, this.walkTarget, ppu, this.time);
     }
+    if (this.innFocusKey?.startsWith('zone:')) {
+      const zone = this.innFocusKey.slice(5) as (typeof INN_INTERACTABLES)[0]['zone'];
+      const z = INN_INTERACTABLES.find((s) => s.zone === zone);
+      if (z) drawInnFocusHighlight(ctx, z.pos, ppu, this.time);
+    }
+    if (this.innFocusKey?.startsWith('npc:')) {
+      drawInnFocusHighlight(ctx, this.innNpcWorldPos(this.innFocusKey.slice(4)), ppu, this.time);
+    }
     ctx.restore();
 
     drawInnDanceFloorLabel(ctx, layout);
@@ -1899,11 +2160,23 @@ export class Game {
     if (portal) {
       drawPortalParticles(ctx, worldToPainted(portal.pos, layout), this.time);
     }
+    if (this.innFocusKey?.startsWith('zone:')) {
+      const zone = this.innFocusKey.slice(5) as (typeof INN_INTERACTABLES)[0]['zone'];
+      const z = INN_INTERACTABLES.find((s) => s.zone === zone);
+      if (z) {
+        drawInnStationLabelScreen(
+          ctx,
+          z.pos,
+          layout,
+          `${z.label}${z.action ? ` — ${z.action}` : ''}`,
+          w,
+        );
+      }
+    }
     for (const z of INN_INTERACTABLES) {
       const near =
-        Math.hypot(z.pos.x - this.innPlayerPos.x, z.pos.y - this.innPlayerPos.y) <
-        z.radius + 0.6;
-      if (near && z.label) {
+        Math.hypot(z.pos.x - this.innPlayerPos.x, z.pos.y - this.innPlayerPos.y) < z.radius + 0.35;
+      if (near && z.label && !this.innFocusKey) {
         drawInnStationLabelScreen(ctx, z.pos, layout, z.label, w);
       }
     }
@@ -1946,6 +2219,16 @@ export class Game {
     }
     drawFullBleedEnv(ctx, assets.envWildsClearing, w, h, 0);
     drawWildsAmbience(ctx, w, h, this.time);
+    drawWildsSafeArrivalPad(
+      ctx,
+      this.wildsArrivalPos(),
+      wildsLayout,
+      this.time,
+      WILDS_SAFE_ARRIVAL_RADIUS,
+    );
+    for (const patrol of this.wildsPatrols) {
+      drawPatrolAggroRing(ctx, patrol.center, wildsLayout, patrol.aggroRadius, this.time);
+    }
     const objPos = this.wildsObjectivePos();
     if (this.wildsMap?.objectiveKind === 'beacon' && !this.objectiveComplete) {
       drawChaosBeacon(ctx, objPos, wildsLayout, this.time, false);
@@ -1979,6 +2262,7 @@ export class Game {
     if (this.walkTarget) {
       drawWalkDestinationMarker(ctx, this.walkTarget, wildsLayout, this.time);
     }
+    drawDamageFloats(ctx, this.damageFloats, wildsLayout);
     drawTapRipples(ctx, this.tapRipples);
 
     if (this.paused) {
@@ -2136,8 +2420,8 @@ export class Game {
       },
     ];
     this.scene = 'inn';
-    this.innPlayerPos = { x: 28, y: 12 };
-    this.innCam = { x: 28, y: 12 };
+    this.innPlayerPos = { x: 22, y: 12 };
+    this.innCam = { x: 22, y: 12 };
     this.overlay = null;
     this.showCharacter = false;
     this.hint = '';
@@ -2332,8 +2616,11 @@ export class Game {
       const d = ctx.getImageData(Math.floor(sx * dpr), Math.floor(sy * dpr), 1, 1).data;
       return [d[0], d[1], d[2]];
     };
-    const isBackdropFill = (rgb: [number, number, number]) =>
-      Math.abs(rgb[0] - 44) < 6 && Math.abs(rgb[1] - 29) < 6 && Math.abs(rgb[2] - 20) < 6;
+    const isBackdropFill = (rgb: [number, number, number]) => {
+      const old = Math.abs(rgb[0] - 44) < 6 && Math.abs(rgb[1] - 29) < 6 && Math.abs(rgb[2] - 20) < 6;
+      const dark = Math.abs(rgb[0] - 26) < 8 && Math.abs(rgb[1] - 18) < 8 && Math.abs(rgb[2] - 12) < 8;
+      return old || dark;
+    };
     const midY = Math.floor(h * 0.46);
     let count = 0;
     for (let x = 0; x < 16; x++) {

@@ -83,6 +83,7 @@ export interface Character {
   socialClass: SocialClass;
   socialProgress: number;
   relationships: Record<string, number>;
+  healingPotions?: number;
 }
 
 export interface Companion extends Character {
@@ -148,4 +149,10 @@ export interface Entity {
   stunned: number;
   dashCooldown: number;
   invuln: number;
+  healCooldown?: number;
+  shieldBubble?: number;
+  /** Patrol roam index for Wilds enemies (DR-154). */
+  patrolId?: string;
+  patrolWp?: number;
+  aggro?: boolean;
 }

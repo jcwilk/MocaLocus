@@ -1,6 +1,6 @@
 import type { Entity, Vec2 } from '../game/types.ts';
 import type { GameAssets } from './assets.ts';
-import { INN_HALL } from '../scenes/innScene.ts';
+import { drawProceduralInnHub } from './innProcedural.ts';
 import { drawImageCover } from './imageFit.ts';
 import {
   type InnWorldPaint,
@@ -485,10 +485,14 @@ export function drawWindupTelegraph(
   ctx.ellipse(p.x, p.y - 4, r, r * 0.42, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = '#ff5544';
-  ctx.font = 'bold 15px Cinzel, Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('WIND-UP!', p.x, p.y - r - 10);
+  if (!paused) {
+    const cast = 0.35 + t * 0.65;
+    ctx.strokeStyle = `rgba(255, 200, 80, ${cast})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y - 28, 14 + t * 6, -Math.PI / 2, -Math.PI / 2 + cast * Math.PI * 2);
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -624,28 +628,12 @@ export function drawGlowingPortal(): void {}
  */
 export function drawInnHubBackgroundWorld(
   ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement | null,
+  _img: HTMLImageElement | null,
   pixelsPerUnit: number,
   hall: Pick<InnWorldPaint, 'minX' | 'minY' | 'width' | 'height'>,
   t: number,
 ): void {
-  const pad = 4;
-  ctx.fillStyle = '#2c1d14';
-  ctx.fillRect(hall.minX - pad, hall.minY - pad, hall.width + pad * 2, hall.height + pad * 2);
-  if (img) {
-    ctx.save();
-    if (t > 0) {
-      ctx.globalAlpha = 0.97 + Math.sin(t * 7) * 0.02;
-      ctx.filter = `brightness(${1 + Math.sin(t * 5.3) * 0.04})`;
-    }
-    // One ppu for both axes — preserves JPEG aspect in world space (no stretch).
-    const worldW = img.naturalWidth / pixelsPerUnit;
-    const worldH = img.naturalHeight / pixelsPerUnit;
-    const ox = INN_HALL.danceCenter.x - worldW / 2;
-    const oy = INN_HALL.danceCenter.y - worldH / 2;
-    ctx.drawImage(img, ox, oy, worldW, worldH);
-    ctx.restore();
-  }
+  drawProceduralInnHub(ctx, hall, pixelsPerUnit, t);
 }
 
 /** Screen-space vignette after the world pass. */
@@ -659,6 +647,82 @@ export function drawInnViewportVignette(
   vig.addColorStop(1, 'rgba(20,8,12,0.28)');
   ctx.fillStyle = vig;
   ctx.fillRect(0, 0, w, h);
+}
+
+export function drawWildsSafeArrivalPad(
+  ctx: CanvasRenderingContext2D,
+  arrival: Vec2,
+  layout: PaintedLayout,
+  t: number,
+  radius: number,
+): void {
+  const p = worldToPainted(arrival, layout);
+  const r = radius * layout.pixelsPerUnit * 0.42;
+  ctx.save();
+  const pulse = 0.55 + Math.sin(t * 3) * 0.2;
+  ctx.strokeStyle = `rgba(120, 255, 200, ${pulse})`;
+  ctx.lineWidth = 3;
+  ctx.setLineDash([10, 8]);
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y, r, r * 0.55, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = `rgba(80, 220, 180, ${pulse * 0.2})`;
+  ctx.fill();
+  ctx.restore();
+}
+
+export function drawPatrolAggroRing(
+  ctx: CanvasRenderingContext2D,
+  center: Vec2,
+  layout: PaintedLayout,
+  radius: number,
+  t: number,
+): void {
+  const p = worldToPainted(center, layout);
+  const r = radius * layout.pixelsPerUnit * 0.42;
+  ctx.save();
+  ctx.strokeStyle = `rgba(255, 120, 80, ${0.25 + Math.sin(t * 2 + center.x) * 0.08})`;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([6, 10]);
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y, r, r * 0.5, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+
+export function drawDamageFloats(
+  ctx: CanvasRenderingContext2D,
+  floats: { x: number; y: number; text: string; life: number }[],
+  layout: PaintedLayout,
+): void {
+  for (const d of floats) {
+    const p = worldToPainted({ x: d.x, y: d.y - (1 - d.life) * 0.6 }, layout);
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, d.life * 1.2);
+    ctx.fillStyle = d.text.startsWith('+') ? '#5fd48a' : '#ff6655';
+    ctx.font = 'bold 16px Cinzel, Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(d.text, p.x, p.y - 40);
+    ctx.restore();
+  }
+}
+
+export function drawInnFocusHighlight(
+  ctx: CanvasRenderingContext2D,
+  pos: Vec2,
+  ppu: number,
+  t: number,
+): void {
+  const pulse = 1 + Math.sin(t * 8) * 0.08;
+  ctx.save();
+  ctx.strokeStyle = `rgba(255, 220, 120, ${0.85})`;
+  ctx.lineWidth = 3 / ppu;
+  ctx.beginPath();
+  ctx.ellipse(pos.x, pos.y, (0.95 * pulse) / 1, (0.5 * pulse) / 1, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
 }
 
 export function drawInnDanceFloorLabel(
