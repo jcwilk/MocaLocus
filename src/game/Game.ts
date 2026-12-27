@@ -121,6 +121,7 @@ import {
   drawCombatHud,
   drawGameMenuOverlay,
   drawGhostDimensionOverlay,
+  hubPartyBarTop,
   drawInnHud,
   drawInnkeeperOverlay,
   drawMallBoutiqueOverlay,
@@ -180,6 +181,7 @@ import {
 } from '../render/painter.ts';
 import {
   characterToEntity,
+  enemiesInMeleeRange,
   meleeAttack,
   pickupMana,
   spawnEnemy,
@@ -415,11 +417,11 @@ export class Game {
         ]),
       );
       const mascots = this.getInnMascotPositions();
-      const prop = innPropTapHit(world);
-      const station = prop ? undefined : innStationTapHit(world) ?? innInteractableAt(world, 0.35);
-      const castId = station || prop ? null : innCastTapHit(world, castMap);
-      const mascotId =
-        station || prop || castId ? null : innMascotTapHit(world, mascots, 0.9);
+      const mascotId = innMascotTapHit(world, mascots, 1.05);
+      const prop = mascotId ? undefined : innPropTapHit(world);
+      const station =
+        prop || mascotId ? undefined : innStationTapHit(world) ?? innInteractableAt(world, 0.35);
+      const castId = station || prop || mascotId ? null : innCastTapHit(world, castMap);
       const npcId =
         station || prop || castId || mascotId ? null : innNpcAt(world, npcMap, 0.55);
       const focusKey = station
@@ -591,7 +593,7 @@ export class Game {
     const active = party[this.activePartyIndex] ?? this.player;
     const activeEnt = this.entities.find((e) => e.id === active.id);
     if (!activeEnt) return;
-    const inRange = Math.hypot(enemy.pos.x - activeEnt.pos.x, enemy.pos.y - activeEnt.pos.y) < 2.15;
+    const inRange = enemiesInMeleeRange(this.entities, activeEnt.pos).some((e) => e.id === enemyId);
     if (inRange && activeEnt.attackCooldown <= 0) {
       this.performBasicAttack(activeEnt, active, enemy.pos);
     } else {
@@ -755,8 +757,12 @@ export class Game {
         this.queuedAttack = true;
         this.queuedPauseAction = 'attack';
       } else {
-        const aim = this.queuedAim ?? this.screenToWorld(this.input.mouseX, this.input.mouseY);
-        const target = this.nearestEnemyTo(aim);
+        const party = this.getPartyCharacters();
+        const active = party[this.activePartyIndex] ?? this.player;
+        const activeEnt = this.entities.find((e) => e.id === active.id);
+        const pos = activeEnt?.pos ?? this.wildsPlayerPos;
+        const target =
+          this.nearestEnemyInMeleeRange(pos) ?? this.nearestEnemyTo(pos);
         if (target) this.beginManualAttack(target.id);
       }
       return;
@@ -1296,7 +1302,10 @@ export class Game {
 
   triggerInnDanceCheer(): void {
     const dc = INN_HALL.danceCenter;
+    let cheers = 0;
+    const cheerCap = 2;
     for (const adv of this.getInnCast()) {
+      if (cheers >= cheerCap) break;
       const pos = this.innMillPos[adv.id] ?? { x: dc.x, y: dc.y };
       const dist = Math.hypot(pos.x - dc.x, pos.y - dc.y);
       if (adv.behavior === 'dance' || dist < 5.5) {
@@ -1304,7 +1313,12 @@ export class Game {
           adv.behavior === 'dance'
             ? randomCastLine('dance')
             : '👏 The floor approves!';
-        this.pushHubBubble(adv.id, line, pos);
+        const anchor = {
+          x: dc.x + (cheers - 0.5) * 1.1,
+          y: dc.y + 0.35 + cheers * 0.25,
+        };
+        this.pushHubBubble(adv.id, line, anchor);
+        cheers++;
       }
     }
   }
@@ -1537,12 +1551,13 @@ export class Game {
       this.danceCelebrateTimer = Math.max(this.danceCelebrateTimer, 0.15);
     }
     const dc = INN_HALL.danceCenter;
-    for (const adv of this.getInnCast()) {
+    const castList = this.getInnCast();
+    castList.forEach((adv, idx) => {
       if (!this.innMillPos[adv.id]) {
-        this.innMillPos[adv.id] = {
-          x: 16 + adv.waypointBias * 1.1,
-          y: 11.2 + (adv.palette % 3) * 0.8,
-        };
+        this.innMillPos[adv.id] = clampInnPos({
+          x: 14.5 + (idx % 5) * 2.15 + adv.waypointBias * 0.12,
+          y: 10.8 + Math.floor(idx / 5) * 1.35 + (adv.palette % 3) * 0.22,
+        });
       }
       const pos = this.innMillPos[adv.id]!;
       let target: Vec2;
@@ -1553,7 +1568,10 @@ export class Game {
         target = { x: dc.x + Math.cos(a) * orbit, y: dc.y + Math.sin(a) * orbit * 0.55 };
         speed = 1.1;
       } else if (adv.behavior === 'relax') {
-        target = { x: 20.2 + adv.waypointBias * 0.15, y: 13.4 };
+        target = {
+          x: 19.2 + (adv.waypointBias % 4) * 1.35,
+          y: 13.15 + (idx % 3) * 0.45,
+        };
         speed = 0.25;
       } else {
         const wpIdx =
@@ -1571,7 +1589,7 @@ export class Game {
       pos.x += (target.x - pos.x) * step;
       pos.y += (target.y - pos.y) * step;
       this.innMillPos[adv.id] = clampInnPos(pos);
-    }
+    });
     this.updateTapRipples(dt);
   }
 
@@ -2462,6 +2480,19 @@ export class Game {
     return best;
   }
 
+  nearestEnemyInMeleeRange(from: Vec2): ReturnType<typeof characterToEntity> | undefined {
+    let best: (typeof this.entities)[0] | undefined;
+    let bestD = 999;
+    for (const e of enemiesInMeleeRange(this.entities, from)) {
+      const d = Math.hypot(e.pos.x - from.x, e.pos.y - from.y);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
   fireQueuedAttack(): void {
     const party = this.getPartyCharacters();
     const active = party[this.activePartyIndex] ?? this.player;
@@ -2477,8 +2508,12 @@ export class Game {
       } else if (action === 'shield' && activeEnt.mana >= 12) {
         activeEnt.mana -= 12;
         activeEnt.shieldBubble = 0.6;
-      } else if (this.queuedAim) {
-        this.performBasicAttack(activeEnt, active, this.queuedAim);
+      } else {
+        const tgt =
+          this.nearestEnemyInMeleeRange(activeEnt.pos) ??
+          (this.queuedAim ? this.nearestEnemyTo(this.queuedAim) : this.nearestEnemyTo(activeEnt.pos));
+        if (tgt) this.performBasicAttack(activeEnt, active, tgt.pos);
+        else if (this.queuedAim) this.performBasicAttack(activeEnt, active, this.queuedAim);
       }
     }
     this.queuedAttack = false;
@@ -2971,9 +3006,19 @@ export class Game {
       ctx.fillText('Celebration!', dc.x, dc.y - 42);
       ctx.restore();
     }
+    const innPartyTop = hubPartyBarTop({ width: w, height: h }, this.partyIds.length + 1);
     for (const bubble of this.hubSpeechBubbles) {
       const sp = worldToPainted({ x: bubble.wx, y: bubble.wy - 0.95 }, layout);
-      drawHubSpeechBubbleScreen(ctx, sp.x, sp.y, bubble.text, Math.min(220, w - 40));
+      drawHubSpeechBubbleScreen(
+        ctx,
+        sp.x,
+        sp.y,
+        bubble.text,
+        Math.min(200, w - 32),
+        w,
+        h,
+        innPartyTop,
+      );
     }
     if (this.innSipTimer > 0) {
       const sp = worldToPainted(this.innPlayerPos, layout);

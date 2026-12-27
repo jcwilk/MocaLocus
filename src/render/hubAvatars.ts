@@ -179,6 +179,9 @@ export function drawHubSpeechBubbleScreen(
   sy: number,
   text: string,
   maxWidth: number,
+  viewW: number,
+  _viewH: number,
+  safeBottomY: number,
 ): void {
   ctx.font = '11px "Source Serif 4", Georgia, serif';
   const words = text.split(/\s+/);
@@ -199,8 +202,12 @@ export function drawHubSpeechBubbleScreen(
   const padY = 8;
   const w = Math.min(maxWidth, Math.max(...lines.map((l) => ctx.measureText(l).width), 40) + padX * 2);
   const h = lines.length * lineH + padY * 2;
-  const x = sx - w / 2;
-  const y = sy - h - 12;
+  const edge = 8;
+  let x = sx - w / 2;
+  let y = sy - h - 12;
+  x = Math.max(edge, Math.min(x, viewW - w - edge));
+  y = Math.max(edge, Math.min(y, safeBottomY - h - edge));
+  const tailX = Math.max(x + 10, Math.min(sx, x + w - 10));
   ctx.fillStyle = 'rgba(248, 237, 212, 0.96)';
   ctx.strokeStyle = '#c89b3c';
   ctx.lineWidth = 1.5;
@@ -209,14 +216,15 @@ export function drawHubSpeechBubbleScreen(
   ctx.fill();
   ctx.stroke();
   ctx.beginPath();
-  ctx.moveTo(sx - 6, y + h);
-  ctx.lineTo(sx, y + h + 8);
-  ctx.lineTo(sx + 6, y + h);
+  ctx.moveTo(tailX - 6, y + h);
+  ctx.lineTo(tailX, y + h + 8);
+  ctx.lineTo(tailX + 6, y + h);
   ctx.fill();
   ctx.fillStyle = '#2c1d14';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  lines.forEach((l, i) => ctx.fillText(l, sx, y + padY + i * lineH));
+  const textCx = x + w / 2;
+  lines.forEach((l, i) => ctx.fillText(l, textCx, y + padY + i * lineH));
 }
 
 export function drawMascotSparkleBurstScreen(

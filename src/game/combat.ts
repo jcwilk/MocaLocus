@@ -370,19 +370,40 @@ function nearestPlayerSide(entities: Entity[], from: Entity): Entity | undefined
     )[0];
 }
 
-export function meleeAttack(entities: Entity[], _active: Entity, pc: Character, aim: Vec2): number {
+const MELEE_REACH = 2.55;
+
+/** Enemies within melee reach of `from` (world units). */
+export function enemiesInMeleeRange(
+  entities: Entity[],
+  from: Vec2,
+  maxDist = MELEE_REACH,
+): Entity[] {
+  return entities.filter(
+    (e) => e.isEnemy && e.hp > 0 && Math.hypot(e.pos.x - from.x, e.pos.y - from.y) <= maxDist,
+  );
+}
+
+export function meleeAttack(entities: Entity[], active: Entity, pc: Character, aim: Vec2): number {
   const dmg = damageFromItem(pc.magicItem) * (pc.magicItem.weaponKind === 'thrust' ? 1.2 : 1);
-  let dealt = 0;
-  for (const e of entities) {
-    if (!e.isEnemy || e.hp <= 0) continue;
-    const d = Math.hypot(e.pos.x - aim.x, e.pos.y - aim.y);
-    if (d < 2.2) {
-      e.hp -= dmg;
-      e.stunned = 0.2;
-      dealt += dmg;
-    }
-  }
-  return dealt;
+  if (dmg <= 0) return 0;
+  const inReach = enemiesInMeleeRange(entities, active.pos);
+  if (!inReach.length) return 0;
+  const toAim = Math.atan2(aim.y - active.pos.y, aim.x - active.pos.x);
+  const arc = Math.PI * 0.72;
+  const inArc = inReach.filter((e) => {
+    let ang = Math.abs(Math.atan2(e.pos.y - active.pos.y, e.pos.x - active.pos.x) - toAim);
+    if (ang > Math.PI) ang = 2 * Math.PI - ang;
+    return ang <= arc;
+  });
+  const pool = inArc.length ? inArc : inReach;
+  pool.sort(
+    (a, b) =>
+      Math.hypot(a.pos.x - aim.x, a.pos.y - aim.y) - Math.hypot(b.pos.x - aim.x, b.pos.y - aim.y),
+  );
+  const hit = pool[0]!;
+  hit.hp -= dmg;
+  hit.stunned = 0.2;
+  return dmg;
 }
 
 function slamAttack(entities: Entity[], _active: Entity, pc: Character): void {

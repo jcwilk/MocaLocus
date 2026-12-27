@@ -1008,7 +1008,8 @@ export function drawInnHud(
   drawCodexHubButton(ctx, h, regions);
   if (h.hubScene === 'mall') {
     const ri = hubReturnInnButtonRect(h, 'mall');
-    drawClickableButton(ctx, ri.x, ri.y, ri.w, ri.h, '← Return Inn', 'mall_return_inn', 'dark', regions, {
+    const returnLabel = h.width < 520 ? '← Inn' : '← Return Inn';
+    drawClickableButton(ctx, ri.x, ri.y, ri.w, ri.h, returnLabel, 'mall_return_inn', 'dark', regions, {
       exactTouch: true,
     });
   }
@@ -1063,25 +1064,33 @@ export function drawPortalTravelOverlay(
   const ht = h.height;
   const partyTop = hubPartyBarTop(h, h.party.length + 1);
   const landscapeCompact = ht < 520;
+  const shortLandscape = landscapeCompact && w > ht;
   const portraitNarrow = !landscapeCompact && w < 520;
   const innerPad = 16;
-  const gridGap = 8;
-  const cellH = landscapeCompact ? 54 : 44;
+  const gridGap = shortLandscape ? 6 : 8;
+  let cellH = shortLandscape ? 38 : landscapeCompact ? 48 : 44;
   const footerH = 44;
-  const regionGridRows = landscapeCompact
-    ? Math.ceil(EXPEDITION_REGIONS.length / 2)
-    : portraitNarrow && EXPEDITION_REGIONS.length > 4
-      ? Math.ceil(EXPEDITION_REGIONS.length / 2)
-      : EXPEDITION_REGIONS.length;
+  const regionGridCols = shortLandscape ? 3 : landscapeCompact || (portraitNarrow && EXPEDITION_REGIONS.length > 4) ? 2 : 1;
+  const regionGridRows = Math.ceil(EXPEDITION_REGIONS.length / regionGridCols);
   const useRegionGrid =
     landscapeCompact || (portraitNarrow && EXPEDITION_REGIONS.length > 4);
-  const headerBlock = landscapeCompact ? 88 : useRegionGrid ? 98 : 108;
-  const gridH = useRegionGrid
-    ? regionGridRows * cellH + (regionGridRows - 1) * gridGap
-    : regionGridRows * cellH;
-  const footerBlock = landscapeCompact ? footerH : footerH * 2 + 12;
+  let headerBlock = shortLandscape ? 72 : landscapeCompact ? 84 : useRegionGrid ? 98 : 108;
+  const footerBlock = landscapeCompact ? footerH + 6 : footerH * 2 + 12;
   const portraitExtra = portraitNarrow ? 32 : 0;
-  const ph = Math.min(headerBlock + gridH + footerBlock + 20 + portraitExtra, partyTop - 14);
+  const maxPh = partyTop - 14;
+  let gridH =
+    regionGridRows * cellH + Math.max(0, regionGridRows - 1) * gridGap + (shortLandscape ? 0 : regionGridRows * 10);
+  let ph = Math.min(headerBlock + gridH + footerBlock + 16 + portraitExtra, maxPh);
+  while (ph >= maxPh - 1 && cellH > 30) {
+    cellH -= 2;
+    gridH =
+      regionGridRows * cellH + Math.max(0, regionGridRows - 1) * gridGap + (shortLandscape ? 0 : regionGridRows * 10);
+    ph = Math.min(headerBlock + gridH + footerBlock + 16 + portraitExtra, maxPh);
+  }
+  if (shortLandscape && ph > maxPh - 2) {
+    headerBlock = 66;
+    ph = Math.min(headerBlock + gridH + footerBlock + 12, maxPh);
+  }
   const pw = Math.min(landscapeCompact ? w - 20 : 480, w - 24);
   const px = (w - pw) / 2;
   const py = Math.max(6, Math.min(10, partyTop - ph - 8));
@@ -1120,17 +1129,18 @@ export function drawPortalTravelOverlay(
   const innerX = px + innerPad;
   const innerW = pw - innerPad * 2;
   if (useRegionGrid) {
-    const colW = (innerW - gridGap) / 2;
+    const colW = (innerW - gridGap * (regionGridCols - 1)) / regionGridCols;
+    const subTagH = shortLandscape ? 0 : 10;
     EXPEDITION_REGIONS.forEach((region, idx) => {
-      const col = idx % 2;
-      const row = Math.floor(idx / 2);
+      const col = idx % regionGridCols;
+      const row = Math.floor(idx / regionGridCols);
       const cx = innerX + col * (colW + gridGap);
-      const cy = ry + row * cellH;
+      const cy = ry + row * (cellH + subTagH);
       const unlocked = canAccessRegion(h.player, region.id);
       const selected = region.id === activeId;
       const shortName = region.name.split(' ')[0] ?? region.name;
       const label = selected ? `✓ ${shortName}` : unlocked ? shortName : `🔒 ${shortName}`;
-      const btnH = cellH - 14;
+      const btnH = cellH - (shortLandscape ? 10 : 14);
       if (unlocked) {
         drawClickableButton(
           ctx,
@@ -1152,10 +1162,16 @@ export function drawPortalTravelOverlay(
       const sub = unlocked
         ? `×${region.rewardMultiplier.toFixed(2)}`
         : regionLockLabel(region.requiredClass);
-      ctx.fillText(sub, cx + colW / 2, cy + btnH + 10);
+      if (shortLandscape) {
+        ctx.font = '8px "Source Serif 4", Georgia, serif';
+        ctx.fillStyle = INK_MUTED;
+        ctx.fillText(truncateText(ctx, sub, colW - 8), cx + colW / 2, cy + btnH - 4);
+      } else {
+        ctx.fillText(sub, cx + colW / 2, cy + btnH + 10);
+      }
       ctx.fillStyle = INK;
     });
-    ry += regionGridRows * cellH + (regionGridRows - 1) * gridGap + 4;
+    ry += regionGridRows * (cellH + subTagH) + (regionGridRows - 1) * gridGap + 4;
     const halfW = (innerW - gridGap) / 2;
     const footerCompact = landscapeCompact;
     if (footerCompact) {

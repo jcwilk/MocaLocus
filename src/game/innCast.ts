@@ -205,7 +205,7 @@ export function innMascotTapHit(
 
 export function mascotHomeOffset(index: number): { x: number; y: number } {
   const ring = [
-    { x: 1.35, y: 0.35 },
+    { x: -2.05, y: 1.05 },
     { x: -1.1, y: 0.55 },
     { x: 0.45, y: -0.85 },
     { x: -0.65, y: -0.45 },

@@ -2,7 +2,6 @@ import { MALL_HALL } from '../scenes/mallScene.ts';
 import type { InnWorldPaint, PaintedLayout } from './sceneSpace.ts';
 import { worldToPainted } from './sceneSpace.ts';
 import {
-  drawCreamFlagstoneFloorScreen,
   drawScreenIsoBox,
   drawSoftLightShaftScreen,
   fillWorldQuad,
@@ -23,7 +22,7 @@ export function drawProceduralMallHub(
     { x: hall.minX + hall.width + pad, y: hall.minY + hall.height + pad },
     { x: hall.minX - pad, y: hall.minY + hall.height + pad },
   ].map((p) => worldToPainted(p, layout));
-  ctx.fillStyle = '#c8dce8';
+  ctx.fillStyle = '#c4a882';
   ctx.beginPath();
   ctx.moveTo(outer[0]!.x, outer[0]!.y);
   for (let i = 1; i < outer.length; i++) ctx.lineTo(outer[i]!.x, outer[i]!.y);
@@ -35,22 +34,21 @@ export function drawProceduralMallHub(
   const ww = hall.width - 0.8;
   const wh = hall.height - 0.8;
 
-  fillWorldQuad(ctx, layout, wx, wy - 0.2, ww, 1.1, '#f8f6f2');
-  fillWorldQuad(ctx, layout, wx, wy + 0.75, ww, 0.28, '#e8e4dc');
+  fillWorldQuad(ctx, layout, wx, wy - 0.2, ww, 1.1, '#e8d4b8');
+  fillWorldQuad(ctx, layout, wx, wy + 0.75, ww, 0.28, '#c9a87a');
 
   for (const col of [wx + 3, wx + ww - 3.2]) {
     fillWorldQuad(ctx, layout, col, wy, 0.45, wh, '#d8e8f0');
     fillWorldQuad(ctx, layout, col + 0.05, wy + 0.5, 0.35, wh - 1, 'rgba(200, 220, 240, 0.5)');
   }
 
-  drawMallCobbleLanes(ctx, layout, wx + 0.5, wy + 1.05, ww - 1, wh - 1.1);
-  drawCreamFlagstoneFloorScreen(ctx, layout, wx + 2.2, wy + 1.15, ww - 4.4, wh - 1.35);
-  const prom = ctx.createLinearGradient(0, 0, ww, wh);
-  prom.addColorStop(0, 'rgba(255, 248, 240, 0.15)');
-  prom.addColorStop(0.5, 'rgba(230, 220, 210, 0)');
-  prom.addColorStop(1, 'rgba(200, 210, 225, 0.12)');
-  fillWorldQuad(ctx, layout, wx + 1, wy + 1.2, ww - 2, wh - 1.4, prom);
-  drawSoftLightShaftScreen(ctx, layout, wx + ww / 2, wy + 0.5, wx + ww / 2, wy + wh, 0.28);
+  drawMallCobbleLanes(ctx, layout, wx + 0.35, wy + 1.02, ww - 0.7, wh - 1.05);
+  const warmWash = ctx.createLinearGradient(0, 0, ww, wh);
+  warmWash.addColorStop(0, 'rgba(255, 210, 160, 0.12)');
+  warmWash.addColorStop(0.55, 'rgba(120, 70, 45, 0.06)');
+  warmWash.addColorStop(1, 'rgba(80, 50, 40, 0.1)');
+  fillWorldQuad(ctx, layout, wx + 0.5, wy + 1.0, ww - 1, wh - 1.1, warmWash);
+  drawSoftLightShaftScreen(ctx, layout, wx + ww / 2, wy + 0.5, wx + ww / 2, wy + wh, 0.22);
   drawSoftLightShaftScreen(ctx, layout, wx + 6, wy + 0.8, wx + 12, wy + wh - 0.5, 0.12);
   drawSoftLightShaftScreen(ctx, layout, wx + ww - 6, wy + 0.8, wx + ww - 12, wy + wh - 0.5, 0.12);
 
@@ -80,17 +78,27 @@ function drawMallCobbleLanes(
   const rh = h / rows;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const shade = (r + c) % 2 === 0 ? '#b8c8d8' : '#a8b8c8';
-      fillWorldQuad(ctx, layout, ox + c * cw, oy + r * rh, cw * 0.96, rh * 0.92, shade);
+      const light = (r + c) % 2 === 0;
+      const base = light ? '#d4a574' : '#b87848';
+      fillWorldQuad(ctx, layout, ox + c * cw, oy + r * rh, cw * 0.96, rh * 0.92, base);
+      fillWorldQuad(
+        ctx,
+        layout,
+        ox + c * cw + cw * 0.04,
+        oy + r * rh + rh * 0.06,
+        cw * 0.42,
+        rh * 0.38,
+        light ? 'rgba(255, 230, 190, 0.22)' : 'rgba(60, 35, 22, 0.18)',
+      );
       if ((r * 3 + c) % 5 === 0) {
         fillWorldQuad(
           ctx,
           layout,
-          ox + c * cw + cw * 0.15,
-          oy + r * rh + rh * 0.2,
-          cw * 0.12,
-          rh * 0.12,
-          'rgba(90, 70, 55, 0.35)',
+          ox + c * cw + cw * 0.22,
+          oy + r * rh + rh * 0.28,
+          cw * 0.14,
+          rh * 0.14,
+          'rgba(70, 45, 30, 0.4)',
         );
       }
     }
@@ -117,10 +125,12 @@ function drawMallLanternRow(
     });
     const warm = 0.55 + Math.sin(t * 4 + i) * 0.2;
     const lc = worldToPainted({ x: lx, y: oy - 0.15 }, layout);
-    const g = ctx.createRadialGradient(lc.x, lc.y, 2, lc.x, lc.y, 0.35 * layout.pixelsPerUnit);
-    g.addColorStop(0, `rgba(255, 210, 140, ${warm})`);
-    g.addColorStop(0.5, `rgba(255, 170, 90, ${warm * 0.45})`);
-    g.addColorStop(1, 'rgba(255, 140, 60, 0)');
+    const ppu = layout.pixelsPerUnit;
+    const g = ctx.createRadialGradient(lc.x, lc.y, 2, lc.x, lc.y, 0.55 * ppu);
+    g.addColorStop(0, `rgba(255, 220, 150, ${warm})`);
+    g.addColorStop(0.35, `rgba(255, 170, 80, ${warm * 0.55})`);
+    g.addColorStop(0.7, `rgba(200, 90, 40, ${warm * 0.2})`);
+    g.addColorStop(1, 'rgba(80, 40, 20, 0)');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(lc.x, lc.y, 0.32 * layout.pixelsPerUnit, 0, Math.PI * 2);
