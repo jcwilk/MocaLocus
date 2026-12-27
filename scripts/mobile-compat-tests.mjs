@@ -28,6 +28,25 @@ async function bootPage(browser, viewport, touch) {
   return { context, page, consoleErrors, pageErrors };
 }
 
+async function checkWildsObjectiveOverlap(page) {
+  return page.evaluate(() => {
+    const overlap = (a, b) =>
+      a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    const g = window.__MOCALOCUS__;
+    const obj = g.uiRegions.find((r) => r.id === 'wilds_objective_ribbon');
+    const pause = g.uiRegions.find((r) => r.id === 'combat_pause_toggle');
+    const stances = g.uiRegions.filter((r) => r.id.startsWith('stance_'));
+    const menu = g.uiRegions.find((r) => r.id === 'open_menu');
+    if (!obj || !pause) return { ok: false, reason: 'missing objective or pause regions' };
+    if (overlap(obj, pause)) return { ok: false, reason: 'objective overlaps pause', obj, pause };
+    for (const s of stances) {
+      if (overlap(obj, s)) return { ok: false, reason: 'objective overlaps stance', obj, s };
+    }
+    if (menu && overlap(obj, menu)) return { ok: false, reason: 'objective overlaps menu', obj, menu };
+    return { ok: true, objBottom: obj.y + obj.h, pauseTop: pause.y };
+  });
+}
+
 async function checkPauseOverlap(page) {
   return page.evaluate(() => {
     const overlap = (a, b) =>
@@ -35,6 +54,8 @@ async function checkPauseOverlap(page) {
     const g = window.__MOCALOCUS__;
     const pause = g.uiRegions.find((r) => r.id === 'combat_pause_toggle');
     const party = g.uiRegions.filter((r) => r.id.startsWith('party_member_'));
+    const stances = g.uiRegions.filter((r) => r.id.startsWith('stance_'));
+    const menu = g.uiRegions.find((r) => r.id === 'open_menu');
     if (!pause || pause.x < 12) {
       return { ok: false, reason: 'missing or misplaced pause control', pause };
     }
@@ -46,7 +67,21 @@ async function checkPauseOverlap(page) {
         return { ok: false, reason: `pause overlaps ${slot.id}`, pause, slot };
       }
     }
-    return { ok: true, pause };
+    for (const s of stances) {
+      if (s.h < 36) return { ok: false, reason: 'stance target too short', s };
+      for (const slot of party) {
+        if (overlap(s, slot)) {
+          return { ok: false, reason: `stance overlaps ${slot.id}`, s, slot };
+        }
+      }
+      if (pause && overlap(s, pause)) {
+        return { ok: false, reason: 'stance overlaps pause', s, pause };
+      }
+      if (menu && overlap(s, menu)) {
+        return { ok: false, reason: 'stance overlaps menu', s, menu };
+      }
+    }
+    return { ok: true, pause, stanceCount: stances.length };
   });
 }
 
@@ -91,7 +126,7 @@ async function main() {
     await page.keyboard.down('d');
     await page.evaluate(() => {
       const g = window.__MOCALOCUS__;
-      g.tick(0.2);
+      for (let i = 0; i < 8; i++) g.tick(0.05);
       g.render();
     });
     const xBefore = await page.evaluate(() => window.__MOCALOCUS__.innPlayerPos.x);
@@ -267,6 +302,26 @@ async function main() {
       window.__MOCALOCUS__.bootstrapDemoSave();
       window.__MOCALOCUS__.render();
     });
+    const rosterRecruit = await page.evaluate(() => {
+      const g = window.__MOCALOCUS__;
+      g.partyIds = [];
+      g.overlay = 'party_roster';
+      g.render();
+      g.handleUiAction('roster_recruit_npc_ember');
+      const recruited = g.partyIds.includes('npc_ember');
+      g.handleUiAction('roster_dismiss_npc_ember');
+      const dismissed = !g.partyIds.includes('npc_ember');
+      return { recruited, dismissed };
+    });
+    if (!rosterRecruit.recruited || !rosterRecruit.dismissed) {
+      console.error('Party roster Recruit/Dismiss UI actions failed', rosterRecruit);
+      failed = true;
+    }
+    await page.evaluate(() => {
+      window.__MOCALOCUS__.bootstrapDemoSave();
+      window.__MOCALOCUS__.overlay = null;
+      window.__MOCALOCUS__.render();
+    });
     const start = await page.evaluate(() => ({ ...window.__MOCALOCUS__.innPlayerPos }));
     const walk = await page.evaluate(() => {
       const g = window.__MOCALOCUS__;
@@ -357,8 +412,35 @@ async function main() {
         console.error('Landscape running pause control overlaps party', pauseLayout);
         failed = true;
       }
+      const objLayout = await checkWildsObjectiveOverlap(page);
+      if (!objLayout.ok) {
+        console.error('Landscape running objective overlaps pause/stance', objLayout);
+        failed = true;
+      }
     },
   );
+
+  await mobileScenario('android-landscape-780x360', { width: 780, height: 360 }, 'v050-wilds-780x360.png', async (page) => {
+    await page.evaluate(() => {
+      window.__MOCALOCUS__.screenshotWildsCombat();
+      window.__MOCALOCUS__.paused = false;
+      window.__MOCALOCUS__.render();
+    });
+    const running = await checkWildsObjectiveOverlap(page);
+    if (!running.ok) {
+      console.error('780x360 running HUD overlap', running);
+      failed = true;
+    }
+    await page.evaluate(() => {
+      window.__MOCALOCUS__.paused = true;
+      window.__MOCALOCUS__.render();
+    });
+    const paused = await checkWildsObjectiveOverlap(page);
+    if (!paused.ok) {
+      console.error('780x360 paused HUD overlap', paused);
+      failed = true;
+    }
+  });
 
   await mobileScenario(
     'android-landscape-paused',

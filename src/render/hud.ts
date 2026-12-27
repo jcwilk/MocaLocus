@@ -1,14 +1,22 @@
-import type { Character, Companion, Entity, Quest } from '../game/types.ts';
+import type { Character, Companion, Entity, Quest, Stance } from '../game/types.ts';
+import { isPartyMemberKo, MAX_PARTY_COMPANIONS, partyArchetype } from '../game/party.ts';
 import type { WildsObjectiveKind } from '../scenes/wildsScene.ts';
 import { objectiveLabel } from '../scenes/wildsScene.ts';
 import type { GhostDimensionLoss } from '../game/runLoop.ts';
 import { MUTATIONS } from '../game/mutations.ts';
+import { SPECIES } from '../game/species.ts';
 import { damageFromItem, GEM_POOL, PART_POOL } from '../game/items.ts';
 import { maxHpFromStats, maxManaFromStats } from '../game/character.ts';
 import type { GameAssets } from './assets.ts';
 import type { Gem, ItemPart, MagicItem } from '../game/types.ts';
-import { drawClickableButton, touchHitRegion, type UiRegion } from '../game/uiRegions.ts';
+import {
+  drawClickableButton,
+  drawDisabledButton,
+  touchHitRegion,
+  type UiRegion,
+} from '../game/uiRegions.ts';
 import { GAME_VERSION } from '../game/viewport.ts';
+import { drawImageCoverInBox } from './imageFit.ts';
 
 export interface HudContext {
   width: number;
@@ -54,6 +62,10 @@ export interface HudContext {
   prefersTouch?: boolean;
   /** Hide gold ribbon + menu while full-screen modals are open. */
   hideTopHudChrome?: boolean;
+  /** When set, stance buttons apply to this companion only; otherwise all AI companions. */
+  stanceFocusCompanionId?: string | null;
+  /** Wilds combat strip highlights active controller. */
+  wildsPartyChrome?: boolean;
 }
 
 export function modalSafeTop(_h: { width: number; height: number }): number {
@@ -224,7 +236,7 @@ function drawPortraitCircle(
   ctx.fillStyle = '#1a1008';
   ctx.fill();
   ctx.clip();
-  if (img) ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2);
+  if (img) drawImageCoverInBox(ctx, img, cx - r, cy - r, r * 2, r * 2);
   else {
     ctx.fillStyle = '#5a4030';
     ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
@@ -367,7 +379,92 @@ export type HubPartyBarLayout = {
   queueY: number;
   queueW: number;
   queueH: number;
+  stanceY: number;
+  stanceH: number;
 };
+
+export const COMBAT_STANCE_BAR_H = 40;
+
+export function measureHubPartyBarGeometry(
+  h: { width: number; height: number; party: (Companion | Character)[] },
+  stripBottom: number,
+): Pick<HubPartyBarLayout, 'partyX' | 'partyY' | 'partyW' | 'partyH'> {
+  const margin = 12;
+  const gridParty = h.width < 680;
+  const membersPreview = h.party.slice(0, 4);
+  const gridRows = gridParty ? Math.ceil(Math.max(membersPreview.length, 1) / 2) : 1;
+  const partyH = gridParty
+    ? gridRows <= 1
+      ? 74
+      : gridRows === 2
+        ? 110
+        : 128
+    : 78;
+  const partyW = Math.min(Math.max(h.width - margin * 2, 280), 920);
+  const partyX = (h.width - partyW) / 2;
+  const partyY = h.height - stripBottom - partyH;
+  return { partyX, partyY, partyW, partyH };
+}
+
+export function drawStanceOrderBar(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext,
+  regions: UiRegion[],
+  geom: Pick<HubPartyBarLayout, 'partyX' | 'partyW'>,
+  y: number,
+): void {
+  const barH = COMBAT_STANCE_BAR_H;
+  const barW = Math.min(geom.partyW, h.width - 24);
+  const barX = geom.partyX;
+  const companions = h.party.filter((c) => c.id !== 'player') as Companion[];
+  if (!companions.length) return;
+
+  ctx.fillStyle = PARCHMENT_HUB;
+  roundRectPath(ctx, barX, y, barW, barH, 6);
+  ctx.fill();
+  ctx.strokeStyle = GOLD;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const labels: { id: string; stance: Stance; text: string }[] = [
+    { id: 'stance_attack', stance: 'attack', text: 'Attack' },
+    { id: 'stance_defend', stance: 'defend', text: 'Defend' },
+    { id: 'stance_heal', stance: 'heal', text: 'Heal' },
+  ];
+  const pad = 6;
+  const btnGap = 6;
+  const innerH = barH - 18;
+  const btnW = Math.max(72, (barW - pad * 2 - btnGap * 2) / 3);
+  let bx = barX + pad;
+  const focus = h.stanceFocusCompanionId;
+  const focusC = focus ? companions.find((c) => c.id === focus) : null;
+  const activeStance = focusC?.stance ?? companions[0]?.stance ?? 'attack';
+
+  ctx.font = '600 9px Cinzel, Georgia, serif';
+  ctx.fillStyle = INK_MUTED;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const cap =
+    focusC != null ? `Orders · ${focusC.name.split(' ')[0]}` : 'Orders · all companions';
+  ctx.fillText(truncateText(ctx, cap, barW - pad * 2), barX + pad, y + 10);
+
+  const rowY = y + 14;
+  for (const btn of labels) {
+    const selected = btn.stance === activeStance;
+    ctx.fillStyle = selected ? 'rgba(200, 155, 60, 0.35)' : 'rgba(44, 29, 20, 0.08)';
+    roundRectPath(ctx, bx, rowY, btnW, innerH, 5);
+    ctx.fill();
+    ctx.strokeStyle = selected ? GOLD : 'rgba(90, 61, 40, 0.35)';
+    ctx.lineWidth = selected ? 2 : 1;
+    ctx.stroke();
+    ctx.fillStyle = INK;
+    ctx.font = 'bold 12px Cinzel, Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(btn.text, bx + btnW / 2, rowY + innerH / 2);
+    regions.push(touchHitRegion(btn.id, bx, rowY, btnW, Math.max(36, innerH)));
+    bx += btnW + btnGap;
+  }
+}
 
 /** Shared warm parchment party strip (DR-114, DR-115, DR-129). */
 export function drawHubPartyBar(
@@ -379,6 +476,7 @@ export function drawHubPartyBar(
     showPauseControl?: boolean;
     showQueue?: boolean;
     stripBottom?: number;
+    stanceBarGap?: number;
   } = {},
 ): HubPartyBarLayout {
   const a = h.assets;
@@ -424,13 +522,25 @@ export function drawHubPartyBar(
     const slotRight = slotX + slotW - 6;
     const rowTop = pby + 8 + row * slotH;
     const cy = rowTop + slotH / 2;
+    const ent = h.entities.find((e) => e.id === c.id);
+    const ko = isPartyMemberKo(ent);
+    if (i === h.activeIndex && h.wildsPartyChrome) {
+      ctx.strokeStyle = GOLD;
+      ctx.lineWidth = 2.5;
+      roundRectPath(ctx, slotX + 2, rowTop + 2, slotW - 8, slotH - 6, 5);
+      ctx.stroke();
+    }
+    if (ko) {
+      ctx.fillStyle = 'rgba(22, 18, 14, 0.45)';
+      roundRectPath(ctx, slotX + 4, rowTop + 4, slotW - 10, slotH - 8, 4);
+      ctx.fill();
+    }
     const portraitR = gridParty ? 20 : 22;
     const img =
       c.id === 'player' || c.species === 'rainbow_goblin'
         ? (a?.portraitHero ?? null)
         : (a?.portraitCompanion ?? null);
     drawPortraitCircle(ctx, img, slotX + 22, cy - 2, portraitR, c.name[0] ?? '?');
-    const ent = h.entities.find((e) => e.id === c.id);
     const hp = Math.round(ent?.hp ?? maxHpFromStats(c));
     const mhp = Math.round(ent?.maxHp ?? maxHpFromStats(c));
     const mana = Math.round(ent?.mana ?? maxManaFromStats(c));
@@ -447,7 +557,12 @@ export function drawHubPartyBar(
     if (i === h.activeIndex) {
       ctx.fillStyle = '#7a5a20';
       ctx.font = '8px Cinzel, Georgia, serif';
-      ctx.fillText('CONTROLLING', textX, nameY + 11);
+      ctx.fillText(h.wildsPartyChrome ? 'CONTROLLING' : 'LEADER', textX, nameY + 11);
+    }
+    if (ko) {
+      ctx.fillStyle = '#6b1a1a';
+      ctx.font = 'bold 9px Cinzel, Georgia, serif';
+      ctx.fillText('KO', slotX + slotW - 28, rowTop + 14);
     }
     const barTop = rowTop + (gridParty ? 34 : 42);
     drawStatBar(ctx, textX, barTop, barW, 7, hp / mhp, '#c0392b');
@@ -464,13 +579,16 @@ export function drawHubPartyBar(
   });
 
   const pauseTouchH = 44;
+  const stackAboveParty =
+    (opts.showPausePill || opts.showPauseControl ? pauseTouchH + 6 : 0) +
+    (opts.stanceBarGap ?? 0);
   let pausePillX = Math.max(margin, pbx);
-  let pausePillY = Math.max(margin, pby - pauseTouchH - 6);
+  let pausePillY = Math.max(margin, pby - stackAboveParty);
   if (opts.showPausePill) {
     const pw = Math.min(128, partyW - 16);
     const ph = pauseTouchH;
     pausePillX = Math.max(margin, pbx);
-    pausePillY = Math.max(margin, pby - ph - 6);
+    pausePillY = Math.max(margin, pby - stackAboveParty);
     ctx.fillStyle = 'rgba(22, 18, 14, 0.92)';
     roundRectPath(ctx, pausePillX, pausePillY, pw, ph, 8);
     ctx.fill();
@@ -492,7 +610,7 @@ export function drawHubPartyBar(
     const pw = Math.min(120, partyW - 16);
     const ph = pauseTouchH;
     pausePillX = Math.max(margin, pbx);
-    pausePillY = Math.max(margin, pby - ph - 6);
+    pausePillY = Math.max(margin, pby - stackAboveParty);
     ctx.fillStyle = 'rgba(22, 18, 14, 0.88)';
     roundRectPath(ctx, pausePillX, pausePillY, pw, ph, 8);
     ctx.fill();
@@ -554,6 +672,8 @@ export function drawHubPartyBar(
     queueY,
     queueW,
     queueH,
+    stanceY: opts.stanceBarGap ? pby - opts.stanceBarGap : pby,
+    stanceH: opts.stanceBarGap ? COMBAT_STANCE_BAR_H : 0,
   };
 }
 
@@ -608,40 +728,53 @@ export function drawInnHud(
     drawVersionBadge(ctx, h);
   }
 
+  drawInnPartyButton(ctx, h, regions);
   drawHubPartyBar(ctx, h, regions, { stripBottom: pad });
+}
+
+export function drawInnPartyButton(
+  ctx: CanvasRenderingContext2D,
+  h: { width: number; height: number },
+  regions: UiRegion[],
+): void {
+  const pad = h.width < 520 ? 8 : 12;
+  const btnW = Math.max(108, Math.min(148, h.width * 0.34));
+  const btnH = 44;
+  const x = pad;
+  const y = pad + 86;
+  drawWoodGoldFrame(ctx, x, y, btnW, btnH);
+  drawParchmentInset(ctx, x, y, btnW, btnH);
+  ctx.fillStyle = INK;
+  ctx.font = 'bold 11px Cinzel, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('Party', x + btnW / 2, y + btnH / 2 - 5);
+  ctx.fillStyle = INK_MUTED;
+  ctx.font = '9px "Source Serif 4", Georgia, serif';
+  ctx.fillText('Companions', x + btnW / 2, y + btnH / 2 + 9);
+  regions.push(touchHitRegion('open_party_roster', x, y, btnW, btnH));
+}
+
+export function isWildsLandscapeShort(width: number, height: number): boolean {
+  return width > height && height <= 420;
 }
 
 export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regions: UiRegion[]): void {
   if (h.hideCombatChrome) return;
   const pad = h.width < 520 ? 8 : 12;
   const gridParty = h.width < 680;
+  const landscapeShort = isWildsLandscapeShort(h.width, h.height);
+  const aiCompanions = h.party.filter((c) => c.id !== 'player').length > 0;
+  const stanceGap = aiCompanions ? COMBAT_STANCE_BAR_H + 6 : 0;
+  const pauseStackH = 44 + 6;
+
   if (!h.hideTopHudChrome) {
     drawMenuButton(ctx, h, regions);
-  }
-  if (!h.conflictOverlayOpen) {
-    const stripBottom = h.paused ? pad + 46 + 10 : pad;
-    drawHubPartyBar(ctx, h, regions, {
-      showPausePill: h.paused,
-      showPauseControl: !h.paused,
-      showQueue: h.paused,
-      stripBottom: gridParty && h.paused ? stripBottom + 52 : stripBottom,
-    });
-  }
-  if (!h.hideTopHudChrome) {
     drawVersionBadge(ctx, h);
   }
 
   const menu = h.hideTopHudChrome ? null : menuButtonRect(h);
-  let ry = pad + 8;
-  if (!h.hideTopHudChrome && menu) {
-    const badge = versionBadgeRect(ctx, h);
-    const headerBottom = Math.max(menu.y + menu.h, badge.y + badge.h);
-    ry = headerBottom + 8;
-  } else if (menu) {
-    ry = menu.y + menu.h + 8;
-  }
-  const rxx = pad;
-  const rw = h.width - pad * 2;
+  const badge = !h.hideTopHudChrome ? versionBadgeRect(ctx, h) : null;
 
   const objKind = h.wildsObjectiveKind;
   const objectivePrefix = h.wildsObjectiveDone ? '✓ ' : '';
@@ -652,7 +785,23 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
   const runNo = h.wildsRunNumber ?? 1;
   const subLine = `Run ${runNo} · ${mins}:${secs} · Loot ${h.runLoot}`;
   const seedLine =
-    h.wildsSeed !== undefined ? `Seed ${(h.wildsSeed & 0xffff).toString(16).padStart(4, '0')}` : '';
+    !landscapeShort && h.wildsSeed !== undefined
+      ? `Seed ${(h.wildsSeed & 0xffff).toString(16).padStart(4, '0')}`
+      : '';
+
+  let rxx = pad;
+  let ry = pad + 8;
+  if (!landscapeShort && menu && badge) {
+    const headerBottom = Math.max(menu.y + menu.h, badge.y + badge.h);
+    ry = headerBottom + 8;
+  } else if (landscapeShort) {
+    ry = pad + 6;
+  }
+  let rw = h.width - pad * 2;
+  if (landscapeShort && menu) {
+    const gap = 10;
+    rw = Math.max(200, Math.min(menu.x - pad - gap, h.width * 0.46));
+  }
 
   const innerW = rw - 20;
   ctx.font = '11px Cinzel, Georgia, serif';
@@ -662,7 +811,7 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
       ctx,
       `${objectivePrefix}${objectiveLabel(objKind)}`,
       innerW,
-      2,
+      landscapeShort ? 1 : 2,
     );
   } else {
     const q = h.quests.find((qu) => qu.active);
@@ -670,35 +819,64 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
     objectiveLines = [truncateText(ctx, questLine, innerW)];
   }
 
-  ctx.font = '10px "Source Serif 4", Georgia, serif';
-  const contentH =
-    10 +
-    objectiveLines.length * 14 +
-    16 +
-    12 +
-    (seedLine ? 14 : 0) +
-    10;
-  const ribbonH = Math.max(56, contentH);
+  ctx.font = landscapeShort ? '9px "Source Serif 4", Georgia, serif' : '10px "Source Serif 4", Georgia, serif';
+  const contentH = landscapeShort
+    ? 10 + objectiveLines.length * 13 + 14 + 8
+    : 10 + objectiveLines.length * 14 + 16 + 12 + (seedLine ? 14 : 0) + 10;
+  const ribbonH = Math.max(landscapeShort ? 46 : 56, contentH);
+  const objectiveBottom = ry + ribbonH;
+
+  const partyGeom = measureHubPartyBarGeometry(
+    { width: h.width, height: h.height, party: h.party },
+    pad,
+  );
+  const pauseRail = aiCompanions ? pauseStackH + stanceGap : pauseStackH;
+  let stripBottom = (h.paused ? pad + 46 + 10 : pad) + stanceGap;
+  if (gridParty && h.paused) stripBottom += 52;
+  if (landscapeShort) {
+    const clearance = 8;
+    const neededStrip =
+      h.height - partyGeom.partyH - objectiveBottom - clearance - pauseRail - pad;
+    stripBottom = Math.max(stripBottom, neededStrip);
+  }
+
+  if (!h.conflictOverlayOpen) {
+    const layout = drawHubPartyBar(ctx, h, regions, {
+      showPausePill: h.paused,
+      showPauseControl: !h.paused,
+      showQueue: h.paused,
+      stripBottom,
+      stanceBarGap: stanceGap,
+    });
+    if (aiCompanions) {
+      drawStanceOrderBar(ctx, h, regions, layout, layout.stanceY);
+    }
+  }
 
   drawWoodGoldFrame(ctx, rxx, ry, rw, ribbonH);
   drawParchmentInset(ctx, rxx, ry, rw, ribbonH);
   ctx.fillStyle = INK;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.font = '11px Cinzel, Georgia, serif';
-  let textY = ry + 18;
+  ctx.font = landscapeShort ? '10px Cinzel, Georgia, serif' : '11px Cinzel, Georgia, serif';
+  let textY = ry + (landscapeShort ? 16 : 18);
   for (const line of objectiveLines) {
     ctx.fillText(line, rxx + 10, textY);
-    textY += 14;
+    textY += landscapeShort ? 13 : 14;
   }
   ctx.fillStyle = INK_MUTED;
-  ctx.font = '10px "Source Serif 4", Georgia, serif';
-  ctx.fillText(subLine, rxx + 10, textY + 4);
-  if (seedLine) {
-    ctx.globalAlpha = 0.72;
-    ctx.fillText(seedLine, rxx + 10, textY + 18);
-    ctx.globalAlpha = 1;
+  ctx.font = landscapeShort ? '9px "Source Serif 4", Georgia, serif' : '10px "Source Serif 4", Georgia, serif';
+  if (landscapeShort) {
+    ctx.fillText(truncateText(ctx, subLine, innerW), rxx + 10, ry + ribbonH - 10);
+  } else {
+    ctx.fillText(subLine, rxx + 10, textY + 4);
+    if (seedLine) {
+      ctx.globalAlpha = 0.72;
+      ctx.fillText(seedLine, rxx + 10, textY + 18);
+      ctx.globalAlpha = 1;
+    }
   }
+  regions.push({ id: 'wilds_objective_ribbon', x: rxx, y: ry, w: rw, h: ribbonH });
 }
 
 /** Vertical space reserved at bottom for the party strip (modal fitting). */
@@ -1560,6 +1738,127 @@ export function drawConflictOverlay(
       btnY += btnH + 8;
     }
   }
+}
+
+export function drawPartyRosterOverlay(
+  ctx: CanvasRenderingContext2D,
+  h: HudContext & { partyIds: string[]; companions: Companion[] },
+  regions: UiRegion[],
+): void {
+  const w = h.width;
+  const ht = h.height;
+  const narrowPortrait = w < 520;
+  ctx.fillStyle = 'rgba(12, 8, 16, 0.45)';
+  ctx.fillRect(0, 0, w, ht);
+  const panelW = Math.min(560, w - 24);
+  const panelH = Math.min(ht - 40, 380);
+  const px = (w - panelW) / 2;
+  const py = (ht - panelH) / 2;
+  drawParchmentPanel(ctx, px, py, panelW, panelH);
+
+  const closeW = 88;
+  const closeH = 44;
+  const closeX = px + panelW - closeW - 8;
+  drawClickableButton(ctx, closeX, py + 8, closeW, closeH, 'Close', 'overlay_close', 'dark', regions);
+
+  const titleLeft = px + 16;
+  const titleMaxW = closeX - titleLeft - 10;
+  ctx.fillStyle = INK;
+  ctx.font = narrowPortrait ? 'bold 16px Cinzel, Georgia, serif' : 'bold 20px Cinzel, Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  const title = narrowPortrait ? 'PARTY ROSTER' : 'Party & Companions';
+  ctx.fillText(truncateText(ctx, title, titleMaxW), titleLeft, py + 32);
+  ctx.font = narrowPortrait ? '11px "Source Serif 4", Georgia, serif' : '12px "Source Serif 4", Georgia, serif';
+  ctx.fillStyle = INK_MUTED;
+  const sub = narrowPortrait
+    ? `${h.partyIds.length}/${MAX_PARTY_COMPANIONS} Companions`
+  : `Hero + up to ${MAX_PARTY_COMPANIONS} companions (${h.partyIds.length}/${MAX_PARTY_COMPANIONS} recruited)`;
+  ctx.fillText(truncateText(ctx, sub, titleMaxW), titleLeft, py + (narrowPortrait ? 48 : 52));
+
+  const rowH = 52;
+  let y = py + (narrowPortrait ? 62 : 66);
+  const partyFull = h.partyIds.length >= MAX_PARTY_COMPANIONS;
+  for (const c of h.companions) {
+    const inParty = h.partyIds.includes(c.id);
+    const species = SPECIES[c.species]?.label ?? c.species;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = INK;
+    ctx.font = '600 13px Cinzel, Georgia, serif';
+    ctx.fillText(c.name, px + 16, y + 18);
+    ctx.font = '11px "Source Serif 4", Georgia, serif';
+    ctx.fillStyle = INK_MUTED;
+    ctx.fillText(
+      truncateText(ctx, `${species} · ${partyArchetype(c.species)} · Lv ${c.level}`, panelW - 140),
+      px + 16,
+      y + 34,
+    );
+    const btnX = px + panelW - 108;
+    if (!inParty && partyFull) {
+      drawDisabledButton(ctx, btnX, y + 8, 92, 36, 'Full');
+    } else {
+      drawClickableButton(
+        ctx,
+        btnX,
+        y + 8,
+        92,
+        36,
+        inParty ? 'Dismiss' : 'Recruit',
+        inParty ? `roster_dismiss_${c.id}` : `roster_recruit_${c.id}`,
+        inParty ? 'dark' : 'gold',
+        regions,
+      );
+    }
+    y += rowH;
+  }
+  regions.push({ id: 'menu_backdrop', x: 0, y: 0, w, h: ht });
+}
+
+export function drawCompanionInspectCard(
+  ctx: CanvasRenderingContext2D,
+  c: Companion,
+  inParty: boolean,
+  playerLevel: number,
+  w: number,
+  ht: number,
+  regions: UiRegion[],
+): void {
+  const panelW = Math.min(380, w - 28);
+  const panelH = Math.min(ht - 48, 280);
+  const px = (w - panelW) / 2;
+  const py = (ht - panelH) / 2;
+  drawWoodGoldFrame(ctx, px, py, panelW, panelH, 8);
+  drawParchmentInset(ctx, px, py, panelW, panelH);
+  const species = SPECIES[c.species]?.label ?? c.species;
+  ctx.fillStyle = INK;
+  ctx.font = 'bold 20px Cinzel, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(c.name, w / 2, py + 32);
+  ctx.font = '13px "Source Serif 4", Georgia, serif';
+  ctx.fillStyle = INK_MUTED;
+  const lines = [
+    species,
+    `${partyArchetype(c.species)} · joins at Lv ${playerLevel}`,
+    `Stance: ${c.stance}`,
+    inParty ? 'In your party' : 'Available to recruit',
+  ];
+  let ly = py + 56;
+  for (const line of lines) {
+    ctx.fillText(line, w / 2, ly);
+    ly += 20;
+  }
+  drawClickableButton(
+    ctx,
+    px + 20,
+    py + panelH - 54,
+    panelW - 40,
+    44,
+    inParty ? 'Dismiss' : 'Recruit',
+    inParty ? `inspect_dismiss_${c.id}` : `inspect_recruit_${c.id}`,
+    inParty ? 'dark' : 'gold',
+    regions,
+  );
+  drawClickableButton(ctx, px + panelW - 96, py + 10, 84, 40, 'Close', 'overlay_close', 'dark', regions);
 }
 
 export function drawGhostDimensionOverlay(
