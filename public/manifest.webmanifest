@@ -1,7 +1,7 @@
 {
-  "name": "MocaLocus",
+  "name": "MocaLocus — Read the Wind-Up",
   "short_name": "MocaLocus",
-  "description": "Roguelike action RPG in the Interdimensional Hub City",
+  "description": "30-second wind-up calibration prototype",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

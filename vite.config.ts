@@ -10,7 +10,7 @@ export default defineConfig({
       manifest: {
         name: 'MocaLocus',
         short_name: 'MocaLocus',
-        description: 'Roguelike action RPG in the Interdimensional Hub City',
+        description: 'Read the Wind-Up — MocaLocus calibration prototype',
         theme_color: '#2a1a3d',
         background_color: '#1a0f28',
         display: 'standalone',

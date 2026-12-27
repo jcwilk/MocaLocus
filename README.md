@@ -1,42 +1,26 @@
-# MocaLocus
+# MocaLocus — Read the Wind-Up (`v0.1.0-rwu`)
 
-Roguelike action RPG prototype — **Abobatheosis Inn** hub, **Surreal Magical Wilds** portal runs, companions, mutations, and modular magic items.
+Lean 30-second calibration prototype: engage a wilds skirmish, **pause** on the Stone Golem’s magma slam wind-up, queue **Interrupt / Shield / Dodge / Heal**, then unpause for instant payoff.
 
-## Play locally
+Previous `v0.10.x` lives on branch [`legacy_v1`](https://github.com/jcwilk/MocaLocus/tree/legacy_v1).
+
+## Develop
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open the URL Vite prints (paths use `/MocaLocus/` base for GitHub Pages parity).
-
-## Build
+## Verify
 
 ```bash
-npx tsc --noEmit
+npm run typecheck
 npm run build
+npm test
 ```
 
-## Controls (first slice)
+## QA hook
 
-| Context | Input |
-| --- | --- |
-| Inn / Wilds | WASD move, **E** interact |
-| Combat | Mouse aim, LMB attack, **Q** regen, **E** chaos, **R** crystal slam, **Shift** dash, **Space** pause, **1–4** switch character |
-| UI | **C** character sheet, **F5** save slot 1, **Esc** menu / close |
+`window.__RWU__` exposes live `state`, `layout`, and helpers for Playwright runs.
 
-## GitHub Pages
-
-Pushes to `master` or `main` run `.github/workflows/deploy.yml` (TypeScript check, Vite build, Pages deploy with PWA assets).
-
-Live site: https://jcwilk.github.io/MocaLocus/
-
-## Screenshots
-
-```bash
-npm run build
-node scripts/capture-screenshots.mjs
-```
-
-Outputs 1280×720 PNGs under `screenshots/`.
+Deployed via GitHub Pages from `master` (`.github/workflows/deploy.yml`).
