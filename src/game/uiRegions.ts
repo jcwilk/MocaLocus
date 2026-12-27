@@ -41,6 +41,7 @@ export function drawClickableButton(
   id: string,
   style: 'gold' | 'dark' | 'bright' | 'danger' = 'gold',
   regions: UiRegion[],
+  opts?: { exactTouch?: boolean },
 ): void {
   if (style === 'bright') {
     ctx.fillStyle = '#f4e8ce';
@@ -73,7 +74,11 @@ export function drawClickableButton(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, x + w / 2, y + h / 2);
-  regions.push(touchHitRegion(id, x, y, w, h));
+  if (opts?.exactTouch) {
+    regions.push({ id, x, y, w, h });
+  } else {
+    regions.push(touchHitRegion(id, x, y, w, h));
+  }
 }
 
 /** Non-interactive pill (e.g. roster full). No hit region registered. */

@@ -13,7 +13,11 @@ import {
 const TIMBER = '#7a5238';
 const TIMBER_DARK = '#5c3d28';
 const CREAM = '#f6efe2';
+const NORTH_PLASTER = '#f4e8d1';
 const WAINSCOT = '#dcc9a8';
+const OAK_WAINSCOT = '#7a5238';
+/** Floor planks begin below north wall base (world y). */
+const INN_FLOOR_TOP_Y = 8.02;
 
 /** Painterly sunlit Abobatheosis Inn — DR-170 / DR-171 visual bar. */
 export function drawProceduralInnHub(
@@ -41,10 +45,12 @@ export function drawProceduralInnHub(
   const ww = hall.width - 0.9;
   const wh = hall.height - 0.9;
 
-  drawNorthWall(ctx, layout, wx, wy, ww, t);
+  drawNorthPerimeterWall(ctx, layout, wx, wy, ww, t);
   drawCornerWalls(ctx, layout, wx, wy, ww, wh, t);
   drawSideWalls(ctx, layout, wx, wy, ww, wh);
-  drawWarmPlankFloorScreen(ctx, layout, wx + 0.35, wy + 1.05, ww - 0.7, wh - 1.15);
+  const floorBottomY = wy + wh - 0.1;
+  const floorH = Math.max(1.2, floorBottomY - INN_FLOOR_TOP_Y);
+  drawWarmPlankFloorScreen(ctx, layout, wx + 0.35, INN_FLOOR_TOP_Y, ww - 0.7, floorH);
 
   drawSoftLightShaftScreen(
     ctx,
@@ -77,7 +83,8 @@ export function drawProceduralInnHub(
   drawTavernTables(ctx, layout, t);
 }
 
-function drawNorthWall(
+/** Tall sunlit north wall behind the portal — visible in default spawn framing (DR-170). */
+function drawNorthPerimeterWall(
   ctx: CanvasRenderingContext2D,
   layout: PaintedLayout,
   wx: number,
@@ -85,19 +92,49 @@ function drawNorthWall(
   ww: number,
   t: number,
 ): void {
-  const h = 1.35;
-  fillWorldRect(ctx, layout, wx, wy - 0.15, ww, h, CREAM);
-  fillWorldRect(ctx, layout, wx, wy + h - 0.42, ww, 0.38, WAINSCOT);
+  const wallTop = wy - 0.55;
+  const wallH = INN_FLOOR_TOP_Y - wallTop;
+  fillWorldRect(ctx, layout, wx - 0.2, wallTop, ww + 0.4, wallH, NORTH_PLASTER);
+  fillWorldRect(ctx, layout, wx, INN_FLOOR_TOP_Y - 0.48, ww, 0.44, OAK_WAINSCOT);
+  fillWorldRect(ctx, layout, wx, INN_FLOOR_TOP_Y - 0.1, ww, 0.12, TIMBER_DARK);
 
-  for (const bx of [wx + 3.5, wx + ww * 0.5 - 1.2, wx + ww - 5.5]) {
-    fillWorldRect(ctx, layout, bx, wy - 0.1, 0.22, h + 0.2, TIMBER_DARK);
+  const postXs = [wx + 2.2, wx + ww * 0.5, wx + ww - 2.4];
+  for (const px of postXs) {
+    fillWorldRect(ctx, layout, px - 0.12, wallTop + 0.05, 0.24, wallH - 0.15, TIMBER_DARK);
   }
 
-  const windows = [wx + 5.5, wx + ww - 6.5];
-  for (const winX of windows) {
-    fillWorldRect(ctx, layout, winX, wy + 0.15, 1.6, 0.85, 'rgba(180, 220, 255, 0.55)');
-    const glow = 0.4 + Math.sin(t * 2 + winX) * 0.1;
-    fillWorldRect(ctx, layout, winX + 0.1, wy + 0.2, 1.4, 0.7, `rgba(255, 230, 160, ${glow})`);
+  const windowCenters = [INN_HALL.portalCenter.x - 4.5, INN_HALL.portalCenter.x, INN_HALL.portalCenter.x + 4.5];
+  for (let wi = 0; wi < windowCenters.length; wi++) {
+    const cx = windowCenters[wi]!;
+    const winW = 2.1;
+    const winBase = INN_FLOOR_TOP_Y - 2.35;
+    const winH = 2.15;
+    fillWorldRect(ctx, layout, cx - winW / 2, winBase, winW, winH, 'rgba(150, 205, 245, 0.72)');
+    const glow = 0.52 + Math.sin(t * 2.3 + wi) * 0.14;
+    fillWorldRect(
+      ctx,
+      layout,
+      cx - winW / 2 + 0.12,
+      winBase + 0.1,
+      winW - 0.24,
+      winH - 0.2,
+      `rgba(255, 228, 150, ${glow})`,
+    );
+    const archC = worldToPainted({ x: cx, y: winBase + 0.05 }, layout);
+    ctx.strokeStyle = TIMBER_DARK;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(archC.x, archC.y, (winW * 0.48) * layout.pixelsPerUnit, Math.PI, 0);
+    ctx.stroke();
+    drawSoftLightShaftScreen(
+      ctx,
+      layout,
+      cx - 0.35,
+      winBase + 0.2,
+      cx + 1.1,
+      INN_FLOOR_TOP_Y + 2.4,
+      0.2 + Math.sin(t + wi) * 0.05,
+    );
   }
 }
 

@@ -183,9 +183,9 @@ export const INN_PROPS: InnProp[] = [
 ];
 
 export const INN_NPC_HOME: { id: string; pos: Vec2 }[] = [
-  { id: 'npc_ember', pos: { x: 18.8, y: 12.2 } },
-  { id: 'npc_boulder', pos: { x: 26.2, y: 14.6 } },
-  { id: 'npc_fenn', pos: { x: 31.2, y: 12.4 } },
+  { id: 'npc_ember', pos: { x: 16.0, y: 14.9 } },
+  { id: 'npc_boulder', pos: { x: 27.8, y: 15.4 } },
+  { id: 'npc_fenn', pos: { x: 31.8, y: 13.6 } },
   { id: 'npc_prism', pos: { x: 15.8, y: 16.4 } },
   { id: 'npc_granite', pos: { x: 28.2, y: 10.8 } },
 ];

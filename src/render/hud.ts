@@ -1143,6 +1143,7 @@ export function drawMallBoutiqueOverlay(
         offer.id,
         offer.style,
         regions,
+        { exactTouch: true },
       );
     }
     const footerRow = Math.ceil(allOffers.length / 2);
@@ -1157,6 +1158,7 @@ export function drawMallBoutiqueOverlay(
       'open_socket_swapper',
       'gold',
       regions,
+      { exactTouch: true },
     );
     drawClickableButton(
       ctx,
@@ -1168,6 +1170,7 @@ export function drawMallBoutiqueOverlay(
       'mall_return_inn',
       'dark',
       regions,
+      { exactTouch: true },
     );
     return;
   }
@@ -1315,20 +1318,8 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
     drawMenuButton(ctx, h, regions);
     drawVersionBadge(ctx, h);
     if (h.bobaBuff) {
-      const label = BOBA_BUFF_LABELS[h.bobaBuff] ?? h.bobaBuff;
-      ctx.font = 'bold 10px Cinzel, Georgia, serif';
-      const tw = ctx.measureText(label).width + 16;
-      const bx = h.width - tw - 14;
-      const by = 38;
-      ctx.fillStyle = 'rgba(22, 18, 14, 0.82)';
-      roundRectPath(ctx, bx, by, tw, 22, 6);
-      ctx.fill();
-      ctx.strokeStyle = '#98e4c8';
-      ctx.stroke();
-      ctx.fillStyle = PARCHMENT;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, bx + tw / 2, by + 11);
+      const badge = versionBadgeRect(ctx, h);
+      drawHubBobaPill(ctx, h, pad, badge.y + badge.h + 4);
     }
   }
 
@@ -1437,9 +1428,12 @@ export function drawCombatHud(ctx: CanvasRenderingContext2D, h: HudContext, regi
       );
       if (h.paused) {
         const qW = Math.min(Math.min(200, actionW), h.width - pad * 2);
+        const queueTouchH = 44;
+        const queueGap = 4;
+        const l780Lift = h.height <= 420 ? 14 : 0;
         const qY =
           h.height <= 420
-            ? Math.max(pad + ribbonH + 4, pauseY - QUEUE_H - STACK_GAP)
+            ? pauseY - queueTouchH - queueGap - l780Lift
             : objectiveBottom + 6;
         const qX = h.height <= 420 ? pauseX : (h.width - Math.min(h.width - pad * 2, 420)) / 2;
         drawPausedQueueBanner(
