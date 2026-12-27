@@ -13,13 +13,13 @@ import type { GhostDimensionLoss } from '../game/runLoop.ts';
 import { MUTATIONS } from '../game/mutations.ts';
 import { SPECIES } from '../game/species.ts';
 import {
-  applyCanonicalWeaponTraits,
   BOUTIQUE_CHAOS_OFFERS,
   BOUTIQUE_PART_OFFERS,
   damageFromItem,
   GEM_POOL,
   PART_POOL,
   weaponStatLine,
+  weaponStashButtonLabel,
 } from '../game/items.ts';
 import { PORTAL_MALL_PASS_COST } from '../game/socialClass.ts';
 import {
@@ -2396,6 +2396,8 @@ function drawSocketPreviewLine(ctx: CanvasRenderingContext2D, h: HudContext, x: 
   }
 }
 
+type WorkshopSocketSection = 'full' | 'equippedHeader' | 'parts' | 'gems';
+
 function drawEquippedSocketsColumn(
   ctx: CanvasRenderingContext2D,
   h: HudContext,
@@ -2406,25 +2408,36 @@ function drawEquippedSocketsColumn(
   bottomY: number,
   compact: boolean,
   landscapeBench = false,
+  section: WorkshopSocketSection = 'full',
 ): number {
   const p = h.player;
   const nameMax = colW - (landscapeBench ? 52 : 68);
   const rowH = landscapeBench ? 26 : compact ? 38 : 46;
   const icon = landscapeBench ? 24 : compact ? 32 : 40;
   let y = topY;
-  ctx.fillStyle = PARCHMENT;
-  ctx.font =
-    landscapeBench ? 'bold 12px Cinzel, Georgia, serif' : compact ? 'bold 14px Cinzel, Georgia, serif' : 'bold 18px Cinzel, Georgia, serif';
-  ctx.textAlign = 'left';
-  ctx.fillText('Equipped', leftX, y);
-  y += landscapeBench ? 14 : compact ? 16 : 20;
-  ctx.font = landscapeBench ? '10px "Source Serif 4", Georgia, serif' : '12px "Source Serif 4", Georgia, serif';
-  ctx.fillText(truncateText(ctx, p.magicItem.name, colW - 8), leftX, y);
-  y += landscapeBench ? 12 : compact ? 14 : 16;
-  ctx.font = landscapeBench ? '8px "Source Serif 4", Georgia, serif' : '10px "Source Serif 4", Georgia, serif';
-  ctx.fillText(truncateText(ctx, weaponStatLine(p.magicItem), colW - 4), leftX, y);
-  y += landscapeBench ? 12 : compact ? 16 : 18;
+  const drawHeader = section === 'full' || section === 'equippedHeader';
+  const drawParts = section === 'full' || section === 'parts';
+  const drawGems = section === 'full' || section === 'gems';
+
+  if (drawHeader) {
+    ctx.fillStyle = PARCHMENT;
+    ctx.font =
+      landscapeBench ? 'bold 12px Cinzel, Georgia, serif' : compact ? 'bold 14px Cinzel, Georgia, serif' : 'bold 18px Cinzel, Georgia, serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('Equipped', leftX, y);
+    y += landscapeBench ? 14 : compact ? 16 : 20;
+    ctx.font = landscapeBench ? '10px "Source Serif 4", Georgia, serif' : '12px "Source Serif 4", Georgia, serif';
+    ctx.fillText(truncateText(ctx, p.magicItem.name, colW - 8), leftX, y);
+    y += landscapeBench ? 12 : compact ? 14 : 16;
+    ctx.font = landscapeBench ? '8px "Source Serif 4", Georgia, serif' : '10px "Source Serif 4", Georgia, serif';
+    ctx.fillText(truncateText(ctx, weaponStatLine(p.magicItem), colW - 4), leftX, y);
+    y += landscapeBench ? 10 : compact ? 16 : 18;
+    if (section === 'equippedHeader') return y;
+  }
+
+  if (drawParts) {
   ctx.font = 'bold 10px Cinzel, Georgia, serif';
+  ctx.fillStyle = PARCHMENT;
   ctx.fillText('Part sockets', leftX, y);
   y += landscapeBench ? 10 : 14;
   for (let i = 0; i < p.magicItem.partSlots.length; i++) {
@@ -2473,6 +2486,8 @@ function drawEquippedSocketsColumn(
     y += rowH;
   }
   y += landscapeBench ? 2 : 4;
+  }
+  if (drawGems) {
   ctx.font = 'bold 10px Cinzel, Georgia, serif';
   ctx.fillStyle = PARCHMENT;
   ctx.fillText('Gem sockets', leftX, y);
@@ -2527,7 +2542,8 @@ function drawEquippedSocketsColumn(
     regions.push({ id: `select_gem_slot_${i}`, x: leftX, y: sy, w: icon, h: icon });
     y += rowH;
   }
-  if (bottomY - y > (landscapeBench ? 18 : 28)) {
+  }
+  if (section === 'full' && bottomY - y > (landscapeBench ? 18 : 28)) {
     drawSocketPreviewLine(ctx, h, leftX, bottomY - (landscapeBench ? 14 : compact ? 20 : 26));
   }
   return y;
@@ -2554,6 +2570,8 @@ function drawSpareGemIcon(
   ctx.fill();
 }
 
+type WorkshopStashSection = 'all' | 'weapons' | 'spares';
+
 function drawSpareInventoryColumn(
   ctx: CanvasRenderingContext2D,
   h: HudContext,
@@ -2564,6 +2582,7 @@ function drawSpareInventoryColumn(
   bottomY: number,
   compact: boolean,
   landscape: boolean,
+  stashSection: WorkshopStashSection = 'all',
 ): void {
   const parts = h.inventoryParts ?? PART_POOL;
   const gems = h.inventoryGems ?? GEM_POOL;
@@ -2574,13 +2593,20 @@ function drawSpareInventoryColumn(
 
   const swapReserve = landscape ? 46 : compact ? 50 : 52;
   const contentBottom = bottomY - swapReserve;
+  const showWeapons = stashSection === 'all' || stashSection === 'weapons';
+  const showSpares = stashSection === 'all' || stashSection === 'spares';
 
-  if (weapons.length > 0) {
+  if (showWeapons && weapons.length > 0) {
     ctx.font = landscape ? 'bold 11px Cinzel, Georgia, serif' : 'bold 12px Cinzel, Georgia, serif';
     ctx.fillText('Weapon stash', rightX, y);
     y += landscape ? 12 : 16;
-    const btnH = landscape ? 28 : 32;
-    const maxWeapons = landscape ? 2 : 3;
+    const btnH = landscape && stashSection === 'weapons' ? 26 : landscape ? 28 : 32;
+    const maxWeapons =
+      landscape && stashSection === 'weapons'
+        ? Math.min(weapons.length, 4)
+        : landscape
+          ? 2
+          : 3;
     weapons.slice(0, maxWeapons).forEach((w, i) => {
       drawClickableButton(
         ctx,
@@ -2588,7 +2614,7 @@ function drawSpareInventoryColumn(
         y + i * (btnH + 6),
         colW,
         btnH,
-        truncateText(ctx, weaponStatLine(applyCanonicalWeaponTraits(w)), colW - 10),
+        truncateText(ctx, weaponStashButtonLabel(w), colW - 10),
         `equip_weapon_${w.id}`,
         'gold',
         regions,
@@ -2596,7 +2622,17 @@ function drawSpareInventoryColumn(
       );
     });
     y += weapons.slice(0, maxWeapons).length * (btnH + 5) + 6;
+  } else if (showWeapons) {
+    ctx.font = landscape ? 'bold 11px Cinzel, Georgia, serif' : 'bold 12px Cinzel, Georgia, serif';
+    ctx.fillText('Weapon stash', rightX, y);
+    y += landscape ? 14 : 18;
+    ctx.font = '10px "Source Serif 4", Georgia, serif';
+    ctx.fillStyle = 'rgba(244,232,206,0.75)';
+    ctx.fillText('(empty)', rightX, y);
+    y += 20;
   }
+
+  if (!showSpares) return;
 
   const stashPage = h.workshopStashPage ?? 0;
   const partsPerPage = landscape ? 4 : compact ? 4 : 4;
@@ -2683,8 +2719,10 @@ function drawSpareInventoryColumn(
   const cell = compact ? 34 : 40;
   const cellStep = cell + (compact ? 16 : 22);
   const cols = 2;
+  const gridGap = 10;
+  const tileW = Math.floor((colW - gridGap) / cols);
   partsSlice.forEach((part, i) => {
-    const gx = rightX + (i % cols) * (colW / cols);
+    const gx = rightX + (i % cols) * (tileW + gridGap);
     const gy = y + Math.floor(i / cols) * cellStep;
     if (gy + cell > contentBottom - 60) return;
     ctx.strokeStyle = GOLD;
@@ -2695,7 +2733,7 @@ function drawSpareInventoryColumn(
     ctx.fillText(part.icon, gx + cell / 2, gy + cell / 2 + 4);
     ctx.font = '8px "Source Serif 4", Georgia, serif';
     ctx.fillStyle = PARCHMENT;
-    ctx.fillText(truncateText(ctx, part.name, colW / cols - 4), gx + cell / 2, gy + cell + 12);
+    ctx.fillText(truncateText(ctx, part.name, tileW - 4), gx + cell / 2, gy + cell + 12);
     regions.push(touchHitRegion(`inv_part_${part.id}`, gx, gy, cell, cell));
   });
   y += 2 * cellStep + (compact ? 6 : 8);
@@ -2792,41 +2830,46 @@ export function drawSocketSwapper(
   regions: UiRegion[],
 ): void {
   const partyTop = hubPartyBarTop(h);
-  const top = 8;
-  const bottom = partyTop - 8;
   const landscape = h.height < 500;
   const stack = !landscape && h.width < 700;
   const useWorkshopTabs = landscape;
+  const innerPad = 16;
+  const top = useWorkshopTabs ? 10 : 8;
+  const bottom = useWorkshopTabs ? h.height - 10 : partyTop - 8;
   const w = Math.min(landscape ? h.width - 10 : 960, h.width - 10);
   const x = (h.width - w) / 2;
-  const headerH = 38;
-  const tabH = useWorkshopTabs ? 36 : 0;
-  const frameTop = top + headerH + tabH;
+  const titleRowH = useWorkshopTabs ? 42 : 38;
+  const tabRowH = useWorkshopTabs ? 34 : 0;
+  const tabGapBelowTitle = useWorkshopTabs ? 6 : 0;
+  const contentGapBelowTabs = useWorkshopTabs ? 8 : 0;
+  const frameTop = top + titleRowH + tabGapBelowTitle + tabRowH + contentGapBelowTabs;
   const frameBottom = bottom - 4;
   const colGap = 12;
-  const colW = stack ? w - 24 : (w - 24 - colGap) / 2;
-  const leftX = x + 12;
+  const innerW = w - innerPad * 2;
+  const colW = stack ? innerW : (innerW - colGap) / 2;
+  const leftX = x + innerPad;
   const rightX = stack ? leftX : leftX + colW + colGap;
   const tab = h.workshopTab ?? 'sockets';
+  const tabsTop = top + titleRowH + tabGapBelowTitle;
 
   ctx.fillStyle = 'rgba(12, 8, 16, 0.58)';
   ctx.fillRect(0, 0, h.width, h.height);
   regions.push(touchHitRegion('menu_backdrop', 0, 0, h.width, h.height));
-  drawDarkOrnateFrame(ctx, x + 6, top, w - 12, frameBottom - top);
-  drawClickableButton(ctx, x + w - 100, top + 3, 92, 40, 'Close', 'socket_close', 'dark', regions);
+  drawDarkOrnateFrame(ctx, x + 6, top, w - 12, bottom - top);
+  drawClickableButton(ctx, x + w - 100, top + 4, 92, 36, 'Close', 'socket_close', 'dark', regions);
   ctx.fillStyle = PARCHMENT;
   ctx.font = landscape ? 'bold 13px Cinzel, Georgia, serif' : 'bold 17px Cinzel, Georgia, serif';
   ctx.textAlign = 'left';
-  ctx.fillText('Gear & Socket Workshop', x + 14, top + 24);
+  ctx.fillText('Gear & Socket Workshop', x + innerPad, top + 26);
 
   if (useWorkshopTabs) {
-    const half = (w - 28) / 2;
+    const tabBtnW = (w - innerPad * 2 - 8) / 2;
     drawClickableButton(
       ctx,
-      x + 12,
-      top + headerH - 2,
-      half,
-      34,
+      x + innerPad,
+      tabsTop,
+      tabBtnW,
+      tabRowH,
       'Sockets',
       'workshop_tab_sockets',
       tab === 'sockets' ? 'bright' : 'dark',
@@ -2835,10 +2878,10 @@ export function drawSocketSwapper(
     );
     drawClickableButton(
       ctx,
-      x + 14 + half,
-      top + headerH - 2,
-      half,
-      34,
+      x + innerPad + tabBtnW + 8,
+      tabsTop,
+      tabBtnW,
+      tabRowH,
       'Stash / Swap',
       'workshop_tab_stash',
       tab === 'stash' ? 'bright' : 'dark',
@@ -2847,13 +2890,16 @@ export function drawSocketSwapper(
     );
   }
 
+  const previewReserve = useWorkshopTabs ? 18 : 0;
+  const bodyBottom = frameBottom - previewReserve;
+
   if (stack) {
     const equipBottom = frameTop + Math.floor((frameBottom - frameTop) * 0.47);
-    drawEquippedSocketsColumn(ctx, h, regions, leftX, frameTop, w - 24, equipBottom, true);
+    drawEquippedSocketsColumn(ctx, h, regions, leftX, frameTop, innerW, equipBottom, true);
     ctx.strokeStyle = 'rgba(200,155,60,0.45)';
     ctx.beginPath();
     ctx.moveTo(leftX, equipBottom + 4);
-    ctx.lineTo(leftX + w - 24, equipBottom + 4);
+    ctx.lineTo(leftX + innerW, equipBottom + 4);
     ctx.stroke();
     drawSpareInventoryColumn(
       ctx,
@@ -2861,36 +2907,78 @@ export function drawSocketSwapper(
       regions,
       leftX,
       equipBottom + 10,
-      w - 24,
+      innerW,
       frameBottom,
       true,
       false,
     );
   } else if (useWorkshopTabs) {
-    const innerW = w - 24;
+    const halfCol = (innerW - colGap) / 2;
+    const colLeft = leftX;
+    const colRight = leftX + halfCol + colGap;
     if (tab === 'sockets') {
+      const headerBottom = drawEquippedSocketsColumn(
+        ctx,
+        h,
+        regions,
+        colLeft,
+        frameTop,
+        innerW,
+        bodyBottom,
+        true,
+        true,
+        'equippedHeader',
+      );
+      const splitTop = headerBottom + 4;
       drawEquippedSocketsColumn(
         ctx,
         h,
         regions,
-        leftX,
-        frameTop,
-        innerW,
-        frameBottom - 6,
+        colLeft,
+        splitTop,
+        halfCol,
+        bodyBottom,
         true,
         true,
+        'parts',
       );
+      drawEquippedSocketsColumn(
+        ctx,
+        h,
+        regions,
+        colRight,
+        splitTop,
+        halfCol,
+        bodyBottom,
+        true,
+        true,
+        'gems',
+      );
+      drawSocketPreviewLine(ctx, h, colLeft, frameBottom - 14);
     } else {
       drawSpareInventoryColumn(
         ctx,
         h,
         regions,
-        leftX,
+        colLeft,
         frameTop,
-        innerW,
-        frameBottom - 6,
+        halfCol,
+        frameBottom - 4,
         true,
         true,
+        'weapons',
+      );
+      drawSpareInventoryColumn(
+        ctx,
+        h,
+        regions,
+        colRight,
+        frameTop,
+        halfCol,
+        frameBottom - 4,
+        true,
+        true,
+        'spares',
       );
     }
   } else {

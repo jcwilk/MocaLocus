@@ -363,3 +363,10 @@ export function weaponStatLine(item: MagicItem): string {
   const chaos = Math.round((item.chaosAffinity ?? 0) * 100);
   return `Dmg ${damageFromItem(item).toFixed(0)} · ${weaponStyleLabel(item.weaponKind)} · Chaos ${chaos}%`;
 }
+
+/** Compact equip button copy — name plus damage and Chaos (omit attack verb). */
+export function weaponStashButtonLabel(item: MagicItem): string {
+  const w = applyCanonicalWeaponTraits(item);
+  const chaos = Math.round((w.chaosAffinity ?? 0) * 100);
+  return `${w.name} · Dmg ${damageFromItem(w).toFixed(0)} · Chaos ${chaos}%`;
+}
