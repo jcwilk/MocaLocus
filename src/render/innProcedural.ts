@@ -334,6 +334,8 @@ function drawWestBobaBar(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t
     left: '#8b5a3c',
     right: '#6b4428',
   });
+  fillWorldRect(ctx, layout, bx - 0.05, by - 0.05, 2.9, 0.07, '#2c1d14');
+  fillWorldRect(ctx, layout, bx - 0.05, by - 0.05, 0.07, 1.15, '#2c1d14');
   for (let j = 0; j < 4; j++) {
     const jar = 0.35 + Math.sin(t * 4 + j) * 0.08;
     fillWorldRect(
@@ -541,6 +543,8 @@ function drawTavernTables(ctx: CanvasRenderingContext2D, layout: PaintedLayout, 
       left: '#9a6a48',
       right: '#7a5238',
     });
+    fillWorldRect(ctx, layout, s.x - 0.54, s.y - 0.36, 1.08, 0.06, '#2c1d14');
+    fillWorldRect(ctx, layout, s.x - 0.54, s.y - 0.36, 0.06, 0.74, '#2c1d14');
     const mug = worldToPainted({ x: s.x - 0.18, y: s.y - 0.28 }, layout);
     ctx.fillStyle = '#f4a8c8';
     ctx.beginPath();

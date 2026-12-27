@@ -93,37 +93,67 @@ function drawReturnArch(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t:
   fillWorldQuad(ctx, layout, px - 0.85, py + 0.35, 1.7, 1.5, g);
 }
 
-function drawBoutiqueWing(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
-  const bx = 10;
-  const by = 10.8;
-  hubContactShadowScreen(ctx, layout, bx, by + 0.4, 2.0, 0.45, 0.25);
-
-  for (const px of [bx - 1.0, bx + 3.2]) {
-    drawScreenIsoBox(ctx, layout, px, by - 0.4, 0.16, 0.16, 0.95, {
+function drawMarketBooth(
+  ctx: CanvasRenderingContext2D,
+  layout: PaintedLayout,
+  t: number,
+  ox: number,
+  oy: number,
+  awningHue: number,
+): void {
+  hubContactShadowScreen(ctx, layout, ox + 0.9, oy + 0.55, 1.35, 0.32, 0.28);
+  for (const corner of [
+    { x: ox, y: oy - 0.15 },
+    { x: ox + 1.65, y: oy - 0.15 },
+    { x: ox, y: oy + 1.0 },
+    { x: ox + 1.65, y: oy + 1.0 },
+  ]) {
+    drawScreenIsoBox(ctx, layout, corner.x, corner.y, 0.14, 0.14, 0.92, {
       top: '#e8dcc8',
-      left: '#c8b8a0',
-      right: '#a89880',
+      left: '#8b5a3c',
+      right: '#5c3d28',
     });
   }
-  fillWorldQuad(ctx, layout, bx - 1.1, by - 1.05, 4.6, 0.55, '#d8a8e8');
-  fillWorldQuad(ctx, layout, bx - 1.0, by - 0.98, 4.4, 0.1, '#f8f0ff');
-
-  drawScreenIsoBox(ctx, layout, bx, by, 3.8, 2.2, 0.85, {
-    top: '#f0e0f8',
-    left: '#d0b8e8',
-    right: '#b098d0',
+  for (let s = 0; s < 5; s++) {
+    fillWorldQuad(
+      ctx,
+      layout,
+      ox - 0.05 + s * 0.32,
+      oy - 0.92,
+      0.34,
+      0.48,
+      s % 2 === 0 ? `hsl(${awningHue}, 55%, 72%)` : `hsl(${awningHue + 18}, 50%, 58%)`,
+    );
+  }
+  fillWorldQuad(ctx, layout, ox, oy - 0.92, 1.7, 0.06, '#f8f0ff');
+  drawScreenIsoBox(ctx, layout, ox + 0.1, oy + 0.15, 1.55, 0.95, 0.72, {
+    top: '#c49a6c',
+    left: '#7a5238',
+    right: '#5c3d28',
   });
-
-  fillWorldQuad(ctx, layout, bx - 1.0, by + 0.15, 0.9, 0.85, '#e8c8f8');
-
-  const shimmer = 0.45 + Math.sin(t * 5) * 0.12;
-  for (let i = 0; i < 3; i++) {
-    const p = worldToPainted({ x: bx - 0.7 + i * 0.15, y: by + 0.2 - (i % 2) * 0.2 }, layout);
-    ctx.fillStyle = `rgba(255, 230, 255, ${shimmer})`;
+  fillWorldQuad(ctx, layout, ox + 0.08, oy + 0.12, 1.58, 0.08, '#2c1d14');
+  const shimmer = 0.5 + Math.sin(t * 5 + ox) * 0.18;
+  for (let j = 0; j < 3; j++) {
+    fillWorldQuad(
+      ctx,
+      layout,
+      ox + 0.25 + j * 0.42,
+      oy - 0.22,
+      0.2,
+      0.28,
+      `hsla(${200 + j * 35}, 80%, 62%, ${shimmer})`,
+    );
+    const pc = worldToPainted({ x: ox + 0.35 + j * 0.42, y: oy - 0.08 }, layout);
+    ctx.fillStyle = `rgba(255, 255, 220, ${shimmer * 0.85})`;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, 0.12 * layout.pixelsPerUnit, 0, Math.PI * 2);
+    ctx.arc(pc.x, pc.y, 0.07 * layout.pixelsPerUnit, 0, Math.PI * 2);
     ctx.fill();
   }
+}
+
+function drawBoutiqueWing(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
+  drawMarketBooth(ctx, layout, t, 9.2, 10.35, 300);
+  drawMarketBooth(ctx, layout, t, 11.05, 10.55, 330);
 }
 
 function drawExpeditionGate(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
@@ -230,14 +260,42 @@ function drawCentralFountain(ctx: CanvasRenderingContext2D, layout: PaintedLayou
 function drawTradeSealObelisk(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
   const x = 22;
   const y = 12.1;
-  hubContactShadowScreen(ctx, layout, x, y + 0.2, 0.45, 0.14, 0.22);
-  drawScreenIsoBox(ctx, layout, x, y, 0.55, 0.45, 0.95, {
+  hubContactShadowScreen(ctx, layout, x, y + 0.35, 0.75, 0.2, 0.3);
+  drawScreenIsoBox(ctx, layout, x - 0.55, y + 0.42, 1.1, 0.75, 0.22, {
+    top: '#b8b0a8',
+    left: '#989088',
+    right: '#787068',
+  });
+  drawScreenIsoBox(ctx, layout, x - 0.38, y + 0.32, 0.76, 0.55, 0.18, {
+    top: '#c8c0b8',
+    left: '#a8a098',
+    right: '#888078',
+  });
+  drawScreenIsoBox(ctx, layout, x - 0.22, y + 0.05, 0.44, 0.38, 0.85, {
     top: '#f0e8c8',
     left: '#c8b888',
     right: '#a89868',
   });
-  const gleam = 0.55 + Math.sin(t * 5) * 0.2;
-  fillWorldQuad(ctx, layout, x - 0.12, y - 0.55, 0.24, 0.35, `rgba(255, 228, 160, ${gleam})`);
+  drawScreenIsoBox(ctx, layout, x - 0.14, y - 0.45, 0.28, 0.26, 0.55, {
+    top: '#ffe8a8',
+    left: '#d4b868',
+    right: '#b89848',
+  });
+  const gleam = 0.55 + Math.sin(t * 5) * 0.25;
+  const sealC = worldToPainted({ x, y: y - 0.55 }, layout);
+  const ppu = layout.pixelsPerUnit;
+  const g = ctx.createRadialGradient(sealC.x, sealC.y, 2, sealC.x, sealC.y, 0.35 * ppu);
+  g.addColorStop(0, `rgba(255, 230, 140, ${gleam})`);
+  g.addColorStop(0.6, `rgba(200, 160, 80, ${gleam * 0.6})`);
+  g.addColorStop(1, 'rgba(80, 60, 40, 0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(sealC.x, sealC.y, 0.32 * ppu, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#2c1d14';
+  ctx.font = `${Math.max(9, ppu * 0.11)}px Cinzel, Georgia, serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText('⚖', sealC.x, sealC.y + 4);
 }
 
 export function mallWorldHallBounds() {

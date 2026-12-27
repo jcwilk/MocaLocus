@@ -97,6 +97,7 @@ export interface HudContext {
   bobaBuff?: BobaBuffKind | null;
   hubEmoteHint?: string;
   hubScene?: 'inn' | 'mall';
+  innkeeperTab?: 'boba' | 'healer';
 }
 
 export function modalSafeTop(_h: { width: number; height: number }): number {
@@ -348,17 +349,58 @@ export function drawMenuButton(
   regions.push(touchHitRegion('open_menu', mx, my, menuW, menuH));
 }
 
+const HUB_LEFT_BTN_H = 36;
+const HUB_LEFT_STACK_GAP = 6;
+
+export function hubPartyButtonRect(h: { width: number; height: number }): {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+} {
+  const pad = h.width < 520 ? 8 : 12;
+  const btnW = Math.max(108, Math.min(148, h.width * 0.34));
+  const btnH = 44;
+  return { x: pad, y: pad + 86, w: btnW, h: btnH };
+}
+
+function hubCodexButtonRect(h: { width: number; height: number }): {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+} {
+  const party = hubPartyButtonRect(h);
+  return {
+    x: party.x,
+    y: party.y + party.h + HUB_LEFT_STACK_GAP,
+    w: party.w,
+    h: HUB_LEFT_BTN_H,
+  };
+}
+
+export function hubReturnInnButtonRect(h: { width: number; height: number }): {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+} {
+  const codex = hubCodexButtonRect(h);
+  return {
+    x: codex.x,
+    y: codex.y + codex.h + HUB_LEFT_STACK_GAP,
+    w: codex.w,
+    h: HUB_LEFT_BTN_H,
+  };
+}
+
 function drawCodexHubButton(
   ctx: CanvasRenderingContext2D,
   h: HudContext,
   regions: UiRegion[],
 ): void {
-  const pad = h.width < 520 ? 8 : 12;
-  const topW = Math.min(248, h.width - pad * 2 - 150);
-  const bw = Math.min(72, topW - 8);
-  const bx = pad + topW - bw - 4;
-  const by = pad + 82;
-  drawClickableButton(ctx, bx, by, bw, 32, 'Codex', 'open_codex', 'dark', regions, { exactTouch: true });
+  const { x, y, w, h: bh } = hubCodexButtonRect(h);
+  drawClickableButton(ctx, x, y, w, bh, 'Codex', 'open_codex', 'dark', regions, { exactTouch: true });
 }
 
 /** Pause / game menu modal. */
@@ -925,7 +967,6 @@ export function drawInnHud(
       ctx.textAlign = 'left';
     }
     drawMenuButton(ctx, h, regions);
-    drawCodexHubButton(ctx, h, regions);
   }
 
   if (!h.hideTopHudChrome) {
@@ -936,11 +977,10 @@ export function drawInnHud(
   }
 
   drawInnPartyButton(ctx, h, regions);
+  drawCodexHubButton(ctx, h, regions);
   if (h.hubScene === 'mall') {
-    const btnW = Math.min(148, h.width * 0.38);
-    const x = pad;
-    const y = pad + 86 + 50;
-    drawClickableButton(ctx, x, y, btnW, 40, '← Return Inn', 'mall_return_inn', 'dark', regions);
+    const ri = hubReturnInnButtonRect(h);
+    drawClickableButton(ctx, ri.x, ri.y, ri.w, ri.h, '← Return Inn', 'mall_return_inn', 'dark', regions);
   }
   drawInnEmoteBar(ctx, h, regions, { hubLandscape });
   drawHubPartyBar(ctx, h, regions, { stripBottom: pad });
@@ -979,6 +1019,10 @@ export function drawInnEmoteBar(
   return barH + 14;
 }
 
+function regionLockLabel(requiredClass: string): string {
+  return `Needs ${requiredClass}`;
+}
+
 export function drawPortalTravelOverlay(
   ctx: CanvasRenderingContext2D,
   h: HudContext,
@@ -988,79 +1032,149 @@ export function drawPortalTravelOverlay(
   const w = h.width;
   const ht = h.height;
   const partyTop = hubPartyBarTop(h, h.party.length + 1);
-  const compact = ht <= 420;
+  const landscapeCompact = ht < 520;
+  const innerPad = 16;
+  const gridGap = 8;
+  const cellH = landscapeCompact ? 54 : 44;
+  const footerH = 44;
+  const headerBlock = landscapeCompact ? 88 : 100;
+  const gridH = landscapeCompact ? 2 * cellH + gridGap : 4 * cellH;
+  const ph = Math.min(headerBlock + gridH + footerH + 20, partyTop - 14);
+  const pw = Math.min(landscapeCompact ? w - 20 : 480, w - 24);
+  const px = (w - pw) / 2;
+  const py = Math.max(6, Math.min(10, partyTop - ph - 8));
   ctx.fillStyle = 'rgba(12, 8, 16, 0.45)';
   ctx.fillRect(0, 0, w, ht);
-  const pw = Math.min(480, w - 24);
-  const ph = Math.min(compact ? 340 : 420, partyTop - 16);
-  const px = (w - pw) / 2;
-  const py = Math.max(8, (ht - ph) / 2);
   drawParchmentPanel(ctx, px, py, pw, ph);
   ctx.fillStyle = INK;
   ctx.font = 'bold 16px Cinzel, Georgia, serif';
   ctx.textAlign = 'center';
-  ctx.fillText('Portal Archway', w / 2, py + 32);
+  ctx.fillText('Portal Archway', w / 2, py + 28);
   ctx.font = '11px "Source Serif 4", Georgia, serif';
   ctx.fillStyle = INK_MUTED;
   const activeId = h.player.activeRegionId ?? DEFAULT_REGION_ID;
   const active = regionById(activeId);
   ctx.fillText(
-    `Region: ${active?.name ?? 'Sunlit Outskirts'} · ×${active?.rewardMultiplier.toFixed(2) ?? '1.00'} loot`,
+    truncateText(
+      ctx,
+      `Region: ${active?.name ?? 'Sunlit Outskirts'} · ×${active?.rewardMultiplier.toFixed(2) ?? '1.00'} loot`,
+      pw - 32,
+    ),
     w / 2,
-    py + 50,
+    py + 46,
   );
-  let ry = py + 64;
+  let ry = py + (landscapeCompact ? 58 : 64);
   ctx.fillStyle = INK;
   ctx.font = 'bold 11px Cinzel, Georgia, serif';
   ctx.fillText('Walled Regions', w / 2, ry);
-  ry += compact ? 10 : 14;
-  const rowH = compact ? 38 : 42;
-  const innerX = px + 16;
-  const innerW = pw - 32;
-  for (const region of EXPEDITION_REGIONS) {
-    const unlocked = canAccessRegion(h.player, region.id);
-    const selected = region.id === activeId;
-    const label = selected
-      ? `✓ ${region.name}`
-      : unlocked
-        ? region.name
-        : `🔒 ${region.name}`;
-    const sub = unlocked
-      ? `${region.rankTitle} · ×${region.rewardMultiplier.toFixed(2)}`
-      : `Needs ${region.requiredClass} (${region.rankTitle})`;
-    if (unlocked) {
+  ry += landscapeCompact ? 12 : 16;
+  const innerX = px + innerPad;
+  const innerW = pw - innerPad * 2;
+  if (landscapeCompact) {
+    const colW = (innerW - gridGap) / 2;
+    EXPEDITION_REGIONS.forEach((region, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const cx = innerX + col * (colW + gridGap);
+      const cy = ry + row * cellH;
+      const unlocked = canAccessRegion(h.player, region.id);
+      const selected = region.id === activeId;
+      const shortName = region.name.split(' ')[0] ?? region.name;
+      const label = selected ? `✓ ${shortName}` : unlocked ? shortName : `🔒 ${shortName}`;
+      const btnH = cellH - 14;
+      if (unlocked) {
+        drawClickableButton(
+          ctx,
+          cx,
+          cy,
+          colW,
+          btnH,
+          truncateText(ctx, label, colW - 12),
+          `region_select_${region.id}`,
+          selected ? 'bright' : 'gold',
+          regions,
+        );
+      } else {
+        drawDisabledButton(ctx, cx, cy, colW, btnH, truncateText(ctx, label, colW - 10));
+      }
+      ctx.font = '9px "Source Serif 4", Georgia, serif';
+      ctx.fillStyle = INK_MUTED;
+      ctx.textAlign = 'center';
+      const sub = unlocked
+        ? `×${region.rewardMultiplier.toFixed(2)}`
+        : regionLockLabel(region.requiredClass);
+      ctx.fillText(sub, cx + colW / 2, cy + btnH + 10);
+      ctx.fillStyle = INK;
+    });
+    ry += 2 * cellH + gridGap + 4;
+    const halfW = (innerW - gridGap) / 2;
+    drawClickableButton(ctx, innerX, ry, halfW, footerH, 'Enter Wilds', 'portal_travel_wilds', 'gold', regions);
+    if (opts.mallUnlocked) {
+      drawClickableButton(
+        ctx,
+        innerX + halfW + gridGap,
+        ry,
+        halfW,
+        footerH,
+        'Portal Mall',
+        'portal_travel_mall',
+        'dark',
+        regions,
+      );
+    } else {
+      drawDisabledButton(ctx, innerX + halfW + gridGap, ry, halfW, footerH, 'Mall locked');
+    }
+  } else {
+    const rowH = cellH;
+    for (const region of EXPEDITION_REGIONS) {
+      const unlocked = canAccessRegion(h.player, region.id);
+      const selected = region.id === activeId;
+      const label = selected ? `✓ ${region.name}` : unlocked ? region.name : `🔒 ${region.name}`;
+      const sub = unlocked
+        ? `${region.rankTitle} · ×${region.rewardMultiplier.toFixed(2)}`
+        : regionLockLabel(region.requiredClass);
+      if (unlocked) {
+        drawClickableButton(
+          ctx,
+          innerX,
+          ry,
+          innerW,
+          rowH - 10,
+          truncateText(ctx, label, innerW - 24),
+          `region_select_${region.id}`,
+          selected ? 'bright' : 'gold',
+          regions,
+        );
+      } else {
+        drawDisabledButton(ctx, innerX, ry, innerW, rowH - 10, truncateText(ctx, label, innerW - 20));
+      }
+      ctx.font = '9px "Source Serif 4", Georgia, serif';
+      ctx.fillStyle = INK_MUTED;
+      ctx.textAlign = 'center';
+      ctx.fillText(sub, w / 2, ry + rowH - 14);
+      ctx.fillStyle = INK;
+      ry += rowH;
+    }
+    ry += 6;
+    drawClickableButton(ctx, innerX, ry, innerW, footerH, 'Enter the Wilds', 'portal_travel_wilds', 'gold', regions);
+    ry += footerH + 6;
+    if (opts.mallUnlocked) {
       drawClickableButton(
         ctx,
         innerX,
         ry,
         innerW,
-        rowH - 6,
-        truncateText(ctx, label, innerW - 24),
-        `region_select_${region.id}`,
-        selected ? 'bright' : 'gold',
+        footerH - 4,
+        'Portal Mall (upscale hub)',
+        'portal_travel_mall',
+        'dark',
         regions,
       );
     } else {
-      drawDisabledButton(ctx, innerX, ry, innerW, rowH - 6, truncateText(ctx, label, innerW - 20));
+      drawDisabledButton(ctx, innerX, ry, innerW, footerH - 4, 'Portal Mall — need Apprentice rank');
     }
-    ctx.font = '9px "Source Serif 4", Georgia, serif';
-    ctx.fillStyle = INK_MUTED;
-    ctx.textAlign = 'center';
-    ctx.fillText(sub, w / 2, ry + rowH - 12);
-    ctx.textAlign = 'center';
-    ctx.font = 'bold 11px Cinzel, Georgia, serif';
-    ctx.fillStyle = INK;
-    ry += rowH;
   }
-  ry += 6;
-  drawClickableButton(ctx, innerX, ry, innerW, 44, 'Enter the Wilds', 'portal_travel_wilds', 'gold', regions);
-  ry += 50;
-  if (opts.mallUnlocked) {
-    drawClickableButton(ctx, innerX, ry, innerW, 40, 'Portal Mall (upscale hub)', 'portal_travel_mall', 'dark', regions);
-  } else {
-    drawDisabledButton(ctx, innerX, ry, innerW, 40, 'Portal Mall — need Apprentice rank');
-  }
-  drawClickableButton(ctx, px + pw - 108, py + 10, 96, 40, 'Close', 'overlay_close', 'dark', regions);
+  drawClickableButton(ctx, px + pw - 108, py + 8, 96, 38, 'Close', 'overlay_close', 'dark', regions);
 }
 
 export function drawInnkeeperOverlay(
@@ -1072,23 +1186,18 @@ export function drawInnkeeperOverlay(
   const w = h.width;
   const viewH = h.height;
   const partyTop = hubPartyBarTop(h, h.party.length + 1);
-  const compactModal = viewH <= 420;
+  const shortView = viewH < 520;
+  const tab = h.innkeeperTab ?? 'boba';
   regions.push({ id: 'menu_backdrop', x: 0, y: 0, w, h: viewH });
   ctx.fillStyle = 'rgba(12, 8, 16, 0.52)';
   ctx.fillRect(0, 0, w, viewH);
-  const pw = Math.min(compactModal ? w - 16 : 480, w - 24);
-  const btnH = compactModal ? 36 : 40;
-  const rowStep = compactModal ? 42 : 48;
-  const gridRows = compactModal ? 3 : 5;
-  const ph = Math.min(
-    12 + 44 + (compactModal ? 58 : 70) + 28 + (compactModal ? gridRows * rowStep : rowStep * 5) + 12,
-    partyTop - 12,
-  );
+  const pw = Math.min(shortView ? w - 16 : 480, w - 24);
+  const ph = Math.min(shortView ? Math.min(280, partyTop - 14) : Math.min(380, partyTop - 14), partyTop - 14);
   const px = (w - pw) / 2;
-  const py = Math.max(6, Math.min(12, partyTop - ph - 6));
+  const py = Math.max(6, partyTop - ph - 8);
   drawParchmentPanel(ctx, px, py, pw, ph);
   const closeW = 88;
-  const closeH = 40;
+  const closeH = shortView ? 36 : 40;
   const closeX = px + pw - closeW - 10;
   const titleLeft = px + 14;
   const titleMaxW = closeX - titleLeft - 8;
@@ -1096,86 +1205,132 @@ export function drawInnkeeperOverlay(
   ctx.font = 'bold 16px Cinzel, Georgia, serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText(truncateText(ctx, 'INNKEEPER COUNTER', titleMaxW), titleLeft, py + 30);
+  ctx.fillText(truncateText(ctx, 'INNKEEPER COUNTER', titleMaxW), titleLeft, py + 28);
   drawClickableButton(ctx, closeX, py + 8, closeW, closeH, 'Close', 'overlay_close', 'dark', regions);
-  ctx.font = '12px "Source Serif 4", Georgia, serif';
-  ctx.fillStyle = INK_MUTED;
-  ctx.textAlign = 'center';
-  const lines = rumorLine.match(/.{1,50}(\s|$)/g) ?? [rumorLine];
-  lines.slice(0, compactModal ? 2 : 3).forEach((ln, i) =>
-    ctx.fillText(ln.trim(), px + pw / 2, py + 58 + i * 17),
+
+  const semiIds = h.player.mutationIds.filter(
+    (id) => h.player.mutationBindings?.[id] === 'semi' || h.player.mutationBindings?.[id] === 'locked',
   );
-  let by = py + (compactModal ? 108 : 122);
-  ctx.fillStyle = INK;
-  ctx.font = 'bold 11px Cinzel, Georgia, serif';
-  ctx.fillText('Boba Buff (next expedition)', px + pw / 2, by);
-  by += compactModal ? 12 : 14;
-  const passLabel =
-    h.width < 520
-      ? `Mall Pass (${PORTAL_MALL_PASS_COST}g)`
-      : `Portal Mall Pass (${PORTAL_MALL_PASS_COST}g)`;
+  const semiActive = semiIds.filter((id) => h.player.mutationBindings?.[id] === 'semi').length;
+  const tabY = py + (shortView ? 44 : 50);
+  const tabH = shortView ? 34 : 38;
+  const tabGap = 8;
+  const tabW = (pw - 32 - tabGap) / 2;
+  const tabX = px + 16;
+  drawClickableButton(
+    ctx,
+    tabX,
+    tabY,
+    tabW,
+    tabH,
+    'Boba & Pass',
+    'innkeeper_tab_boba',
+    tab === 'boba' ? 'bright' : 'dark',
+    regions,
+  );
+  const healerLabel = semiActive > 0 ? `Mutation Healer (${semiActive})` : 'Mutation Healer';
+  drawClickableButton(
+    ctx,
+    tabX + tabW + tabGap,
+    tabY,
+    tabW,
+    tabH,
+    truncateText(ctx, healerLabel, tabW - 10),
+    'innkeeper_tab_healer',
+    tab === 'healer' ? 'bright' : 'dark',
+    regions,
+  );
+
+  const contentTop = tabY + tabH + 10;
+  const contentBottom = py + ph - 12;
+  const btnH = shortView ? 34 : 38;
+  const rowStep = shortView ? 38 : 44;
   const innerX = px + 16;
   const innerW = pw - 32;
   const colGap = 8;
   const colW = (innerW - colGap) / 2;
-  if (compactModal) {
-    const labels: { text: string; id: string; style: 'gold' | 'dark' }[] = [
-      { text: 'Taro Shield +25 HP', id: 'boba_taro', style: 'gold' },
-      { text: 'Matcha Flow +Mana', id: 'boba_matcha', style: 'dark' },
-      { text: 'Mango Dash +Speed', id: 'boba_mango', style: 'dark' },
-      { text: 'Next rumor', id: 'innkeeper_rumor', style: 'dark' },
-    ];
-    for (let i = 0; i < labels.length; i++) {
-      const col = i % 2;
-      const row = Math.floor(i / 2);
-      const btn = labels[i]!;
-      drawClickableButton(
-        ctx,
-        innerX + col * (colW + colGap),
-        by + row * rowStep,
-        colW,
-        btnH,
-        btn.text,
-        btn.id,
-        btn.style,
-        regions,
-      );
-    }
-    drawClickableButton(ctx, innerX, by + 2 * rowStep, innerW, btnH, passLabel, 'buy_mall_pass', 'gold', regions);
-  } else {
-    drawClickableButton(ctx, innerX, by, innerW, btnH, 'Taro Shield +25 HP', 'boba_taro', 'gold', regions);
-    by += rowStep;
-    drawClickableButton(ctx, innerX, by, innerW, btnH, 'Matcha Flow +Mana Regen', 'boba_matcha', 'dark', regions);
-    by += rowStep;
-    drawClickableButton(ctx, innerX, by, innerW, btnH, 'Mango Dash +Move Speed', 'boba_mango', 'dark', regions);
-    by += rowStep;
-    drawClickableButton(ctx, innerX, by, innerW, btnH, 'Next rumor', 'innkeeper_rumor', 'dark', regions);
-    by += rowStep;
-    drawClickableButton(ctx, innerX, by, innerW, btnH, passLabel, 'buy_mall_pass', 'gold', regions);
-    by += rowStep;
-  }
-  const semiIds = h.player.mutationIds.filter((id) => h.player.mutationBindings?.[id] === 'semi' || h.player.mutationBindings?.[id] === 'locked');
-  if (semiIds.length > 0 && !compactModal) {
+  let by = contentTop;
+
+  if (tab === 'boba') {
+    ctx.font = '11px "Source Serif 4", Georgia, serif';
+    ctx.fillStyle = INK_MUTED;
+    ctx.textAlign = 'center';
+    const rumorMaxW = innerW;
+    const rumorLines = wrapHudLines(ctx, rumorLine, rumorMaxW, shortView ? 2 : 3);
+    rumorLines.forEach((ln, i) => ctx.fillText(ln, px + pw / 2, by + 14 + i * 15));
+    by += rumorLines.length * 15 + (shortView ? 10 : 14);
     ctx.fillStyle = INK;
     ctx.font = 'bold 11px Cinzel, Georgia, serif';
+    ctx.fillText('Boba Buff (next expedition)', px + pw / 2, by);
+    by += shortView ? 12 : 14;
+    const passLabel =
+      h.width < 520 ? `Mall Pass (${PORTAL_MALL_PASS_COST}g)` : `Portal Mall Pass (${PORTAL_MALL_PASS_COST}g)`;
+    if (shortView) {
+      const labels: { text: string; id: string; style: 'gold' | 'dark' }[] = [
+        { text: 'Taro +25 HP', id: 'boba_taro', style: 'gold' },
+        { text: 'Matcha +Mana', id: 'boba_matcha', style: 'dark' },
+        { text: 'Mango +Speed', id: 'boba_mango', style: 'dark' },
+        { text: 'Next rumor', id: 'innkeeper_rumor', style: 'dark' },
+      ];
+      for (let i = 0; i < labels.length; i++) {
+        const col = i % 2;
+        const row = Math.floor(i / 2);
+        const btn = labels[i]!;
+        const y = by + row * rowStep;
+        if (y + btnH > contentBottom) break;
+        drawClickableButton(
+          ctx,
+          innerX + col * (colW + colGap),
+          y,
+          colW,
+          btnH,
+          btn.text,
+          btn.id,
+          btn.style,
+          regions,
+        );
+      }
+      const passY = by + 2 * rowStep;
+      if (passY + btnH <= contentBottom) {
+        drawClickableButton(ctx, innerX, passY, innerW, btnH, passLabel, 'buy_mall_pass', 'gold', regions);
+      }
+    } else {
+      const bobaRows = [
+        { text: 'Taro Shield +25 HP', id: 'boba_taro', style: 'gold' as const },
+        { text: 'Matcha Flow +Mana Regen', id: 'boba_matcha', style: 'dark' as const },
+        { text: 'Mango Dash +Move Speed', id: 'boba_mango', style: 'dark' as const },
+        { text: 'Next rumor', id: 'innkeeper_rumor', style: 'dark' as const },
+        { text: passLabel, id: 'buy_mall_pass', style: 'gold' as const },
+      ];
+      for (const row of bobaRows) {
+        if (by + btnH > contentBottom) break;
+        drawClickableButton(ctx, innerX, by, innerW, btnH, row.text, row.id, row.style, regions);
+        by += rowStep;
+      }
+    }
+  } else {
+    ctx.fillStyle = INK_MUTED;
+    ctx.font = '11px "Source Serif 4", Georgia, serif';
     ctx.textAlign = 'center';
-    ctx.fillText('Mutation Healer', px + pw / 2, by + 8);
-    by += 20;
-    for (const mid of semiIds.slice(0, 3)) {
+    if (!semiIds.length) {
+      ctx.fillText('No semi-permanent mutations yet.', px + pw / 2, by + 20);
+      ctx.fillText('Try Mall chaos gear or Wilds shrines.', px + pw / 2, by + 38);
+    }
+    for (const mid of semiIds.slice(0, shortView ? 2 : 3)) {
       const m = MUTATIONS[mid];
       const locked = h.player.mutationBindings?.[mid] === 'locked';
       const line = m ? `${m.name}${locked ? ' (Locked)' : ''}` : mid;
       ctx.font = '10px "Source Serif 4", Georgia, serif';
-      ctx.fillStyle = INK_MUTED;
-      ctx.fillText(truncateText(ctx, line, innerW), px + pw / 2, by);
-      by += 14;
-      if (!locked) {
+      ctx.fillStyle = INK;
+      ctx.fillText(truncateText(ctx, line, innerW), px + pw / 2, by + 12);
+      by += 22;
+      if (!locked && by + btnH <= contentBottom) {
         drawClickableButton(
           ctx,
           innerX,
           by,
           colW,
-          btnH - 4,
+          btnH,
           `Cleanse (${MUTATION_CLEANSE_FEE}g)`,
           `mutation_cleanse_${mid}`,
           'dark',
@@ -1186,14 +1341,17 @@ export function drawInnkeeperOverlay(
           innerX + colW + colGap,
           by,
           colW,
-          btnH - 4,
+          btnH,
           `Lock In (${MUTATION_LOCK_IN_FEE}g)`,
           `mutation_lock_${mid}`,
           'gold',
           regions,
         );
+        by += btnH + 8;
+      } else if (locked) {
+        by += 4;
       }
-      by += btnH + 4;
+      if (by > contentBottom - btnH) break;
     }
   }
 }
@@ -1225,27 +1383,34 @@ export function drawCodexOverlay(
   ctx.fillStyle = INK_MUTED;
   ctx.fillText(`${unlocked.length} entries unlocked`, px + 14, py + 46);
   let ey = py + 58;
-  const entryH = compact ? 72 : 86;
+  const bodyFont = compact ? '10px "Source Serif 4", Georgia, serif' : '11px "Source Serif 4", Georgia, serif';
+  const lineH = compact ? 13 : 14;
+  const scrollBottom = py + ph - 10;
   if (!unlocked.length) {
     ctx.textAlign = 'center';
     ctx.fillText('Hear Innkeeper rumors or inspect world relics.', px + pw / 2, ey + 24);
     return;
   }
-  for (const id of unlocked.slice(0, compact ? 4 : 6)) {
+  for (const id of unlocked) {
     const entry = CODEX_ENTRIES[id];
     if (!entry) continue;
+    ctx.font = bodyFont;
+    const bodyLines = wrapHudLines(ctx, entry.body, pw - 44, 24);
+    const cardH = 26 + bodyLines.length * lineH + 14;
+    if (ey + cardH > scrollBottom) break;
+    ctx.fillStyle = 'rgba(248, 237, 212, 0.55)';
+    roundRectPath(ctx, px + 12, ey, pw - 24, cardH, 5);
+    ctx.fill();
     ctx.strokeStyle = 'rgba(200, 155, 60, 0.45)';
-    ctx.strokeRect(px + 12, ey, pw - 24, entryH - 8);
+    ctx.stroke();
     ctx.fillStyle = INK;
     ctx.font = 'bold 12px Cinzel, Georgia, serif';
     ctx.textAlign = 'left';
     ctx.fillText(truncateText(ctx, entry.title, pw - 40), px + 20, ey + 18);
-    ctx.font = compact ? '10px "Source Serif 4", Georgia, serif' : '11px "Source Serif 4", Georgia, serif';
+    ctx.font = bodyFont;
     ctx.fillStyle = INK_MUTED;
-    const lines = wrapHudLines(ctx, entry.body, pw - 44, compact ? 2 : 3);
-    lines.forEach((ln, i) => ctx.fillText(ln, px + 20, ey + 36 + i * 14));
-    ey += entryH;
-    if (ey > py + ph - 12) break;
+    bodyLines.forEach((ln, i) => ctx.fillText(ln, px + 20, ey + 34 + i * lineH));
+    ey += cardH + 8;
   }
 }
 
@@ -1383,11 +1548,7 @@ export function drawInnPartyButton(
   h: { width: number; height: number },
   regions: UiRegion[],
 ): void {
-  const pad = h.width < 520 ? 8 : 12;
-  const btnW = Math.max(108, Math.min(148, h.width * 0.34));
-  const btnH = 44;
-  const x = pad;
-  const y = pad + 86;
+  const { x, y, w: btnW, h: btnH } = hubPartyButtonRect(h);
   drawWoodGoldFrame(ctx, x, y, btnW, btnH);
   drawParchmentInset(ctx, x, y, btnW, btnH);
   ctx.fillStyle = INK;

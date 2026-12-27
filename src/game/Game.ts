@@ -326,6 +326,7 @@ export class Game {
   wildsFocusKey: string | null = null;
   codexToastTimer = 0;
   codexToastText = '';
+  innkeeperTab: 'boba' | 'healer' = 'boba';
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -862,6 +863,14 @@ export class Game {
         }
         this.hint = `Expedition region set: ${regionById(regionId)?.name ?? regionId}`;
       }
+      return;
+    }
+    if (id === 'innkeeper_tab_boba') {
+      this.innkeeperTab = 'boba';
+      return;
+    }
+    if (id === 'innkeeper_tab_healer') {
+      this.innkeeperTab = 'healer';
       return;
     }
     if (id.startsWith('mutation_cleanse_')) {
@@ -1635,6 +1644,7 @@ export class Game {
         this.hint = 'Hearth rest — party HP & MP restored';
         break;
       case 'bar':
+        this.innkeeperTab = 'boba';
         this.overlay = 'innkeeper';
         break;
       case 'dance':
@@ -2241,6 +2251,7 @@ export class Game {
       wildsPartyChrome: this.scene === 'wilds',
       healingPotions: this.player.healingPotions ?? 0,
       bobaBuff: this.player.bobaBuff ?? null,
+      innkeeperTab: this.innkeeperTab,
       healCooldown:
         this.entities.find(
           (e) => e.id === (this.getPartyCharacters()[this.activePartyIndex]?.id ?? 'player'),
