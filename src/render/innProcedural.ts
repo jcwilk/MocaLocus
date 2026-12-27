@@ -81,6 +81,16 @@ export function drawProceduralInnHub(
   drawCenterHearth(ctx, layout, t);
   drawSouthArenaStalls(ctx, layout, t);
   drawTavernTables(ctx, layout, t);
+  drawWarBannerPlaque(ctx, layout);
+}
+
+function drawWarBannerPlaque(ctx: CanvasRenderingContext2D, layout: PaintedLayout): void {
+  const x = 13.2;
+  const y = 9.55;
+  hubContactShadowScreen(ctx, layout, x, y + 0.15, 0.55, 0.12, 0.22);
+  fillWorldRect(ctx, layout, x - 0.42, y - 0.35, 0.84, 0.55, '#8a3038');
+  fillWorldRect(ctx, layout, x - 0.35, y - 0.28, 0.7, 0.38, '#c89b3c');
+  fillWorldRect(ctx, layout, x - 0.05, y - 0.55, 0.1, 0.22, TIMBER_DARK);
 }
 
 /** Tall sunlit north wall behind the portal — visible in default spawn framing (DR-170). */
@@ -312,11 +322,32 @@ function drawWestBobaBar(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t
   const by = 10.2;
   hubContactShadowScreen(ctx, layout, bx + 1.5, by + 0.5, 2.2, 0.45, 0.3);
 
+  fillWorldRect(ctx, layout, bx - 0.35, by - 1.15, 3.6, 0.42, '#f4e8ce');
+  ctx.fillStyle = '#2c1d14';
+  const sign = worldToPainted({ x: bx + 1.4, y: by - 0.95 }, layout);
+  ctx.font = `${Math.max(8, layout.pixelsPerUnit * 0.1)}px Cinzel, Georgia, serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText('BOBA BAR', sign.x, sign.y);
+
   drawScreenIsoBox(ctx, layout, bx, by, 2.8, 1.1, 0.55, {
     top: '#c49a6c',
     left: '#8b5a3c',
     right: '#6b4428',
   });
+  fillWorldRect(ctx, layout, bx - 0.05, by - 0.05, 2.9, 0.07, '#2c1d14');
+  fillWorldRect(ctx, layout, bx - 0.05, by - 0.05, 0.07, 1.15, '#2c1d14');
+  for (let j = 0; j < 4; j++) {
+    const jar = 0.35 + Math.sin(t * 4 + j) * 0.08;
+    fillWorldRect(
+      ctx,
+      layout,
+      bx + 0.55 + j * 0.5,
+      by - 0.48,
+      0.22,
+      0.38,
+      `hsla(${120 + j * 40}, 70%, ${55 + jar * 15}%, 0.95)`,
+    );
+  }
   drawScreenIsoBox(ctx, layout, bx + 2.4, by + 0.15, 1.4, 0.85, 0.48, {
     top: '#d4aa78',
     left: '#9a6a48',
@@ -436,7 +467,7 @@ function drawCenterHearth(ctx: CanvasRenderingContext2D, layout: PaintedLayout, 
   );
 }
 
-function drawSouthArenaStalls(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
+function drawSouthArenaStalls(ctx: CanvasRenderingContext2D, layout: PaintedLayout, _t: number): void {
   const arena = INN_INTERACTABLES.find((z) => z.zone === 'arena');
   const ax = arena?.pos.x ?? 12;
   const ay = arena?.pos.y ?? 15.9;
@@ -456,26 +487,34 @@ function drawSouthArenaStalls(ctx: CanvasRenderingContext2D, layout: PaintedLayo
     { x: 22, y: 15.35, w: 2.4 },
     { x: 28.6, y: 15.5, w: 2.6 },
   ];
-  for (const s of stalls) {
+  const canopyColors = ['#c85a78', '#5a9a78', '#c89b3c'];
+  stalls.forEach((s, si) => {
     hubContactShadowScreen(ctx, layout, s.x, s.y + 0.35, s.w * 0.45, 0.2, 0.22);
+    for (const post of [-s.w / 2 + 0.2, s.w / 2 - 0.2]) {
+      drawScreenIsoBox(ctx, layout, s.x + post, s.y - 0.15, 0.14, 0.14, 0.72, {
+        top: TIMBER,
+        left: TIMBER_DARK,
+        right: '#4a3020',
+      });
+    }
+    fillWorldRect(ctx, layout, s.x - s.w / 2 + 0.1, s.y - 0.92, s.w - 0.2, 0.55, canopyColors[si % 3]!);
+    fillWorldRect(ctx, layout, s.x - s.w / 2 + 0.18, s.y - 0.86, s.w - 0.36, 0.08, '#f4e8ce');
     drawScreenIsoBox(ctx, layout, s.x, s.y, s.w, 0.75, 0.62, {
       top: '#d4a878',
-      left: '#a07850',
-      right: '#806040',
+      left: '#9a6a48',
+      right: '#7a5238',
     });
-    fillWorldRect(
-      ctx,
-      layout,
-      s.x - s.w / 2 + 0.15,
-      s.y - 0.55,
-      s.w - 0.3,
-      0.12,
-      `rgba(255, 220, 170, ${0.3 + Math.sin(t * 4 + s.x) * 0.08})`,
-    );
+    fillWorldRect(ctx, layout, s.x - s.w / 2 + 0.12, s.y + 0.62, s.w - 0.24, 0.1, TIMBER_DARK);
     if (s.x < 17) {
-      fillWorldRect(ctx, layout, s.x - 0.35, s.y - 0.85, 0.7, 0.55, '#f4e8ce');
+      fillWorldRect(ctx, layout, s.x - 0.4, s.y - 0.35, 0.8, 0.45, '#f4e8ce');
+      ctx.fillStyle = '#5a3d28';
+      const ppu = layout.pixelsPerUnit;
+      const note = worldToPainted({ x: s.x, y: s.y - 0.12 }, layout);
+      ctx.font = `${Math.max(8, ppu * 0.09)}px Cinzel, Georgia, serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText('QUESTS', note.x, note.y);
     }
-  }
+  });
 }
 
 function drawTavernTables(ctx: CanvasRenderingContext2D, layout: PaintedLayout, t: number): void {
@@ -504,6 +543,8 @@ function drawTavernTables(ctx: CanvasRenderingContext2D, layout: PaintedLayout, 
       left: '#9a6a48',
       right: '#7a5238',
     });
+    fillWorldRect(ctx, layout, s.x - 0.54, s.y - 0.36, 1.08, 0.06, '#2c1d14');
+    fillWorldRect(ctx, layout, s.x - 0.54, s.y - 0.36, 0.06, 0.74, '#2c1d14');
     const mug = worldToPainted({ x: s.x - 0.18, y: s.y - 0.28 }, layout);
     ctx.fillStyle = '#f4a8c8';
     ctx.beginPath();

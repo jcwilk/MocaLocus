@@ -56,6 +56,22 @@ function testSequentialRunNumbers(): void {
   assert.equal(runNumber, 4);
 }
 
+function testGhostKeepsSemiPermanentMutations(): void {
+  const player = {
+    xp: 100,
+    mutationIds: ['fire_touched', 'storm_sight'],
+    mutationBindings: { storm_sight: 'semi' as const },
+  } as Character;
+  const loss = ghostDimensionLoss(5, player.mutationIds, ['fire_touched'], player.mutationBindings);
+  assert.deepEqual(loss.chaosMutationsLost, []);
+  const after = applyGhostResurrectionMutations(
+    player.mutationIds,
+    ['fire_touched'],
+    player.mutationBindings,
+  );
+  assert.deepEqual(after, ['fire_touched', 'storm_sight']);
+}
+
 function testGhostKeepsXpClearsLoot(): void {
   const player = {
     xp: 120,
@@ -87,6 +103,7 @@ function testPartyWipe(): void {
 testSeededLayoutsDiffer();
 testObjectiveRotation();
 testSequentialRunNumbers();
+testGhostKeepsSemiPermanentMutations();
 testGhostKeepsXpClearsLoot();
 testReturnBanking();
 testPartyWipe();

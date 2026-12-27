@@ -74,6 +74,9 @@ export function createPlayer(
     healingPotions: 5,
     bobaBuff: null,
     portalMallPass: false,
+    mutationBindings: {},
+    codexUnlocked: [],
+    activeRegionId: 'sunlit_outskirts',
   };
 }
 

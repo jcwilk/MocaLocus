@@ -57,19 +57,77 @@ export function drawWildsAmbience(
   w: number,
   h: number,
   t: number,
+  opts?: { hue?: number; strength?: number },
 ): void {
+  const hue = opts?.hue ?? 145;
+  const strength = opts?.strength ?? 0.22;
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
   for (let i = 0; i < 18; i++) {
     const px = ((i * 97 + t * 12) % (w + 40)) - 20;
     const py = 80 + (i * 41) % (h - 160);
-    const pulse = 0.25 + Math.sin(t * 2 + i) * 0.15;
+    const pulse = strength * (0.85 + Math.sin(t * 2 + i) * 0.15);
     const g = ctx.createRadialGradient(px, py, 0, px, py, 22);
-    g.addColorStop(0, `rgba(120,255,220,${pulse})`);
-    g.addColorStop(1, 'rgba(80,40,180,0)');
+    g.addColorStop(0, `hsla(${hue}, 75%, 68%, ${pulse})`);
+    g.addColorStop(1, `hsla(${hue + 40}, 60%, 40%, 0)`);
     ctx.fillStyle = g;
     ctx.fillRect(px - 24, py - 24, 48, 48);
   }
+  const wash = ctx.createLinearGradient(0, 0, w, h);
+  wash.addColorStop(0, `hsla(${hue}, 45%, 48%, ${strength * 0.35})`);
+  wash.addColorStop(1, `hsla(${hue + 25}, 40%, 30%, ${strength * 0.2})`);
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.fillStyle = wash;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+}
+
+export function drawLoreMonolith(
+  ctx: CanvasRenderingContext2D,
+  pos: Vec2,
+  layout: import('./sceneSpace.ts').PaintedLayout,
+  t: number,
+): void {
+  const p = worldToPainted(pos, layout);
+  const ppu = layout.pixelsPerUnit;
+  ctx.save();
+  const sh = 0.35 + Math.sin(t * 2.5) * 0.08;
+  ctx.fillStyle = `rgba(40, 32, 48, ${0.85})`;
+  ctx.fillRect(p.x - 0.22 * ppu, p.y - 0.95 * ppu, 0.44 * ppu, 1.1 * ppu);
+  ctx.fillStyle = `rgba(120, 90, 160, ${sh})`;
+  ctx.font = '9px Cinzel, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('☽', p.x, p.y - 0.35 * ppu);
+  ctx.strokeStyle = 'rgba(200, 170, 255, 0.55)';
+  ctx.strokeRect(p.x - 0.22 * ppu, p.y - 0.95 * ppu, 0.44 * ppu, 1.1 * ppu);
+  ctx.restore();
+}
+
+export function drawChaosShrineProp(
+  ctx: CanvasRenderingContext2D,
+  pos: Vec2,
+  layout: import('./sceneSpace.ts').PaintedLayout,
+  t: number,
+): void {
+  const p = worldToPainted(pos, layout);
+  const ppu = layout.pixelsPerUnit;
+  const flick = 0.55 + Math.sin(t * 8) * 0.25;
+  const g = ctx.createRadialGradient(p.x, p.y - 0.2 * ppu, 2, p.x, p.y - 0.35 * ppu, 0.5 * ppu);
+  g.addColorStop(0, `rgba(255, 120, 220, ${flick})`);
+  g.addColorStop(1, 'rgba(80, 20, 120, 0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y - 0.35 * ppu, 0.45 * ppu, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#4a3060';
+  ctx.fillRect(p.x - 0.28 * ppu, p.y - 0.55 * ppu, 0.56 * ppu, 0.35 * ppu);
+  ctx.fillStyle = '#6a4080';
+  ctx.beginPath();
+  ctx.moveTo(p.x, p.y - 0.75 * ppu);
+  ctx.lineTo(p.x + 0.32 * ppu, p.y - 0.15 * ppu);
+  ctx.lineTo(p.x - 0.32 * ppu, p.y - 0.15 * ppu);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 }
 

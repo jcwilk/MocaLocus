@@ -16,6 +16,10 @@ export const INN_PROP_LORE: Record<string, string[]> = {
   hearth_log: [
     'The logs are enchanted — they only burn when the Inn is peaceful.',
   ],
+  relic_war_banner: [
+    'Cracked enamel lists three sieges — the fourth line reads “refill boba”.',
+    'You trace guild sigils worn smooth by nervous thumbs.',
+  ],
 };
 
 export const INNKEEPER_RUMORS: string[] = [
