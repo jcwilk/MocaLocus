@@ -15,6 +15,9 @@ import {
   xpEarnedSinceRunStart,
 } from '../src/game/runLoop.ts';
 import type { Character } from '../src/game/types.ts';
+import { EXPEDITION_REGIONS } from '../src/game/regions.ts';
+import { characterToEntity, enemiesInMeleeRange, meleeAttack, spawnEnemy } from '../src/game/combat.ts';
+import { createPlayer } from '../src/game/character.ts';
 
 function testSeededLayoutsDiffer(): void {
   const a = generateWildsMap(42, 1);
@@ -100,6 +103,26 @@ function testPartyWipe(): void {
   assert.equal(partyWiped([0, 5]), false);
 }
 
+function testMeleeHitsAdjacentEnemyEvenWhenAimFar(): void {
+  const p = createPlayer('QA', 'rainbow_goblin', 0, {});
+  const hero = characterToEntity(p, { x: 10, y: 10 });
+  const foe = spawnEnemy('foe', 'Sprite', { x: 11.1, y: 10 }, false);
+  const ents = [hero, foe];
+  const startHp = foe.hp;
+  const farAim = { x: 40, y: 8 };
+  const dmg = meleeAttack(ents, hero, p, farAim);
+  assert.ok(dmg > 0, 'melee should deal damage');
+  assert.ok(foe.hp < startHp, 'enemy HP should drop');
+  assert.equal(enemiesInMeleeRange(ents, hero.pos).length, 1);
+}
+
+function testSixWalledRegions(): void {
+  assert.equal(EXPEDITION_REGIONS.length, 6);
+  const ids = EXPEDITION_REGIONS.map((r) => r.id);
+  assert.ok(ids.includes('sapphire_paragon'));
+  assert.ok(ids.includes('sovereign_tide'));
+}
+
 testSeededLayoutsDiffer();
 testObjectiveRotation();
 testSequentialRunNumbers();
@@ -107,5 +130,7 @@ testGhostKeepsSemiPermanentMutations();
 testGhostKeepsXpClearsLoot();
 testReturnBanking();
 testPartyWipe();
+testMeleeHitsAdjacentEnemyEvenWhenAimFar();
+testSixWalledRegions();
 
 console.log('run-loop unit tests passed');

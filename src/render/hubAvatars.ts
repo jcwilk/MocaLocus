@@ -171,3 +171,78 @@ export function drawHubCharacterWorld(
   ctx.filter = 'none';
   ctx.restore();
 }
+
+/** Screen-space speech bubble above a painted anchor (DR-168). */
+export function drawHubSpeechBubbleScreen(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  text: string,
+  maxWidth: number,
+  viewW: number,
+  _viewH: number,
+  safeBottomY: number,
+): void {
+  ctx.font = '11px "Source Serif 4", Georgia, serif';
+  const words = text.split(/\s+/);
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width > maxWidth && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = test;
+    }
+  }
+  if (line) lines.push(line);
+  const lineH = 14;
+  const padX = 10;
+  const padY = 8;
+  const w = Math.min(maxWidth, Math.max(...lines.map((l) => ctx.measureText(l).width), 40) + padX * 2);
+  const h = lines.length * lineH + padY * 2;
+  const edge = 8;
+  let x = sx - w / 2;
+  let y = sy - h - 12;
+  x = Math.max(edge, Math.min(x, viewW - w - edge));
+  y = Math.max(edge, Math.min(y, safeBottomY - h - edge));
+  const tailX = Math.max(x + 10, Math.min(sx, x + w - 10));
+  ctx.fillStyle = 'rgba(248, 237, 212, 0.96)';
+  ctx.strokeStyle = '#c89b3c';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 6);
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(tailX - 6, y + h);
+  ctx.lineTo(tailX, y + h + 8);
+  ctx.lineTo(tailX + 6, y + h);
+  ctx.fill();
+  ctx.fillStyle = '#2c1d14';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  const textCx = x + w / 2;
+  lines.forEach((l, i) => ctx.fillText(l, textCx, y + padY + i * lineH));
+}
+
+export function drawMascotSparkleBurstScreen(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  t: number,
+  alpha: number,
+): void {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  for (let i = 0; i < 8; i++) {
+    const a = t * 5 + i * 0.78;
+    const r = 14 + Math.sin(a * 1.4) * 6;
+    ctx.fillStyle = i % 2 === 0 ? '#ffd87a' : '#ff9ebb';
+    ctx.beginPath();
+    ctx.arc(sx + Math.cos(a) * r, sy + Math.sin(a) * r * 0.65 - 8, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}

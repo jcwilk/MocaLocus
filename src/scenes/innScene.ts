@@ -188,6 +188,30 @@ export const INN_PROPS: InnProp[] = [
     label: 'War-Banner Plaque',
     kind: 'relic',
   },
+  {
+    id: 'prop_notice_board',
+    pos: { x: 14.9, y: 15.3 },
+    standPoint: { x: 14.2, y: 16.2 },
+    radius: 1.2,
+    label: 'Notice Board',
+    kind: 'clutter',
+  },
+  {
+    id: 'prop_travel_packs',
+    pos: { x: 20.8, y: 7.2 },
+    standPoint: { x: 20.5, y: 8.05 },
+    radius: 1.15,
+    label: 'Stacked Travel Packs',
+    kind: 'clutter',
+  },
+  {
+    id: 'prop_spice_shelf',
+    pos: { x: 10.8, y: 9.2 },
+    standPoint: { x: 11.5, y: 9.85 },
+    radius: 1.1,
+    label: 'Spice & Boba Shelf',
+    kind: 'clutter',
+  },
 ];
 
 export const INN_NPC_HOME: { id: string; pos: Vec2 }[] = [
