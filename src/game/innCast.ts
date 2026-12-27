@@ -131,6 +131,11 @@ export function generateInnCast(seed: number, count = 9): InnAdventurer[] {
   const rng = mulberry32(seed ^ 0x1aac057);
   const behaviors: InnAdventurerBehavior[] = ['stroll', 'relax', 'dance', 'chat'];
   const used = new Set<string>();
+  const speciesOrder = [...SPECIES_POOL];
+  for (let i = speciesOrder.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [speciesOrder[i], speciesOrder[j]] = [speciesOrder[j]!, speciesOrder[i]!];
+  }
   const out: InnAdventurer[] = [];
   for (let i = 0; i < count; i++) {
     let name = ADVENTURER_NAMES[Math.floor(rng() * ADVENTURER_NAMES.length)]!;
@@ -139,7 +144,7 @@ export function generateInnCast(seed: number, count = 9): InnAdventurer[] {
       name = `${name} II`;
     }
     used.add(name);
-    const species = SPECIES_POOL[Math.floor(rng() * SPECIES_POOL.length)]!;
+    const species = speciesOrder[i % speciesOrder.length]!;
     const behavior = behaviors[Math.floor(rng() * behaviors.length)]!;
     out.push({
       id: `cast_${i}`,
@@ -147,7 +152,7 @@ export function generateInnCast(seed: number, count = 9): InnAdventurer[] {
       species,
       behavior,
       waypointBias: Math.floor(rng() * 5),
-      palette: Math.floor(rng() * 6),
+      palette: (i + Math.floor(rng() * 3)) % 6,
     });
   }
   return out;

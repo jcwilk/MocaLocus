@@ -16,7 +16,14 @@ import {
 } from '../src/game/runLoop.ts';
 import type { Character } from '../src/game/types.ts';
 import { EXPEDITION_REGIONS } from '../src/game/regions.ts';
-import { characterToEntity, enemiesInMeleeRange, meleeAttack, spawnEnemy } from '../src/game/combat.ts';
+import {
+  characterToEntity,
+  enemiesInMeleeRange,
+  findEnemyAtPointer,
+  meleeAttack,
+  spawnEnemy,
+} from '../src/game/combat.ts';
+import { wildsLayoutForViewport, worldToPainted } from '../src/render/sceneSpace.ts';
 import { createPlayer } from '../src/game/character.ts';
 
 function testSeededLayoutsDiffer(): void {
@@ -116,6 +123,22 @@ function testMeleeHitsAdjacentEnemyEvenWhenAimFar(): void {
   assert.equal(enemiesInMeleeRange(ents, hero.pos).length, 1);
 }
 
+function testDirectEnemyTapHitsTorsoRadius(): void {
+  const p = createPlayer('QA', 'rainbow_goblin', 0, {});
+  const hero = characterToEntity(p, { x: 10, y: 10 });
+  const foe = spawnEnemy('foe_tap', 'Sprite', { x: 11.05, y: 10.15 }, false);
+  const ents = [hero, foe];
+  const layout = wildsLayoutForViewport(412, 915);
+  const foot = worldToPainted(foe.pos, layout);
+  const hit = findEnemyAtPointer(ents, layout, foot.x, foot.y - 36, true);
+  assert.equal(hit?.id, foe.id, 'touch tap near torso should select exact enemy');
+  const startHp = foe.hp;
+  if (hit) {
+    meleeAttack(ents, hero, p, hit.pos);
+  }
+  assert.ok(foe.hp < startHp, 'tapped enemy should take melee damage');
+}
+
 function testSixWalledRegions(): void {
   assert.equal(EXPEDITION_REGIONS.length, 6);
   const ids = EXPEDITION_REGIONS.map((r) => r.id);
@@ -131,6 +154,7 @@ testGhostKeepsXpClearsLoot();
 testReturnBanking();
 testPartyWipe();
 testMeleeHitsAdjacentEnemyEvenWhenAimFar();
+testDirectEnemyTapHitsTorsoRadius();
 testSixWalledRegions();
 
 console.log('run-loop unit tests passed');

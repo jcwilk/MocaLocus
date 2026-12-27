@@ -64,6 +64,8 @@ export interface Gem {
   value: number;
 }
 
+export type WeaponKind = 'swing' | 'thrust' | 'staff' | 'bow' | 'blade';
+
 export interface MagicItem {
   id: string;
   name: string;
@@ -71,7 +73,13 @@ export interface MagicItem {
   partSlots: (ItemPart | null)[];
   gemSlots: (Gem | null)[];
   baseDamage: number;
-  weaponKind: 'swing' | 'thrust' | 'staff';
+  weaponKind: WeaponKind;
+  /** Melee reach bonus in world units (DR-05). */
+  reach?: number;
+  /** 0–1 chaos skill & loot bias. */
+  chaosAffinity?: number;
+  /** Attack cooldown multiplier (<1 = faster). */
+  attackSpeed?: number;
 }
 
 export interface Character {
@@ -139,6 +147,7 @@ export interface GameSnapshot {
   quests: Quest[];
   inventoryParts: ItemPart[];
   inventoryGems: Gem[];
+  inventoryWeapons?: MagicItem[];
   runLoot: number;
   wildsSeed: number;
   runNumber: number;

@@ -18,6 +18,8 @@ import {
   damageFromItem,
   GEM_POOL,
   PART_POOL,
+  weaponStatLine,
+  weaponStashButtonLabel,
 } from '../game/items.ts';
 import { PORTAL_MALL_PASS_COST } from '../game/socialClass.ts';
 import {
@@ -68,6 +70,7 @@ export interface HudContext {
   socketSelectedGem?: number | null;
   inventoryParts?: ItemPart[];
   inventoryGems?: Gem[];
+  inventoryWeapons?: MagicItem[];
   pendingSwapPartId?: string | null;
   pendingSwapGemId?: string | null;
   conflictOverlayOpen?: boolean;
@@ -98,6 +101,10 @@ export interface HudContext {
   hubEmoteHint?: string;
   hubScene?: 'inn' | 'mall';
   innkeeperTab?: 'boba' | 'healer';
+  /** True when any full-screen modal is open — hub HUD must not register taps. */
+  modalOpen?: boolean;
+  workshopTab?: 'sockets' | 'stash';
+  workshopStashPage?: number;
 }
 
 export function modalSafeTop(_h: { width: number; height: number }): number {
@@ -142,34 +149,6 @@ function wrapHudLines(
   }
   if (line && lines.length < maxLines) lines.push(line);
   return lines.length ? lines : [text];
-}
-
-/** Two-line spare-part label for narrow bench chips (e.g. "Prism" / "Head"). */
-function drawBenchPartLabel(
-  ctx: CanvasRenderingContext2D,
-  name: string,
-  cx: number,
-  topY: number,
-  maxWidth: number,
-): void {
-  const prevAlign = ctx.textAlign;
-  ctx.textAlign = 'center';
-  ctx.font = '10px "Source Serif 4", Georgia, serif';
-  ctx.fillStyle = PARCHMENT;
-  const words = name.trim().split(/\s+/);
-  if (words.length >= 2) {
-    const line1 = words[0]!;
-    const line2 = words.slice(1).join(' ');
-    ctx.fillText(line1, cx, topY);
-    ctx.fillText(
-      ctx.measureText(line2).width <= maxWidth ? line2 : truncateText(ctx, line2, maxWidth),
-      cx,
-      topY + 11,
-    );
-  } else {
-    ctx.fillText(truncateText(ctx, name, maxWidth), cx, topY);
-  }
-  ctx.textAlign = prevAlign;
 }
 
 export function drawWoodGoldFrame(
@@ -334,9 +313,10 @@ export function menuButtonRect(h: { width: number; height: number }): {
 /** Top-right menu chip with a real touch target (≥44px). */
 export function drawMenuButton(
   ctx: CanvasRenderingContext2D,
-  h: { width: number; height: number },
+  h: { width: number; height: number; modalOpen?: boolean },
   regions: UiRegion[],
 ): void {
+  if (h.modalOpen) return;
   const { x: mx, y: my, w: menuW, h: menuH } = menuButtonRect(h);
   drawWoodGoldFrame(ctx, mx, my, menuW, menuH);
   drawParchmentInset(ctx, mx, my, menuW, menuH);
@@ -1004,17 +984,19 @@ export function drawInnHud(
     }
   }
 
-  drawInnPartyButton(ctx, h, regions);
-  drawCodexHubButton(ctx, h, regions);
-  if (h.hubScene === 'mall') {
-    const ri = hubReturnInnButtonRect(h, 'mall');
-    const returnLabel = h.width < 520 ? '← Inn' : '← Return Inn';
-    drawClickableButton(ctx, ri.x, ri.y, ri.w, ri.h, returnLabel, 'mall_return_inn', 'dark', regions, {
-      exactTouch: true,
-    });
+  if (!h.modalOpen) {
+    drawInnPartyButton(ctx, h, regions);
+    drawCodexHubButton(ctx, h, regions);
+    if (h.hubScene === 'mall') {
+      const ri = hubReturnInnButtonRect(h, 'mall');
+      const returnLabel = h.width < 520 ? '← Inn' : '← Return Inn';
+      drawClickableButton(ctx, ri.x, ri.y, ri.w, ri.h, returnLabel, 'mall_return_inn', 'dark', regions, {
+        exactTouch: true,
+      });
+    }
+    drawInnEmoteBar(ctx, h, regions, { hubLandscape });
+    drawHubPartyBar(ctx, h, regions, { stripBottom: pad });
   }
-  drawInnEmoteBar(ctx, h, regions, { hubLandscape });
-  drawHubPartyBar(ctx, h, regions, { stripBottom: pad });
 }
 
 /** Compact hub emote bar — replaces combat actions in the Inn (DR-167). */
@@ -2414,6 +2396,8 @@ function drawSocketPreviewLine(ctx: CanvasRenderingContext2D, h: HudContext, x: 
   }
 }
 
+type WorkshopSocketSection = 'full' | 'equippedHeader' | 'parts' | 'gems';
+
 function drawEquippedSocketsColumn(
   ctx: CanvasRenderingContext2D,
   h: HudContext,
@@ -2424,26 +2408,40 @@ function drawEquippedSocketsColumn(
   bottomY: number,
   compact: boolean,
   landscapeBench = false,
+  section: WorkshopSocketSection = 'full',
 ): number {
   const p = h.player;
   const nameMax = colW - (landscapeBench ? 52 : 68);
   const rowH = landscapeBench ? 26 : compact ? 38 : 46;
   const icon = landscapeBench ? 24 : compact ? 32 : 40;
   let y = topY;
-  ctx.fillStyle = PARCHMENT;
-  ctx.font =
-    landscapeBench ? 'bold 12px Cinzel, Georgia, serif' : compact ? 'bold 14px Cinzel, Georgia, serif' : 'bold 18px Cinzel, Georgia, serif';
-  ctx.textAlign = 'left';
-  ctx.fillText('Equipped', leftX, y);
-  y += landscapeBench ? 14 : compact ? 16 : 20;
-  ctx.font = landscapeBench ? '10px "Source Serif 4", Georgia, serif' : '12px "Source Serif 4", Georgia, serif';
-  ctx.fillText(truncateText(ctx, p.magicItem.name, colW - 8), leftX, y);
-  y += landscapeBench ? 14 : compact ? 18 : 22;
+  const drawHeader = section === 'full' || section === 'equippedHeader';
+  const drawParts = section === 'full' || section === 'parts';
+  const drawGems = section === 'full' || section === 'gems';
+
+  if (drawHeader) {
+    ctx.fillStyle = PARCHMENT;
+    ctx.font =
+      landscapeBench ? 'bold 12px Cinzel, Georgia, serif' : compact ? 'bold 14px Cinzel, Georgia, serif' : 'bold 18px Cinzel, Georgia, serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('Equipped', leftX, y);
+    y += landscapeBench ? 14 : compact ? 16 : 20;
+    ctx.font = landscapeBench ? '10px "Source Serif 4", Georgia, serif' : '12px "Source Serif 4", Georgia, serif';
+    ctx.fillText(truncateText(ctx, p.magicItem.name, colW - 8), leftX, y);
+    y += landscapeBench ? 12 : compact ? 14 : 16;
+    ctx.font = landscapeBench ? '8px "Source Serif 4", Georgia, serif' : '10px "Source Serif 4", Georgia, serif';
+    ctx.fillText(truncateText(ctx, weaponStatLine(p.magicItem), colW - 4), leftX, y);
+    y += landscapeBench ? 10 : compact ? 16 : 18;
+    if (section === 'equippedHeader') return y;
+  }
+
+  if (drawParts) {
   ctx.font = 'bold 10px Cinzel, Georgia, serif';
+  ctx.fillStyle = PARCHMENT;
   ctx.fillText('Part sockets', leftX, y);
   y += landscapeBench ? 10 : 14;
   for (let i = 0; i < p.magicItem.partSlots.length; i++) {
-    if (y + icon > bottomY - 48) break;
+    if (y + rowH > bottomY - 8) break;
     const part = p.magicItem.partSlots[i];
     const sy = y;
     if (h.socketSelectedPart === i) {
@@ -2469,16 +2467,33 @@ function drawEquippedSocketsColumn(
       leftX + icon + 6,
       sy + icon / 2 + (landscapeBench ? 3 : 4),
     );
+    if (part && colW > 140) {
+      const ux = leftX + colW - (landscapeBench ? 44 : 52);
+      drawClickableButton(
+        ctx,
+        ux,
+        sy,
+        landscapeBench ? 40 : 48,
+        landscapeBench ? 22 : 26,
+        'Out',
+        `unsocket_part_${i}`,
+        'dark',
+        regions,
+        { exactTouch: true },
+      );
+    }
     regions.push({ id: `select_part_slot_${i}`, x: leftX, y: sy, w: icon, h: icon });
     y += rowH;
   }
   y += landscapeBench ? 2 : 4;
+  }
+  if (drawGems) {
   ctx.font = 'bold 10px Cinzel, Georgia, serif';
   ctx.fillStyle = PARCHMENT;
   ctx.fillText('Gem sockets', leftX, y);
   y += landscapeBench ? 4 : 6;
   for (let i = 0; i < p.magicItem.gemSlots.length; i++) {
-    if (y + icon > bottomY - (compact ? 36 : 48)) break;
+    if (y + rowH > bottomY - 8) break;
     const gem = p.magicItem.gemSlots[i];
     const sy = y;
     if (h.socketSelectedGem === i) {
@@ -2508,11 +2523,27 @@ function drawEquippedSocketsColumn(
         leftX + icon + 6,
         sy + icon / 2,
       );
+      if (colW > 140) {
+        const ux = leftX + colW - (landscapeBench ? 44 : 52);
+        drawClickableButton(
+          ctx,
+          ux,
+          sy,
+          landscapeBench ? 40 : 48,
+          landscapeBench ? 22 : 26,
+          'Out',
+          `unsocket_gem_${i}`,
+          'dark',
+          regions,
+          { exactTouch: true },
+        );
+      }
     }
     regions.push({ id: `select_gem_slot_${i}`, x: leftX, y: sy, w: icon, h: icon });
     y += rowH;
   }
-  if (bottomY - y > (landscapeBench ? 18 : 28)) {
+  }
+  if (section === 'full' && bottomY - y > (landscapeBench ? 18 : 28)) {
     drawSocketPreviewLine(ctx, h, leftX, bottomY - (landscapeBench ? 14 : compact ? 20 : 26));
   }
   return y;
@@ -2539,6 +2570,8 @@ function drawSpareGemIcon(
   ctx.fill();
 }
 
+type WorkshopStashSection = 'all' | 'weapons' | 'spares';
+
 function drawSpareInventoryColumn(
   ctx: CanvasRenderingContext2D,
   h: HudContext,
@@ -2549,120 +2582,249 @@ function drawSpareInventoryColumn(
   bottomY: number,
   compact: boolean,
   landscape: boolean,
+  stashSection: WorkshopStashSection = 'all',
 ): void {
   const parts = h.inventoryParts ?? PART_POOL;
   const gems = h.inventoryGems ?? GEM_POOL;
+  const weapons = h.inventoryWeapons ?? [];
   let y = topY;
   ctx.fillStyle = PARCHMENT;
   ctx.textAlign = 'left';
 
+  const swapReserve = landscape ? 46 : compact ? 50 : 52;
+  const contentBottom = bottomY - swapReserve;
+  const showWeapons = stashSection === 'all' || stashSection === 'weapons';
+  const showSpares = stashSection === 'all' || stashSection === 'spares';
+
+  if (showWeapons && weapons.length > 0) {
+    ctx.font = landscape ? 'bold 11px Cinzel, Georgia, serif' : 'bold 12px Cinzel, Georgia, serif';
+    ctx.fillText('Weapon stash', rightX, y);
+    y += landscape ? 12 : 16;
+    const btnH = landscape && stashSection === 'weapons' ? 26 : landscape ? 28 : 32;
+    const maxWeapons =
+      landscape && stashSection === 'weapons'
+        ? Math.min(weapons.length, 4)
+        : landscape
+          ? 2
+          : 3;
+    weapons.slice(0, maxWeapons).forEach((w, i) => {
+      drawClickableButton(
+        ctx,
+        rightX,
+        y + i * (btnH + 6),
+        colW,
+        btnH,
+        truncateText(ctx, weaponStashButtonLabel(w), colW - 10),
+        `equip_weapon_${w.id}`,
+        'gold',
+        regions,
+        { exactTouch: true },
+      );
+    });
+    y += weapons.slice(0, maxWeapons).length * (btnH + 5) + 6;
+  } else if (showWeapons) {
+    ctx.font = landscape ? 'bold 11px Cinzel, Georgia, serif' : 'bold 12px Cinzel, Georgia, serif';
+    ctx.fillText('Weapon stash', rightX, y);
+    y += landscape ? 14 : 18;
+    ctx.font = '10px "Source Serif 4", Georgia, serif';
+    ctx.fillStyle = 'rgba(244,232,206,0.75)';
+    ctx.fillText('(empty)', rightX, y);
+    y += 20;
+  }
+
+  if (!showSpares) return;
+
+  const stashPage = h.workshopStashPage ?? 0;
+  const partsPerPage = landscape ? 4 : compact ? 4 : 4;
+  const gemsPerPage = landscape ? 5 : compact ? 4 : 6;
+  const partPages = Math.max(1, Math.ceil(parts.length / partsPerPage));
+  const gemPages = Math.max(1, Math.ceil(gems.length / gemsPerPage));
+  const maxPages = Math.max(partPages, gemPages);
+  const page = Math.min(stashPage, maxPages - 1);
+  const partsSlice = parts.slice(page * partsPerPage, page * partsPerPage + partsPerPage);
+  const gemsSlice = gems.slice(page * gemsPerPage, page * gemsPerPage + gemsPerPage);
+
   if (landscape) {
-    ctx.font = 'bold 12px Cinzel, Georgia, serif';
-    ctx.fillText('Spare Parts & Gems', rightX, y);
-    y += 18;
-    const partBox = 30;
-    const partGap = Math.max(4, Math.floor((colW - partBox * 4) / 5));
-    parts.slice(0, 4).forEach((part, i) => {
+    ctx.font = 'bold 11px Cinzel, Georgia, serif';
+    ctx.fillText('Spare parts', rightX, y);
+    y += 14;
+    const partBox = 26;
+    const partGap = Math.max(3, Math.floor((colW - partBox * 4) / 5));
+    partsSlice.forEach((part, i) => {
       const gx = rightX + partGap + i * (partBox + partGap);
       const gy = y;
+      if (gy + partBox > contentBottom) return;
       ctx.strokeStyle = GOLD;
       ctx.strokeRect(gx, gy, partBox, partBox);
       ctx.fillStyle = '#c9a0ff';
-      ctx.font = '14px serif';
+      ctx.font = '12px serif';
       ctx.textAlign = 'center';
-      ctx.fillText(part.icon, gx + partBox / 2, gy + partBox / 2 + 4);
-      drawBenchPartLabel(ctx, part.name, gx + partBox / 2, gy + partBox + 9, partBox + 6);
+      ctx.fillText(part.icon, gx + partBox / 2, gy + partBox / 2 + 3);
       regions.push(touchHitRegion(`inv_part_${part.id}`, gx, gy, partBox, partBox));
     });
-    y += 62;
+    y += 34;
     ctx.textAlign = 'left';
     ctx.font = 'bold 9px Cinzel, Georgia, serif';
     ctx.fillText('Spare gems', rightX, y);
-    y += 12;
-    const gemIcon = 28;
-    const gemGap = Math.max(3, Math.floor((colW - gemIcon * 5) / 6));
-    gems.slice(0, 5).forEach((gem, i) => {
+    y += 11;
+    const gemIcon = 24;
+    const gemGap = Math.max(2, Math.floor((colW - gemIcon * 5) / 6));
+    gemsSlice.forEach((gem, i) => {
       const gx = rightX + gemGap + i * (gemIcon + gemGap);
       const gy = y;
+      if (gy + gemIcon > contentBottom) return;
       drawSpareGemIcon(ctx, gx, gy, gemIcon, gem.color);
-      ctx.font = '7px "Source Serif 4", Georgia, serif';
-      ctx.fillStyle = PARCHMENT;
-      ctx.textAlign = 'center';
-      ctx.fillText(truncateText(ctx, gem.name, gemIcon + 10), gx + gemIcon / 2, gy + gemIcon + 10);
       regions.push(touchHitRegion(`inv_gem_${gem.id}`, gx, gy, gemIcon, gemIcon));
     });
-    y += 44;
-    const swapH = 40;
-    const swapY = Math.min(bottomY - swapH - 8, y + 6);
+    if (maxPages > 1) {
+      const pgY = contentBottom - 28;
+      drawClickableButton(ctx, rightX, pgY, 56, 26, '◀', 'workshop_stash_prev', 'dark', regions, {
+        exactTouch: true,
+      });
+      ctx.fillStyle = PARCHMENT;
+      ctx.font = '9px Cinzel, Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${page + 1}/${maxPages}`, rightX + colW / 2, pgY + 17);
+      drawClickableButton(
+        ctx,
+        rightX + colW - 56,
+        pgY,
+        56,
+        26,
+        '▶',
+        'workshop_stash_next',
+        'dark',
+        regions,
+        { exactTouch: true },
+      );
+    }
     drawClickableButton(
       ctx,
       rightX,
-      swapY,
-      Math.min(colW, 120),
-      swapH,
+      bottomY - 42,
+      Math.min(colW, 140),
+      38,
       'Swap In',
       'socket_swap_in',
       'bright',
       regions,
+      { exactTouch: true },
     );
     return;
   }
 
-  ctx.font = compact ? 'bold 13px Cinzel, Georgia, serif' : 'bold 16px Cinzel, Georgia, serif';
-  ctx.fillText('Spare Parts & Gems', rightX, y);
-  y += compact ? 22 : 28;
-  const cell = compact ? 38 : 44;
-  const cellStep = cell + (compact ? 22 : 26);
+  ctx.font = compact ? 'bold 12px Cinzel, Georgia, serif' : 'bold 16px Cinzel, Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = PARCHMENT;
+  const spareHeadingX = compact && !landscape ? rightX + 2 : rightX;
+  ctx.fillText('Spare Parts & Gems', spareHeadingX, y);
+  y += compact ? 18 : 24;
+  const cell = compact ? 34 : 40;
+  const cellStep = cell + (compact ? 16 : 22);
   const cols = 2;
-  parts.slice(0, 4).forEach((part, i) => {
-    const gx = rightX + (i % cols) * (colW / cols);
+  const gridGap = 10;
+  const tileW = Math.floor((colW - gridGap) / cols);
+  partsSlice.forEach((part, i) => {
+    const gx = rightX + (i % cols) * (tileW + gridGap);
     const gy = y + Math.floor(i / cols) * cellStep;
+    if (gy + cell > contentBottom - 60) return;
     ctx.strokeStyle = GOLD;
     ctx.strokeRect(gx, gy, cell, cell);
     ctx.fillStyle = '#c9a0ff';
-    ctx.font = '16px serif';
+    ctx.font = '14px serif';
     ctx.textAlign = 'center';
-    ctx.fillText(part.icon, gx + cell / 2, gy + cell / 2 + 5);
-    ctx.font = '9px "Source Serif 4", Georgia, serif';
+    ctx.fillText(part.icon, gx + cell / 2, gy + cell / 2 + 4);
+    ctx.font = '8px "Source Serif 4", Georgia, serif';
     ctx.fillStyle = PARCHMENT;
-    ctx.fillText(truncateText(ctx, part.name, colW / cols - 4), gx + cell / 2, gy + cell + 14);
+    ctx.fillText(truncateText(ctx, part.name, tileW - 4), gx + cell / 2, gy + cell + 12);
     regions.push(touchHitRegion(`inv_part_${part.id}`, gx, gy, cell, cell));
   });
-  y += 2 * cellStep + (compact ? 8 : 10);
+  y += 2 * cellStep + (compact ? 6 : 8);
   ctx.textAlign = 'left';
   ctx.font = 'bold 10px Cinzel, Georgia, serif';
   ctx.fillText('Spare gems', rightX, y);
-  y += compact ? 14 : 16;
-  const gemIcon = landscape ? 32 : 36;
-  const gemCellH = landscape ? 46 : 54;
-  const gemGap = 10;
-  const gemCols = Math.max(2, Math.min(3, Math.floor((colW + gemGap) / (gemIcon + 56))));
+  y += compact ? 12 : 14;
+  const gemIcon = compact ? 30 : 34;
+  const gemCellH = compact ? 40 : 48;
+  const gemGap = 8;
+  const gemCols = 2;
   const slotW = Math.floor((colW - gemGap * (gemCols - 1)) / gemCols);
-  let gemGridBottom = y;
-  gems.slice(0, 6).forEach((gem, i) => {
+  gemsSlice.forEach((gem, i) => {
     const slotX = rightX + (i % gemCols) * (slotW + gemGap);
     const slotY = y + Math.floor(i / gemCols) * gemCellH;
+    if (slotY + gemCellH > contentBottom - 36) return;
     const iconX = slotX + Math.floor((slotW - gemIcon) / 2);
     drawSpareGemIcon(ctx, iconX, slotY, gemIcon, gem.color);
-    gemGridBottom = Math.max(gemGridBottom, slotY + gemCellH);
-    ctx.font = '8px "Source Serif 4", Georgia, serif';
+    ctx.font = '7px "Source Serif 4", Georgia, serif';
     ctx.fillStyle = PARCHMENT;
     ctx.textAlign = 'center';
-    ctx.fillText(truncateText(ctx, gem.name, slotW), slotX + slotW / 2, slotY + gemIcon + 12);
+    ctx.fillText(truncateText(ctx, gem.name, slotW), slotX + slotW / 2, slotY + gemIcon + 10);
     regions.push(touchHitRegion(`inv_gem_${gem.id}`, iconX, slotY, gemIcon, gemIcon));
   });
-  const swapY = Math.min(bottomY - 48, gemGridBottom + 10);
+  if (maxPages > 1) {
+    const pgY = bottomY - swapReserve - 30;
+    drawClickableButton(ctx, rightX, pgY, 52, 28, '◀ Prev', 'workshop_stash_prev', 'dark', regions, {
+      exactTouch: true,
+    });
+    ctx.fillStyle = PARCHMENT;
+    ctx.font = '9px Cinzel, Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`Page ${page + 1} / ${maxPages}`, rightX + colW / 2, pgY + 18);
+    drawClickableButton(
+      ctx,
+      rightX + colW - 52,
+      pgY,
+      52,
+      28,
+      'Next ▶',
+      'workshop_stash_next',
+      'dark',
+      regions,
+      { exactTouch: true },
+    );
+  }
   drawClickableButton(
     ctx,
     rightX,
-    swapY,
-    Math.min(colW, 140),
-    44,
+    bottomY - swapReserve + 2,
+    Math.min(colW, 160),
+    42,
     'Swap In',
     'socket_swap_in',
     'bright',
     regions,
+    { exactTouch: true },
   );
+}
+
+export function drawPickupToast(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  text: string,
+  timer: number,
+): void {
+  const alpha = Math.min(1, timer / 0.35);
+  const padX = 14;
+  ctx.font = 'bold 12px Cinzel, Georgia, serif';
+  const tw = Math.min(width - 40, ctx.measureText(text).width + padX * 2);
+  const th = 38;
+  const x = (width - tw) / 2;
+  const y = height - Math.min(160, height * 0.22);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = 'rgba(20, 12, 28, 0.88)';
+  ctx.strokeStyle = '#e4c068';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(x, y, tw, th, 8);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#f8edd4';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(truncateText(ctx, text, tw - padX * 2), x + tw / 2, y + th / 2);
+  ctx.restore();
 }
 
 export function drawSocketSwapper(
@@ -2671,50 +2833,158 @@ export function drawSocketSwapper(
   regions: UiRegion[],
 ): void {
   const partyTop = hubPartyBarTop(h);
-  const top = 10;
-  const bottom = partyTop - 10;
   const landscape = h.height < 500;
   const stack = !landscape && h.width < 700;
-  const w = Math.min(landscape ? h.width - 12 : 960, h.width - 12);
+  const useWorkshopTabs = landscape;
+  const innerPad = 16;
+  const top = useWorkshopTabs ? 10 : 8;
+  const bottom = useWorkshopTabs ? h.height - 10 : partyTop - 8;
+  const w = Math.min(landscape ? h.width - 10 : 960, h.width - 10);
   const x = (h.width - w) / 2;
-  const headerH = 40;
-  const frameTop = top + headerH;
+  const titleRowH = useWorkshopTabs ? 42 : 38;
+  const tabRowH = useWorkshopTabs ? 34 : 0;
+  const tabGapBelowTitle = useWorkshopTabs ? 6 : 0;
+  const contentGapBelowTabs = useWorkshopTabs ? 8 : 0;
+  const frameTop = top + titleRowH + tabGapBelowTitle + tabRowH + contentGapBelowTabs;
   const frameBottom = bottom - 4;
-  const colGap = 14;
-  const colW = stack ? w - 24 : (w - 24 - colGap) / 2;
-  const leftX = x + 12;
+  const colGap = 12;
+  const innerW = w - innerPad * 2;
+  const colW = stack ? innerW : (innerW - colGap) / 2;
+  const leftX = x + innerPad;
   const rightX = stack ? leftX : leftX + colW + colGap;
+  const tab = h.workshopTab ?? 'sockets';
+  const tabsTop = top + titleRowH + tabGapBelowTitle;
 
-  ctx.fillStyle = 'rgba(12, 8, 16, 0.45)';
+  ctx.fillStyle = 'rgba(12, 8, 16, 0.58)';
   ctx.fillRect(0, 0, h.width, h.height);
-  drawDarkOrnateFrame(ctx, x + 6, top, w - 12, frameBottom - top);
-  drawClickableButton(ctx, x + w - 104, top + 4, 96, 44, 'Close', 'socket_close', 'dark', regions);
+  regions.push(touchHitRegion('menu_backdrop', 0, 0, h.width, h.height));
+  drawDarkOrnateFrame(ctx, x + 6, top, w - 12, bottom - top);
+  drawClickableButton(ctx, x + w - 100, top + 4, 92, 36, 'Close', 'socket_close', 'dark', regions);
   ctx.fillStyle = PARCHMENT;
-  ctx.font = landscape ? 'bold 14px Cinzel, Georgia, serif' : 'bold 17px Cinzel, Georgia, serif';
+  ctx.font = landscape ? 'bold 13px Cinzel, Georgia, serif' : 'bold 17px Cinzel, Georgia, serif';
   ctx.textAlign = 'left';
-  ctx.fillText('Magic Item Bench', x + 16, top + 26);
+  ctx.fillText('Gear & Socket Workshop', x + innerPad, top + 26);
 
-  const equipBottom = stack
-    ? frameTop + Math.floor((frameBottom - frameTop) * 0.44)
-    : frameBottom - 8;
+  if (useWorkshopTabs) {
+    const tabBtnW = (w - innerPad * 2 - 8) / 2;
+    drawClickableButton(
+      ctx,
+      x + innerPad,
+      tabsTop,
+      tabBtnW,
+      tabRowH,
+      'Sockets',
+      'workshop_tab_sockets',
+      tab === 'sockets' ? 'bright' : 'dark',
+      regions,
+      { exactTouch: true },
+    );
+    drawClickableButton(
+      ctx,
+      x + innerPad + tabBtnW + 8,
+      tabsTop,
+      tabBtnW,
+      tabRowH,
+      'Stash / Swap',
+      'workshop_tab_stash',
+      tab === 'stash' ? 'bright' : 'dark',
+      regions,
+      { exactTouch: true },
+    );
+  }
+
+  const previewReserve = useWorkshopTabs ? 18 : 0;
+  const bodyBottom = frameBottom - previewReserve;
+
   if (stack) {
-    drawEquippedSocketsColumn(ctx, h, regions, leftX, frameTop, w - 24, equipBottom, true);
+    const portraitEquipTop = frameTop + 10;
+    const equipBottom = portraitEquipTop + Math.floor((frameBottom - portraitEquipTop) * 0.47);
+    drawEquippedSocketsColumn(ctx, h, regions, leftX, portraitEquipTop, innerW, equipBottom, true);
     ctx.strokeStyle = 'rgba(200,155,60,0.45)';
     ctx.beginPath();
-    ctx.moveTo(leftX, equipBottom + 6);
-    ctx.lineTo(leftX + w - 24, equipBottom + 6);
+    ctx.moveTo(leftX, equipBottom + 4);
+    ctx.lineTo(leftX + innerW, equipBottom + 4);
     ctx.stroke();
     drawSpareInventoryColumn(
       ctx,
       h,
       regions,
       leftX,
-      equipBottom + 16,
-      w - 24,
+      equipBottom + 10,
+      innerW,
       frameBottom,
       true,
       false,
     );
+  } else if (useWorkshopTabs) {
+    const halfCol = (innerW - colGap) / 2;
+    const colLeft = leftX;
+    const colRight = leftX + halfCol + colGap;
+    if (tab === 'sockets') {
+      const headerBottom = drawEquippedSocketsColumn(
+        ctx,
+        h,
+        regions,
+        colLeft,
+        frameTop,
+        innerW,
+        bodyBottom,
+        true,
+        true,
+        'equippedHeader',
+      );
+      const splitTop = headerBottom + 4;
+      drawEquippedSocketsColumn(
+        ctx,
+        h,
+        regions,
+        colLeft,
+        splitTop,
+        halfCol,
+        bodyBottom,
+        true,
+        true,
+        'parts',
+      );
+      drawEquippedSocketsColumn(
+        ctx,
+        h,
+        regions,
+        colRight,
+        splitTop,
+        halfCol,
+        bodyBottom,
+        true,
+        true,
+        'gems',
+      );
+      drawSocketPreviewLine(ctx, h, colLeft, frameBottom - 14);
+    } else {
+      drawSpareInventoryColumn(
+        ctx,
+        h,
+        regions,
+        colLeft,
+        frameTop,
+        halfCol,
+        frameBottom - 4,
+        true,
+        true,
+        'weapons',
+      );
+      drawSpareInventoryColumn(
+        ctx,
+        h,
+        regions,
+        colRight,
+        frameTop,
+        halfCol,
+        frameBottom - 4,
+        true,
+        true,
+        'spares',
+      );
+    }
   } else {
     drawEquippedSocketsColumn(
       ctx,
@@ -2724,8 +2994,8 @@ export function drawSocketSwapper(
       frameTop,
       colW,
       frameBottom - 4,
-      landscape,
-      landscape,
+      false,
+      false,
     );
     drawSpareInventoryColumn(
       ctx,
@@ -2735,8 +3005,8 @@ export function drawSocketSwapper(
       frameTop,
       colW,
       frameBottom - 4,
-      landscape,
-      landscape,
+      false,
+      false,
     );
   }
 }
