@@ -27,6 +27,7 @@ import {
   innInteractableAt,
   innNpcAt,
   innPropAt,
+  innStationTapHit,
 } from '../scenes/innScene.ts';
 import { moveInnWithSlide } from '../scenes/innCollision.ts';
 import {
@@ -85,7 +86,6 @@ import {
   drawFullBleedEnv,
   drawInnViewportVignette,
   drawInnStationLabelScreen,
-  drawInnFloorRingWorld,
   drawInnHubBackgroundWorld,
   drawPauseCanvasFx,
   drawPickups,
@@ -315,15 +315,15 @@ export class Game {
       const world = this.screenToWorld(mx, my);
       this.addTapRipple(mx, my);
       const npcMap = new Map(INN_NPCS.map((n) => [n.id, this.innNpcWorldPos(n.id)]));
-      const npcId = innNpcAt(world, npcMap);
-      const station = innInteractableAt(world);
-      const prop = innPropAt(world);
-      const focusKey = npcId
-        ? `npc:${npcId}`
-        : station
-          ? `zone:${station.zone}`
-          : prop
-            ? `prop:${prop.id}`
+      const station = innStationTapHit(world) ?? innInteractableAt(world, 0.35);
+      const prop = station ? undefined : innPropAt(world);
+      const npcId = station || prop ? null : innNpcAt(world, npcMap);
+      const focusKey = station
+        ? `zone:${station.zone}`
+        : prop
+          ? `prop:${prop.id}`
+          : npcId
+            ? `npc:${npcId}`
             : null;
       if (focusKey && this.innFocusKey !== focusKey) {
         this.innFocusKey = focusKey;
@@ -1099,13 +1099,17 @@ export class Game {
       );
       if (hit) this.handleInnZone(hit.zone);
     }
-    if (!this.overlay && !this.walkTarget) {
+    if (
+      this.input.lastPointerType === 'mouse' &&
+      !this.overlay &&
+      !this.walkTarget
+    ) {
       const world = this.screenToWorld(this.input.mouseX, this.input.mouseY);
       const npcMap = new Map(INN_NPCS.map((n) => [n.id, this.innNpcWorldPos(n.id)]));
-      const hoverNpc = innNpcAt(world, npcMap, 0.85);
-      const hoverZone = innInteractableAt(world, 0.45);
-      if (hoverNpc || hoverZone) {
-        const key = hoverNpc ? `npc:${hoverNpc}` : `zone:${hoverZone!.zone}`;
+      const hoverZone = innStationTapHit(world) ?? innInteractableAt(world, 0.45);
+      const hoverNpc = hoverZone ? null : innNpcAt(world, npcMap, 0.85);
+      if (hoverZone || hoverNpc) {
+        const key = hoverZone ? `zone:${hoverZone.zone}` : `npc:${hoverNpc}`;
         if (this.innFocusKey !== key) this.innFocusKey = key;
       } else if (!this.input.mouseDown) {
         this.innFocusKey = null;
@@ -2219,9 +2223,6 @@ export class Game {
     const layout = applyInnCameraTransform(ctx, this.innCam, w, h);
     const ppu = layout.pixelsPerUnit;
     drawInnHubBackgroundWorld(ctx, assets.envInnHub, ppu, hall, this.time);
-    for (const z of INN_INTERACTABLES) {
-      drawInnFloorRingWorld(ctx, z.pos, ppu, this.time);
-    }
     const fakePlayer = characterToEntity(this.player, this.innPlayerPos);
     drawSpriteEntityWorld(
       ctx,
@@ -2286,25 +2287,27 @@ export class Game {
         );
       }
     }
-    for (const n of INN_NPCS) {
-      const comp = this.companions.find((c) => c.id === n.id);
-      if (!comp) continue;
-      const npos = this.innNpcWorldPos(n.id);
-      const recruited = this.partyIds.includes(n.id);
-      const sp = worldToPainted({ x: npos.x, y: npos.y - 0.9 }, layout);
-      ctx.save();
-      ctx.font = '600 11px Cinzel, Georgia, serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(22, 18, 14, 0.82)';
-      const label = comp.name.split(' ')[0] ?? comp.name;
-      const tw = ctx.measureText(label).width + 16;
-      ctx.fillRect(sp.x - tw / 2, sp.y - 12, tw, 22);
-      ctx.strokeStyle = recruited ? '#c89b3c' : '#5a9a62';
-      ctx.lineWidth = recruited ? 2 : 1.5;
-      ctx.stroke();
-      ctx.fillStyle = '#f4e8ce';
-      ctx.fillText(label, sp.x, sp.y + 2);
-      ctx.restore();
+    if (this.innFocusKey?.startsWith('npc:')) {
+      const nid = this.innFocusKey.slice(4);
+      const comp = this.companions.find((c) => c.id === nid);
+      if (comp) {
+        const npos = this.innNpcWorldPos(nid);
+        const recruited = this.partyIds.includes(nid);
+        const sp = worldToPainted({ x: npos.x, y: npos.y - 0.9 }, layout);
+        ctx.save();
+        ctx.font = '600 11px Cinzel, Georgia, serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(22, 18, 14, 0.82)';
+        const label = comp.name.split(' ')[0] ?? comp.name;
+        const tw = ctx.measureText(label).width + 16;
+        ctx.fillRect(sp.x - tw / 2, sp.y - 12, tw, 22);
+        ctx.strokeStyle = recruited ? '#c89b3c' : '#5a9a62';
+        ctx.lineWidth = recruited ? 2 : 1.5;
+        ctx.stroke();
+        ctx.fillStyle = '#f4e8ce';
+        ctx.fillText(label, sp.x, sp.y + 2);
+        ctx.restore();
+      }
     }
     drawTapRipples(ctx, this.tapRipples);
     drawInnViewportVignette(ctx, w, h);

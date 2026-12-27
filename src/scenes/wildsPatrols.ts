@@ -12,8 +12,8 @@ export interface EnemyPatrol {
 }
 
 const PATROL_SIZE = 3;
-export const SPAWN_MIN_FROM_ARRIVAL = 9;
-export const PATROL_MIN_FROM_ARRIVAL = 7.5;
+export const SPAWN_MIN_FROM_ARRIVAL = 16;
+export const PATROL_MIN_FROM_ARRIVAL = 14;
 
 export function distVec(a: Vec2, b: Vec2): number {
   return Math.hypot(a.x - b.x, a.y - b.y);

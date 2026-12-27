@@ -2,7 +2,7 @@ import { damageFromItem } from './items.ts';
 import { maxHpFromStats, maxManaFromStats } from './character.ts';
 import type { Character, Companion, Entity, Stance, Vec2 } from './types.ts';
 import type { EnemyPatrol } from '../scenes/wildsPatrols.ts';
-import { inWildsSafeArrival } from '../scenes/wildsPatrols.ts';
+import { inWildsSafeArrival, PATROL_MIN_FROM_ARRIVAL } from '../scenes/wildsPatrols.ts';
 
 const MOVE_SPEED = 4.2;
 const DASH_SPEED = 14;
@@ -202,7 +202,7 @@ function patrolRoam(e: Entity, patrol: EnemyPatrol, dt: number, arrival: Vec2 | 
   let wp = patrol.waypoints[e.patrolWp ?? 0] ?? patrol.center;
   if (arrival) {
     const dArr = Math.hypot(wp.x - arrival.x, wp.y - arrival.y);
-    if (dArr < 7.5) {
+    if (dArr < PATROL_MIN_FROM_ARRIVAL) {
       e.patrolWp = ((e.patrolWp ?? 0) + 1) % patrol.waypoints.length;
       wp = patrol.waypoints[e.patrolWp ?? 0] ?? patrol.center;
     }

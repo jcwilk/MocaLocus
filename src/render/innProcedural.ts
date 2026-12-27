@@ -1,4 +1,4 @@
-import { INN_HALL, INN_INTERACTABLES } from '../scenes/innScene.ts';
+import { INN_HALL } from '../scenes/innScene.ts';
 import type { InnWorldPaint } from './sceneSpace.ts';
 
 const WALL = '#4a3528';
@@ -78,9 +78,6 @@ export function drawProceduralInnHub(
   drawRestAlcove(ctx, t);
   drawSpeciesMachine(ctx, t);
 
-  for (const z of INN_INTERACTABLES) {
-    drawStationFootprint(ctx, z.pos, z.zone);
-  }
 }
 
 function drawBarCounter(ctx: CanvasRenderingContext2D, _ppu: number, t: number): void {
@@ -215,16 +212,4 @@ function drawSpeciesMachine(ctx: CanvasRenderingContext2D, t: number): void {
     ctx.fillStyle = `rgba(120, 200, 255, ${pulse})`;
     ctx.fillRect(31.25 + i * 0.75, 13.35, 0.45, 1.8);
   }
-}
-
-function drawStationFootprint(
-  ctx: CanvasRenderingContext2D,
-  pos: { x: number; y: number },
-  zone: string,
-): void {
-  if (zone === 'portal' || zone === 'dance') return;
-  ctx.fillStyle = 'rgba(200, 155, 60, 0.22)';
-  ctx.beginPath();
-  ctx.arc(pos.x, pos.y, 0.22, 0, Math.PI * 2);
-  ctx.fill();
 }

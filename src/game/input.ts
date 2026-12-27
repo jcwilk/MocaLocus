@@ -11,6 +11,8 @@ export class Input {
   clickQueued = false;
   /** True after a coarse pointer/touch environment check. */
   prefersPointer = false;
+  /** Last pointer that moved the cursor (`mouse` vs touch `pen`). */
+  lastPointerType: 'mouse' | 'touch' | 'pen' = 'mouse';
 
   private pointerDownX = 0;
   private pointerDownY = 0;
@@ -50,10 +52,12 @@ export class Input {
     };
 
     canvas.addEventListener('mousemove', (e) => {
+      this.lastPointerType = 'mouse';
       updatePointer(e.clientX, e.clientY);
     });
 
     canvas.addEventListener('mousedown', (e) => {
+      this.lastPointerType = 'mouse';
       updatePointer(e.clientX, e.clientY);
       if (e.button === 0) {
         this.mouseDown = true;
@@ -71,6 +75,7 @@ export class Input {
       'pointerdown',
       (e) => {
         if (e.pointerType === 'mouse') return;
+        this.lastPointerType = e.pointerType === 'pen' ? 'pen' : 'touch';
         e.preventDefault();
         this.pointerDownX = e.clientX;
         this.pointerDownY = e.clientY;
@@ -87,6 +92,7 @@ export class Input {
 
     canvas.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'mouse') return;
+      this.lastPointerType = e.pointerType === 'pen' ? 'pen' : 'touch';
       updatePointer(e.clientX, e.clientY);
     });
 

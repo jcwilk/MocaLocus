@@ -161,13 +161,31 @@ export const INN_NPC_HOME: { id: string; pos: Vec2 }[] = [
   { id: 'npc_granite', pos: { x: 22.8, y: 10.2 } },
 ];
 
+const MILL_MIN_FROM_STAND = 1.5;
+
+function pushMillPointAwayFromStations(pt: Vec2): Vec2 {
+  let out = { ...pt };
+  for (const z of INN_INTERACTABLES) {
+    const d = Math.hypot(out.x - z.standPoint.x, out.y - z.standPoint.y);
+    if (d < MILL_MIN_FROM_STAND && d > 0.01) {
+      const a = Math.atan2(out.y - z.standPoint.y, out.x - z.standPoint.x);
+      out = {
+        x: z.standPoint.x + Math.cos(a) * MILL_MIN_FROM_STAND,
+        y: z.standPoint.y + Math.sin(a) * MILL_MIN_FROM_STAND,
+      };
+    }
+  }
+  return out;
+}
+
+/** Milling paths stay clear of station stand points (DR-158). */
 export const INN_MILL_WAYPOINTS: Vec2[] = [
-  { x: 18, y: 11 },
-  { x: 22, y: 13.2 },
-  { x: 22, y: 8.5 },
-  { x: 26, y: 11 },
-  { x: 24, y: 15.2 },
-];
+  { x: 17.2, y: 12.4 },
+  { x: 20.5, y: 13.8 },
+  { x: 20.2, y: 10.2 },
+  { x: 26.2, y: 12.6 },
+  { x: 23.5, y: 15.6 },
+].map(pushMillPointAwayFromStations);
 
 export function clampInnPos(pos: Vec2): Vec2 {
   return moveInnWithSlide(pos, 0, 0);
@@ -177,6 +195,23 @@ export function innInteractableAt(world: Vec2, padding = 0.45): InnInteractable 
   return INN_INTERACTABLES.find(
     (z) => Math.hypot(z.standPoint.x - world.x, z.standPoint.y - world.y) < z.radius + padding,
   );
+}
+
+/** Tap hit on station structure or stand point — stations beat nearby NPCs (DR-152). */
+export function innStationTapHit(world: Vec2): InnInteractable | undefined {
+  let best: InnInteractable | undefined;
+  let bestScore = Infinity;
+  for (const z of INN_INTERACTABLES) {
+    const dStand = Math.hypot(z.standPoint.x - world.x, z.standPoint.y - world.y);
+    const dPos = Math.hypot(z.pos.x - world.x, z.pos.y - world.y);
+    const d = Math.min(dStand, dPos);
+    const reach = z.radius + 0.55;
+    if (d < reach && d < bestScore) {
+      best = z;
+      bestScore = d;
+    }
+  }
+  return best;
 }
 
 export function innPropAt(world: Vec2, padding = 0.4): InnProp | undefined {

@@ -392,22 +392,46 @@ export type HubPartyBarLayout = {
 
 export const COMBAT_STANCE_BAR_H = 40;
 
+function partyStripMemberCount(party: (Companion | Character)[]): number {
+  const companions = party.filter((c) => c.id !== 'player').length;
+  return Math.min(4, 1 + companions);
+}
+
+function partyStripLayoutMode(
+  width: number,
+  height: number,
+  memberCount: number,
+): { useGrid: boolean; landscapeCompact: boolean } {
+  const gridParty = width < 680;
+  const landscapeCompact =
+    isWildsLandscapeShort(width, height) && memberCount > 2;
+  return { useGrid: gridParty || landscapeCompact, landscapeCompact };
+}
+
 export function measureHubPartyBarGeometry(
   h: { width: number; height: number; party: (Companion | Character)[] },
   stripBottom: number,
 ): Pick<HubPartyBarLayout, 'partyX' | 'partyY' | 'partyW' | 'partyH'> {
   const margin = 12;
-  const gridParty = h.width < 680;
-  const membersPreview = h.party.slice(0, 4);
-  const gridRows = gridParty ? Math.ceil(Math.max(membersPreview.length, 1) / 2) : 1;
-  const partyH = gridParty
-    ? gridRows <= 1
-      ? 74
-      : gridRows === 2
-        ? 110
-        : 128
-    : 78;
-  const partyW = Math.min(Math.max(h.width - margin * 2, 280), 920);
+  const memberCount = partyStripMemberCount(h.party);
+  const { useGrid, landscapeCompact } = partyStripLayoutMode(
+    h.width,
+    h.height,
+    memberCount,
+  );
+  const gridRows = useGrid ? 2 : 1;
+  const partyH = landscapeCompact
+    ? gridRows * 44 + 14
+    : useGrid
+      ? gridRows <= 1
+        ? 74
+        : gridRows === 2
+          ? 110
+          : 128
+      : 78;
+  const partyW = isWildsLandscapeShort(h.width, h.height)
+    ? Math.min(340, Math.floor(h.width * 0.46))
+    : Math.min(Math.max(h.width - margin * 2, 280), 920);
   const partyX = (h.width - partyW) / 2;
   const partyY = h.height - stripBottom - partyH;
   return { partyX, partyY, partyW, partyH };
@@ -552,18 +576,24 @@ export function drawHubPartyBar(
   const a = h.assets;
   const margin = 12;
   const stripBottom = opts.stripBottom ?? margin;
-  const gridParty = h.width < 680;
   const membersPreview = [h.player, ...h.party.filter((c) => c.id !== 'player')].slice(0, 4);
-  const gridRows = gridParty ? Math.ceil(membersPreview.length / 2) : 1;
+  const { useGrid, landscapeCompact } = partyStripLayoutMode(
+    h.width,
+    h.height,
+    membersPreview.length,
+  );
+  const gridParty = h.width < 680;
   const partyH =
     opts.partyOverride?.h ??
-    (gridParty
-      ? gridRows <= 1
-        ? 74
-        : gridRows === 2
-          ? 110
-          : 128
-      : 78);
+    (landscapeCompact
+      ? 2 * 44 + 14
+      : useGrid
+        ? membersPreview.length <= 2
+          ? 74
+          : membersPreview.length <= 3
+            ? 110
+            : 128
+        : 78);
   const partyW =
     opts.partyOverride?.w ?? Math.min(Math.max(h.width - margin * 2, 280), 920);
   const pbx = opts.partyOverride?.x ?? (h.width - partyW) / 2;
@@ -583,14 +613,15 @@ export function drawHubPartyBar(
   const innerPadL = 10;
   const innerPadR = 10;
   const contentW = partyW - innerPadL - innerPadR;
-  const cols = gridParty ? 2 : Math.max(members.length, 1);
-  const rows = gridParty ? 2 : 1;
+  const cols = useGrid ? 2 : Math.max(members.length, 1);
+  const rows = useGrid ? 2 : 1;
   const slotW = contentW / cols;
   const slotH = (partyH - 16) / rows;
+  const compactSlot = landscapeCompact;
 
   members.forEach((c, i) => {
-    const col = gridParty ? i % 2 : i;
-    const row = gridParty ? Math.floor(i / 2) : 0;
+    const col = useGrid ? i % 2 : i;
+    const row = useGrid ? Math.floor(i / 2) : 0;
     const slotX = pbx + innerPadL + slotW * col;
     const slotRight = slotX + slotW - 6;
     const rowTop = pby + 8 + row * slotH;
@@ -608,43 +639,54 @@ export function drawHubPartyBar(
       roundRectPath(ctx, slotX + 4, rowTop + 4, slotW - 10, slotH - 8, 4);
       ctx.fill();
     }
-    const portraitR = gridParty ? 20 : 22;
+    const portraitR = compactSlot ? 14 : gridParty ? 20 : 22;
     const img =
       c.id === 'player' || c.species === 'rainbow_goblin'
         ? (a?.portraitHero ?? null)
         : (a?.portraitCompanion ?? null);
-    drawPortraitCircle(ctx, img, slotX + 22, cy - 2, portraitR, c.name[0] ?? '?');
+    const portraitCx = slotX + (compactSlot ? 18 : 22);
+    drawPortraitCircle(ctx, img, portraitCx, cy - (compactSlot ? 1 : 2), portraitR, c.name[0] ?? '?');
     const hp = Math.round(ent?.hp ?? maxHpFromStats(c));
     const mhp = Math.round(ent?.maxHp ?? maxHpFromStats(c));
     const mana = Math.round(ent?.mana ?? maxManaFromStats(c));
     const mmana = Math.round(ent?.maxMana ?? maxManaFromStats(c));
-    const textX = slotX + 50;
-    const statColW = 44;
-    const barW = Math.max(48, slotRight - textX - statColW - 4);
+    const textX = slotX + (compactSlot ? 36 : 50);
+    const statColW = compactSlot ? 36 : 44;
+    const barW = Math.max(compactSlot ? 36 : 48, slotRight - textX - statColW - 4);
     ctx.fillStyle = INK;
-    ctx.font = gridParty ? '600 11px Cinzel, Georgia, serif' : '600 12px Cinzel, Georgia, serif';
+    ctx.font = compactSlot
+      ? '600 10px Cinzel, Georgia, serif'
+      : gridParty
+        ? '600 11px Cinzel, Georgia, serif'
+        : '600 12px Cinzel, Georgia, serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    const nameY = rowTop + (gridParty ? 18 : 22);
-    ctx.fillText(truncateText(ctx, c.name.split(' ')[0] ?? 'Hero', barW + statColW), textX, nameY);
-    if (i === h.activeIndex) {
+    const nameY = rowTop + (compactSlot ? 14 : gridParty ? 18 : 22);
+    const nameText = compactSlot ? c.name : (c.name.split(' ')[0] ?? 'Hero');
+    ctx.fillText(truncateText(ctx, nameText, barW + statColW - 4), textX, nameY);
+    if (i === h.activeIndex && !compactSlot) {
       ctx.fillStyle = '#7a5a20';
       ctx.font = '8px Cinzel, Georgia, serif';
       ctx.fillText(h.wildsPartyChrome ? 'CONTROLLING' : 'LEADER', textX, nameY + 14);
+    } else if (i === h.activeIndex && compactSlot) {
+      ctx.fillStyle = '#7a5a20';
+      ctx.font = '7px Cinzel, Georgia, serif';
+      ctx.fillText('CTRL', textX, nameY + 11);
     }
     if (ko) {
       ctx.fillStyle = '#6b1a1a';
       ctx.font = 'bold 9px Cinzel, Georgia, serif';
       ctx.fillText('KO', slotX + slotW - 28, rowTop + 14);
     }
-    const barTop = rowTop + (gridParty ? 38 : 46);
-    drawStatBar(ctx, textX, barTop, barW, 7, hp / mhp, '#c0392b');
-    drawStatBar(ctx, textX, barTop + 13, barW, 6, mana / mmana, '#2a9d8f');
+    const barTop = rowTop + (compactSlot ? 26 : gridParty ? 38 : 46);
+    const barH = compactSlot ? 5 : 7;
+    drawStatBar(ctx, textX, barTop, barW, barH, hp / mhp, '#c0392b');
+    drawStatBar(ctx, textX, barTop + (compactSlot ? 8 : 13), barW, compactSlot ? 5 : 6, mana / mmana, '#2a9d8f');
     ctx.fillStyle = INK_MUTED;
     ctx.font = '9px "Source Serif 4", Georgia, serif';
     ctx.textAlign = 'right';
-    ctx.fillText(`${hp}/${mhp}`, slotRight, barTop + 6);
-    ctx.fillText(`${mana}/${mmana}`, slotRight, barTop + 19);
+    ctx.fillText(`${hp}/${mhp}`, slotRight, barTop + (compactSlot ? 5 : 6));
+    ctx.fillText(`${mana}/${mmana}`, slotRight, barTop + (compactSlot ? 13 : 19));
     ctx.textAlign = 'left';
     regions.push(
       touchHitRegion(`party_member_${c.id}`, slotX, rowTop, slotW - 4, slotH - 2),
@@ -1998,19 +2040,19 @@ export function drawPartyRosterOverlay(
     ctx.textAlign = 'left';
     ctx.fillStyle = INK;
     ctx.font = '600 13px Cinzel, Georgia, serif';
-    ctx.fillText(c.name, px + 16, y + 18);
+    const textX = px + 16;
+    ctx.fillText(c.name, textX, y + 18);
     ctx.font = '11px "Source Serif 4", Georgia, serif';
     ctx.fillStyle = INK_MUTED;
-    ctx.fillText(
-      truncateText(ctx, `${species} · ${partyArchetype(c.species)} · Lv ${c.level}`, panelW - 140),
-      px + 16,
-      y + 34,
-    );
+    const slotBtnX = inParty ? px + panelW - 218 : px + panelW;
+    const subLine = `${species} · ${partyArchetype(c.species)} · Lv ${c.level}`;
+  const subMaxW = inParty ? slotBtnX - textX - 8 : panelW - 140;
+    ctx.fillText(truncateText(ctx, subLine, subMaxW), textX, y + 34);
     if (inParty) {
       const slot = c.formationSlot ?? 'flank';
       drawClickableButton(
         ctx,
-        px + panelW - 218,
+        slotBtnX,
         y + 8,
         96,
         36,
