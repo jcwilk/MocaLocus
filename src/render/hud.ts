@@ -1033,23 +1033,32 @@ export function drawPortalTravelOverlay(
   const ht = h.height;
   const partyTop = hubPartyBarTop(h, h.party.length + 1);
   const landscapeCompact = ht < 520;
+  const portraitNarrow = !landscapeCompact && w < 520;
   const innerPad = 16;
   const gridGap = 8;
   const cellH = landscapeCompact ? 54 : 44;
   const footerH = 44;
-  const headerBlock = landscapeCompact ? 88 : 100;
+  const headerBlock = landscapeCompact ? 88 : 108;
   const gridH = landscapeCompact ? 2 * cellH + gridGap : 4 * cellH;
-  const ph = Math.min(headerBlock + gridH + footerH + 20, partyTop - 14);
+  const footerBlock = landscapeCompact ? footerH : footerH * 2 + 12;
+  const portraitExtra = portraitNarrow ? 32 : 0;
+  const ph = Math.min(headerBlock + gridH + footerBlock + 20 + portraitExtra, partyTop - 14);
   const pw = Math.min(landscapeCompact ? w - 20 : 480, w - 24);
   const px = (w - pw) / 2;
   const py = Math.max(6, Math.min(10, partyTop - ph - 8));
+  const closeW = 96;
+  const closeH = 38;
+  const closeX = px + pw - closeW - 10;
+  const titleLeft = px + 14;
+  const titleMaxW = closeX - titleLeft - 8;
   ctx.fillStyle = 'rgba(12, 8, 16, 0.45)';
   ctx.fillRect(0, 0, w, ht);
   drawParchmentPanel(ctx, px, py, pw, ph);
   ctx.fillStyle = INK;
   ctx.font = 'bold 16px Cinzel, Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('Portal Archway', w / 2, py + 28);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText('PORTAL ARCHWAY', titleLeft, py + 28);
   ctx.font = '11px "Source Serif 4", Georgia, serif';
   ctx.fillStyle = INK_MUTED;
   const activeId = h.player.activeRegionId ?? DEFAULT_REGION_ID;
@@ -1058,12 +1067,13 @@ export function drawPortalTravelOverlay(
     truncateText(
       ctx,
       `Region: ${active?.name ?? 'Sunlit Outskirts'} · ×${active?.rewardMultiplier.toFixed(2) ?? '1.00'} loot`,
-      pw - 32,
+      titleMaxW,
     ),
-    w / 2,
-    py + 46,
+    titleLeft,
+    py + 48,
   );
-  let ry = py + (landscapeCompact ? 58 : 64);
+  drawClickableButton(ctx, closeX, py + 8, closeW, closeH, 'Close', 'overlay_close', 'dark', regions);
+  let ry = py + (landscapeCompact ? 58 : 70);
   ctx.fillStyle = INK;
   ctx.font = 'bold 11px Cinzel, Georgia, serif';
   ctx.fillText('Walled Regions', w / 2, ry);
@@ -1174,7 +1184,6 @@ export function drawPortalTravelOverlay(
       drawDisabledButton(ctx, innerX, ry, innerW, footerH - 4, 'Portal Mall — need Apprentice rank');
     }
   }
-  drawClickableButton(ctx, px + pw - 108, py + 8, 96, 38, 'Close', 'overlay_close', 'dark', regions);
 }
 
 export function drawInnkeeperOverlay(
@@ -1187,12 +1196,19 @@ export function drawInnkeeperOverlay(
   const viewH = h.height;
   const partyTop = hubPartyBarTop(h, h.party.length + 1);
   const shortView = viewH < 520;
+  const narrowWidth = w < 520;
+  const portraitTall = !shortView && narrowWidth;
   const tab = h.innkeeperTab ?? 'boba';
   regions.push({ id: 'menu_backdrop', x: 0, y: 0, w, h: viewH });
   ctx.fillStyle = 'rgba(12, 8, 16, 0.52)';
   ctx.fillRect(0, 0, w, viewH);
   const pw = Math.min(shortView ? w - 16 : 480, w - 24);
-  const ph = Math.min(shortView ? Math.min(280, partyTop - 14) : Math.min(380, partyTop - 14), partyTop - 14);
+  const phCap = shortView
+    ? 340
+    : portraitTall
+      ? 436
+      : 380;
+  const ph = Math.min(phCap, partyTop - 14);
   const px = (w - pw) / 2;
   const py = Math.max(6, partyTop - ph - 8);
   drawParchmentPanel(ctx, px, py, pw, ph);
@@ -1212,7 +1228,7 @@ export function drawInnkeeperOverlay(
     (id) => h.player.mutationBindings?.[id] === 'semi' || h.player.mutationBindings?.[id] === 'locked',
   );
   const semiActive = semiIds.filter((id) => h.player.mutationBindings?.[id] === 'semi').length;
-  const tabY = py + (shortView ? 44 : 50);
+  const tabY = py + 8 + closeH + 5;
   const tabH = shortView ? 34 : 38;
   const tabGap = 8;
   const tabW = (pw - 32 - tabGap) / 2;
@@ -1263,13 +1279,22 @@ export function drawInnkeeperOverlay(
     ctx.font = 'bold 11px Cinzel, Georgia, serif';
     ctx.fillText('Boba Buff (next expedition)', px + pw / 2, by);
     by += shortView ? 12 : 14;
-    const passLabel =
-      h.width < 520 ? `Mall Pass (${PORTAL_MALL_PASS_COST}g)` : `Portal Mall Pass (${PORTAL_MALL_PASS_COST}g)`;
-    if (shortView) {
+    const passLabel = `Portal Mall Pass (${PORTAL_MALL_PASS_COST}g)`;
+    const showMallPassBtn = !h.player.portalMallPass;
+    const useBobaGrid = shortView || narrowWidth;
+    if (useBobaGrid) {
       const labels: { text: string; id: string; style: 'gold' | 'dark' }[] = [
-        { text: 'Taro +25 HP', id: 'boba_taro', style: 'gold' },
-        { text: 'Matcha +Mana', id: 'boba_matcha', style: 'dark' },
-        { text: 'Mango +Speed', id: 'boba_mango', style: 'dark' },
+        { text: narrowWidth && shortView ? 'Taro +25 HP' : 'Taro Shield +25 HP', id: 'boba_taro', style: 'gold' },
+        {
+          text: narrowWidth && shortView ? 'Matcha +Mana' : 'Matcha Flow +Mana',
+          id: 'boba_matcha',
+          style: 'dark',
+        },
+        {
+          text: narrowWidth && shortView ? 'Mango +Speed' : 'Mango Dash +Speed',
+          id: 'boba_mango',
+          style: 'dark',
+        },
         { text: 'Next rumor', id: 'innkeeper_rumor', style: 'dark' },
       ];
       for (let i = 0; i < labels.length; i++) {
@@ -1277,7 +1302,6 @@ export function drawInnkeeperOverlay(
         const row = Math.floor(i / 2);
         const btn = labels[i]!;
         const y = by + row * rowStep;
-        if (y + btnH > contentBottom) break;
         drawClickableButton(
           ctx,
           innerX + col * (colW + colGap),
@@ -1291,7 +1315,7 @@ export function drawInnkeeperOverlay(
         );
       }
       const passY = by + 2 * rowStep;
-      if (passY + btnH <= contentBottom) {
+      if (showMallPassBtn) {
         drawClickableButton(ctx, innerX, passY, innerW, btnH, passLabel, 'buy_mall_pass', 'gold', regions);
       }
     } else {
@@ -1300,12 +1324,13 @@ export function drawInnkeeperOverlay(
         { text: 'Matcha Flow +Mana Regen', id: 'boba_matcha', style: 'dark' as const },
         { text: 'Mango Dash +Move Speed', id: 'boba_mango', style: 'dark' as const },
         { text: 'Next rumor', id: 'innkeeper_rumor', style: 'dark' as const },
-        { text: passLabel, id: 'buy_mall_pass', style: 'gold' as const },
       ];
       for (const row of bobaRows) {
-        if (by + btnH > contentBottom) break;
         drawClickableButton(ctx, innerX, by, innerW, btnH, row.text, row.id, row.style, regions);
         by += rowStep;
+      }
+      if (showMallPassBtn) {
+        drawClickableButton(ctx, innerX, by, innerW, btnH, passLabel, 'buy_mall_pass', 'gold', regions);
       }
     }
   } else {
