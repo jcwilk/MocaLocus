@@ -22,12 +22,27 @@ const PALETTES: Record<number, { body: string; trim: string; accent: string }> =
   5: { body: '#5a5a6a', trim: '#c89b3c', accent: '#b8b8d0' },
 };
 
-function paletteFor(id: string, species: SpeciesId): (typeof PALETTES)[number] {
+function paletteFor(id: string, species: SpeciesId, paletteIdx?: number): (typeof PALETTES)[number] {
+  if (paletteIdx != null && PALETTES[paletteIdx]) return PALETTES[paletteIdx]!;
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
   const sp = SPECIES[species];
   const idx = Math.abs(h + sp.label.length) % 6;
   return PALETTES[idx]!;
+}
+
+function speciesSpriteFilter(species: SpeciesId, id: string): string {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
+  const hueBase: Record<SpeciesId, number> = {
+    rainbow_goblin: 20,
+    elemental_elf: 95,
+    material_gnome: 35,
+    hibi: 310,
+    goli: 210,
+  };
+  const hue = hueBase[species] + (Math.abs(h) % 40) - 20;
+  return `hue-rotate(${hue}deg) saturate(1.12) brightness(1.03)`;
 }
 
 export function drawHubAvatarWorld(
@@ -42,9 +57,10 @@ export function drawHubAvatarWorld(
     role: HubNpcRole;
     facing?: number;
     dancing?: boolean;
+    palette?: number;
   },
 ): void {
-  const pal = paletteFor(opts.id, opts.species);
+  const pal = paletteFor(opts.id, opts.species, opts.palette);
   const bob = Math.sin(time * 5 + x) * (3 / ppu);
   const danceSpin = opts.dancing ? time * 6 : 0;
   const flip = (opts.facing ?? 1) < 0 ? -1 : 1;
@@ -113,6 +129,28 @@ export function drawHubAvatarWorld(
     if (opts.role === 'patron' || opts.role === 'wanderer') {
       ctx.fillStyle = pal.accent;
       ctx.fillRect(w * 0.15, -h * 0.65, w * 0.12, h * 0.35);
+      ctx.fillStyle = pal.trim;
+      ctx.fillRect(-w * 0.35, -h * 0.78, w * 0.7, h * 0.14);
+    }
+    if (opts.species === 'goli') {
+      ctx.fillStyle = pal.body;
+      ctx.fillRect(-w * 0.38, -h * 0.55, w * 0.76, h * 0.18);
+    } else if (opts.species === 'hibi') {
+      ctx.fillStyle = pal.accent;
+      ctx.beginPath();
+      ctx.arc(0, -h * 1.05, w * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (opts.species === 'material_gnome') {
+      ctx.fillStyle = '#8a9aaa';
+      ctx.fillRect(-w * 0.42, -h * 0.72, w * 0.84, h * 0.1);
+    } else if (opts.species === 'elemental_elf') {
+      ctx.strokeStyle = pal.accent;
+      ctx.lineWidth = 0.05;
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.2, -h * 1.08);
+      ctx.lineTo(0, -h * 1.22);
+      ctx.lineTo(w * 0.2, -h * 1.08);
+      ctx.stroke();
     }
   }
 
@@ -138,15 +176,21 @@ export function drawHubCharacterWorld(
     role: HubNpcRole;
     facing?: number;
     dancing?: boolean;
+    palette?: number;
   },
 ): void {
   if (!assets) {
     drawHubAvatarWorld(ctx, x, y, ppu, time, opts);
     return;
   }
-  const useHero = opts.role === 'innkeeper' || opts.species === 'rainbow_goblin';
-  const img = useHero ? assets.spriteHero : assets.spriteCompanion;
-  const baseHpx = opts.role === 'mascot' ? 72 : 88;
+  const useHero = opts.role === 'innkeeper';
+  const img =
+    useHero || opts.species === 'rainbow_goblin'
+      ? assets.spriteHero
+      : opts.species === 'material_gnome'
+        ? assets.spriteCompanion
+        : assets.spriteCompanion;
+  const baseHpx = opts.role === 'mascot' ? 72 : opts.species === 'goli' ? 96 : opts.species === 'hibi' ? 78 : 88;
   const h = baseHpx / ppu;
   const w = (img.width / img.height) * h;
   const bob = Math.sin(time * 5 + x) * (3 / ppu);
@@ -162,10 +206,9 @@ export function drawHubCharacterWorld(
   ctx.rotate(danceSpin * (opts.dancing ? 0.12 : 0));
   ctx.scale(flip, 1);
   if (!useHero) {
-    let hOff = 0;
-    for (let i = 0; i < opts.id.length; i++) hOff = (hOff * 31 + opts.id.charCodeAt(i)) | 0;
-    const hue = Math.abs(hOff) % 360;
-    ctx.filter = `hue-rotate(${hue - 30}deg) saturate(1.08) brightness(1.02)`;
+    ctx.filter = speciesSpriteFilter(opts.species, opts.id);
+  } else if (opts.palette != null) {
+    ctx.filter = `hue-rotate(${opts.palette * 38}deg) saturate(1.05)`;
   }
   ctx.drawImage(img, -w / 2, -h, w, h);
   ctx.filter = 'none';

@@ -1,4 +1,10 @@
-import { damageFromItem } from './items.ts';
+import {
+  attackCooldownForItem,
+  damageFromItem,
+  meleeReachForItem,
+} from './items.ts';
+import type { PaintedLayout } from '../render/sceneSpace.ts';
+import { worldToPainted } from '../render/sceneSpace.ts';
 import { maxHpFromStats, maxManaFromStats } from './character.ts';
 import type { Character, Companion, Entity, Stance, Vec2 } from './types.ts';
 import type { EnemyPatrol } from '../scenes/wildsPatrols.ts';
@@ -111,7 +117,7 @@ export function updateCombat(
 
     if (attack && active.attackCooldown <= 0) {
       meleeAttack(entities, active, playerChar, aimWorld);
-      active.attackCooldown = 0.35;
+      active.attackCooldown = attackCooldownForItem(playerChar.magicItem);
     }
     if (skillQ && (active.healCooldown ?? 0) <= 0 && active.mana >= 5) {
       active.mana -= 5;
@@ -372,21 +378,51 @@ function nearestPlayerSide(entities: Entity[], from: Entity): Entity | undefined
 
 const MELEE_REACH = 2.55;
 
+/** Torso-anchored hit test for touch/mouse (DR-05 v0.10). */
+export function findEnemyAtPointer(
+  entities: Entity[],
+  layout: PaintedLayout,
+  screenX: number,
+  screenY: number,
+  touch: boolean,
+): Entity | undefined {
+  const radius = touch ? 68 : 48;
+  const torsoOffsetY = -36;
+  const enemies = entities.filter((e) => e.isEnemy && e.hp > 0);
+  let best: Entity | undefined;
+  let bestD = Infinity;
+  for (const e of enemies) {
+    const p = worldToPainted(e.pos, layout);
+    const d = Math.hypot(screenX - p.x, screenY - (p.y + torsoOffsetY));
+    if (d < radius && d < bestD) {
+      best = e;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
 /** Enemies within melee reach of `from` (world units). */
 export function enemiesInMeleeRange(
   entities: Entity[],
   from: Vec2,
   maxDist = MELEE_REACH,
+  itemReachBonus = 0,
 ): Entity[] {
+  const reach = maxDist + itemReachBonus;
   return entities.filter(
-    (e) => e.isEnemy && e.hp > 0 && Math.hypot(e.pos.x - from.x, e.pos.y - from.y) <= maxDist,
+    (e) => e.isEnemy && e.hp > 0 && Math.hypot(e.pos.x - from.x, e.pos.y - from.y) <= reach,
   );
 }
 
 export function meleeAttack(entities: Entity[], active: Entity, pc: Character, aim: Vec2): number {
-  const dmg = damageFromItem(pc.magicItem) * (pc.magicItem.weaponKind === 'thrust' ? 1.2 : 1);
+  const kind = pc.magicItem.weaponKind;
+  const kindMul =
+    kind === 'thrust' ? 1.2 : kind === 'bow' ? 1.05 : kind === 'blade' ? 1.15 : 1;
+  const dmg = damageFromItem(pc.magicItem) * kindMul;
   if (dmg <= 0) return 0;
-  const inReach = enemiesInMeleeRange(entities, active.pos);
+  const reachBonus = meleeReachForItem(pc.magicItem) - MELEE_REACH;
+  const inReach = enemiesInMeleeRange(entities, active.pos, MELEE_REACH, reachBonus);
   if (!inReach.length) return 0;
   const toAim = Math.atan2(aim.y - active.pos.y, aim.x - active.pos.x);
   const arc = Math.PI * 0.72;

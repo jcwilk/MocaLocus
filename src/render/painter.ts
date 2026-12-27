@@ -1,4 +1,4 @@
-import type { Entity, Vec2 } from '../game/types.ts';
+import type { Entity, Gem, ItemPart, MagicItem, Vec2 } from '../game/types.ts';
 import type { GameAssets } from './assets.ts';
 import { drawProceduralInnHub } from './innProcedural.ts';
 import { drawProceduralMallHub } from './mallProcedural.ts';
@@ -11,9 +11,13 @@ import {
 
 export interface PickupOrb {
   pos: Vec2;
-  kind: 'mana' | 'stamina' | 'loot';
+  kind: 'mana' | 'stamina' | 'loot' | 'part' | 'gem' | 'weapon';
   t: number;
   amount: number;
+  label?: string;
+  payloadPart?: ItemPart;
+  payloadGem?: Gem;
+  payloadWeapon?: MagicItem;
 }
 
 export interface FxProjectile {
@@ -564,16 +568,34 @@ export function drawPickups(
   for (const o of orbs) {
     const p = worldToPainted(o.pos, layout);
     const bob = Math.sin(t * 6 + o.t) * 4;
-    const g = ctx.createRadialGradient(p.x, p.y + bob - 6, 0, p.x, p.y + bob, 14);
+    const sparkle = 0.65 + Math.sin(t * 8 + o.t * 3) * 0.35;
     const col =
-      o.kind === 'mana' ? '#48b8ff' : o.kind === 'stamina' ? '#5ce0b0' : '#e4c068';
+      o.kind === 'mana'
+        ? '#48b8ff'
+        : o.kind === 'stamina'
+          ? '#5ce0b0'
+          : o.kind === 'gem'
+            ? '#b366ff'
+            : o.kind === 'weapon'
+              ? '#e4c068'
+              : o.kind === 'part'
+                ? '#7fd4ff'
+                : '#e4c068';
+    const g = ctx.createRadialGradient(p.x, p.y + bob - 6, 0, p.x, p.y + bob, 18);
     g.addColorStop(0, '#fff');
     g.addColorStop(0.35, col);
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(p.x, p.y + bob, 11, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y + bob, 12, 0, Math.PI * 2);
     ctx.fill();
+    for (let s = 0; s < 4; s++) {
+      const a = t * 5 + o.t + s * 1.57;
+      ctx.fillStyle = `rgba(255, 248, 220, ${sparkle * 0.9})`;
+      ctx.beginPath();
+      ctx.arc(p.x + Math.cos(a) * 16, p.y + bob + Math.sin(a) * 10, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 }
 

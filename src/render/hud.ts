@@ -68,6 +68,7 @@ export interface HudContext {
   socketSelectedGem?: number | null;
   inventoryParts?: ItemPart[];
   inventoryGems?: Gem[];
+  inventoryWeapons?: MagicItem[];
   pendingSwapPartId?: string | null;
   pendingSwapGemId?: string | null;
   conflictOverlayOpen?: boolean;
@@ -2438,7 +2439,19 @@ function drawEquippedSocketsColumn(
   y += landscapeBench ? 14 : compact ? 16 : 20;
   ctx.font = landscapeBench ? '10px "Source Serif 4", Georgia, serif' : '12px "Source Serif 4", Georgia, serif';
   ctx.fillText(truncateText(ctx, p.magicItem.name, colW - 8), leftX, y);
-  y += landscapeBench ? 14 : compact ? 18 : 22;
+  y += landscapeBench ? 12 : compact ? 14 : 16;
+  ctx.font = landscapeBench ? '8px "Source Serif 4", Georgia, serif' : '10px "Source Serif 4", Georgia, serif';
+  const chaos = Math.round((p.magicItem.chaosAffinity ?? 0) * 100);
+  ctx.fillText(
+    truncateText(
+      ctx,
+      `Dmg ${damageFromItem(p.magicItem).toFixed(0)} · ${p.magicItem.weaponKind} · Chaos ${chaos}%`,
+      colW - 4,
+    ),
+    leftX,
+    y,
+  );
+  y += landscapeBench ? 12 : compact ? 16 : 18;
   ctx.font = 'bold 10px Cinzel, Georgia, serif';
   ctx.fillText('Part sockets', leftX, y);
   y += landscapeBench ? 10 : 14;
@@ -2469,6 +2482,21 @@ function drawEquippedSocketsColumn(
       leftX + icon + 6,
       sy + icon / 2 + (landscapeBench ? 3 : 4),
     );
+    if (part && colW > 140) {
+      const ux = leftX + colW - (landscapeBench ? 44 : 52);
+      drawClickableButton(
+        ctx,
+        ux,
+        sy,
+        landscapeBench ? 40 : 48,
+        landscapeBench ? 22 : 26,
+        'Out',
+        `unsocket_part_${i}`,
+        'dark',
+        regions,
+        { exactTouch: true },
+      );
+    }
     regions.push({ id: `select_part_slot_${i}`, x: leftX, y: sy, w: icon, h: icon });
     y += rowH;
   }
@@ -2508,6 +2536,21 @@ function drawEquippedSocketsColumn(
         leftX + icon + 6,
         sy + icon / 2,
       );
+      if (colW > 140) {
+        const ux = leftX + colW - (landscapeBench ? 44 : 52);
+        drawClickableButton(
+          ctx,
+          ux,
+          sy,
+          landscapeBench ? 40 : 48,
+          landscapeBench ? 22 : 26,
+          'Out',
+          `unsocket_gem_${i}`,
+          'dark',
+          regions,
+          { exactTouch: true },
+        );
+      }
     }
     regions.push({ id: `select_gem_slot_${i}`, x: leftX, y: sy, w: icon, h: icon });
     y += rowH;
@@ -2552,9 +2595,32 @@ function drawSpareInventoryColumn(
 ): void {
   const parts = h.inventoryParts ?? PART_POOL;
   const gems = h.inventoryGems ?? GEM_POOL;
+  const weapons = h.inventoryWeapons ?? [];
   let y = topY;
   ctx.fillStyle = PARCHMENT;
   ctx.textAlign = 'left';
+
+  if (weapons.length > 0) {
+    ctx.font = landscape ? 'bold 11px Cinzel, Georgia, serif' : 'bold 12px Cinzel, Georgia, serif';
+    ctx.fillText('Weapon stash', rightX, y);
+    y += landscape ? 14 : 18;
+    const btnH = landscape ? 30 : 34;
+    weapons.slice(0, landscape ? 3 : 4).forEach((w, i) => {
+      drawClickableButton(
+        ctx,
+        rightX,
+        y + i * (btnH + 6),
+        colW,
+        btnH,
+        truncateText(ctx, `${w.name} (${damageFromItem(w).toFixed(0)} dmg)`, colW - 10),
+        `equip_weapon_${w.id}`,
+        'gold',
+        regions,
+        { exactTouch: true },
+      );
+    });
+    y += weapons.slice(0, landscape ? 3 : 4).length * (btnH + 6) + 8;
+  }
 
   if (landscape) {
     ctx.font = 'bold 12px Cinzel, Georgia, serif';
@@ -2665,6 +2731,36 @@ function drawSpareInventoryColumn(
   );
 }
 
+export function drawPickupToast(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  text: string,
+  timer: number,
+): void {
+  const alpha = Math.min(1, timer / 0.35);
+  const padX = 14;
+  ctx.font = 'bold 12px Cinzel, Georgia, serif';
+  const tw = Math.min(width - 40, ctx.measureText(text).width + padX * 2);
+  const th = 38;
+  const x = (width - tw) / 2;
+  const y = height - Math.min(160, height * 0.22);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = 'rgba(20, 12, 28, 0.88)';
+  ctx.strokeStyle = '#e4c068';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(x, y, tw, th, 8);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#f8edd4';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(truncateText(ctx, text, tw - padX * 2), x + tw / 2, y + th / 2);
+  ctx.restore();
+}
+
 export function drawSocketSwapper(
   ctx: CanvasRenderingContext2D,
   h: HudContext,
@@ -2692,7 +2788,7 @@ export function drawSocketSwapper(
   ctx.fillStyle = PARCHMENT;
   ctx.font = landscape ? 'bold 14px Cinzel, Georgia, serif' : 'bold 17px Cinzel, Georgia, serif';
   ctx.textAlign = 'left';
-  ctx.fillText('Magic Item Bench', x + 16, top + 26);
+  ctx.fillText('Gear & Socket Workshop', x + 16, top + 26);
 
   const equipBottom = stack
     ? frameTop + Math.floor((frameBottom - frameTop) * 0.44)

@@ -72,35 +72,47 @@ function drawMallCobbleLanes(
   w: number,
   h: number,
 ): void {
-  const cols = 11;
-  const rows = 7;
+  fillWorldQuad(ctx, layout, ox, oy, w, h, '#8a6048');
+  const cols = 9;
+  const rows = 6;
   const cw = w / cols;
   const rh = h / rows;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const light = (r + c) % 2 === 0;
-      const base = light ? '#d4a574' : '#b87848';
-      fillWorldQuad(ctx, layout, ox + c * cw, oy + r * rh, cw * 0.96, rh * 0.92, base);
-      fillWorldQuad(
-        ctx,
-        layout,
-        ox + c * cw + cw * 0.04,
-        oy + r * rh + rh * 0.06,
-        cw * 0.42,
-        rh * 0.38,
-        light ? 'rgba(255, 230, 190, 0.22)' : 'rgba(60, 35, 22, 0.18)',
+      const jitterX = ((r * 7 + c * 11) % 5) * 0.02;
+      const jitterY = ((r * 3 + c * 13) % 4) * 0.02;
+      const sx = ox + c * cw + cw * 0.14 + jitterX;
+      const sy = oy + r * rh + rh * 0.12 + jitterY;
+      const sw = cw * 0.72;
+      const sh = rh * 0.7;
+      const tone = (r + c + ((r * c) % 3)) % 4;
+      const base =
+        tone === 0 ? '#ddb078' : tone === 1 ? '#c99862' : tone === 2 ? '#e8c090' : '#b07848';
+      const center = worldToPainted({ x: sx + sw / 2, y: sy + sh / 2 }, layout);
+      const rx = (sw * layout.pixelsPerUnit) / 2;
+      const ry = (sh * layout.pixelsPerUnit) / 2.4;
+      ctx.fillStyle = 'rgba(55, 35, 24, 0.55)';
+      ctx.beginPath();
+      ctx.ellipse(center.x + 2, center.y + 3, rx * 0.92, ry * 0.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      const grad = ctx.createRadialGradient(
+        center.x - rx * 0.2,
+        center.y - ry * 0.25,
+        1,
+        center.x,
+        center.y,
+        Math.max(rx, ry),
       );
-      if ((r * 3 + c) % 5 === 0) {
-        fillWorldQuad(
-          ctx,
-          layout,
-          ox + c * cw + cw * 0.22,
-          oy + r * rh + rh * 0.28,
-          cw * 0.14,
-          rh * 0.14,
-          'rgba(70, 45, 30, 0.4)',
-        );
-      }
+      grad.addColorStop(0, 'rgba(255, 240, 210, 0.55)');
+      grad.addColorStop(0.45, base);
+      grad.addColorStop(1, 'rgba(90, 55, 35, 0.95)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(center.x, center.y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(70, 45, 28, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
     }
   }
 }
@@ -118,15 +130,29 @@ function drawMallLanternRow(
     const lx = ox + (span * (i + 0.5)) / n;
     const sway = Math.sin(t * 2 + i * 0.7) * 0.04;
     hubContactShadowScreen(ctx, layout, lx, oy + 0.15, 0.2, 0.08, 0.18);
+    drawScreenIsoBox(ctx, layout, lx + sway - 0.05, oy - 0.42, 0.1, 0.08, 0.12, {
+      top: '#5c4030',
+      left: '#3c2818',
+      right: '#2a1808',
+    });
     drawScreenIsoBox(ctx, layout, lx + sway - 0.03, oy - 0.35, 0.06, 0.06, 0.55, {
       top: '#4a3828',
       left: '#2c1d14',
       right: '#1a1008',
     });
+    fillWorldQuad(
+      ctx,
+      layout,
+      lx + sway - 0.04,
+      oy - 0.28,
+      0.08,
+      0.14,
+      `rgba(255, 220, 160, ${0.35 + Math.sin(t * 3 + i) * 0.08})`,
+    );
     const warm = 0.55 + Math.sin(t * 4 + i) * 0.2;
     const lc = worldToPainted({ x: lx, y: oy - 0.15 }, layout);
     const ppu = layout.pixelsPerUnit;
-    const g = ctx.createRadialGradient(lc.x, lc.y, 2, lc.x, lc.y, 0.55 * ppu);
+    const g = ctx.createRadialGradient(lc.x, lc.y, 2, lc.x, lc.y, 0.72 * ppu);
     g.addColorStop(0, `rgba(255, 220, 150, ${warm})`);
     g.addColorStop(0.35, `rgba(255, 170, 80, ${warm * 0.55})`);
     g.addColorStop(0.7, `rgba(200, 90, 40, ${warm * 0.2})`);
@@ -193,6 +219,11 @@ function drawMarketBooth(
 ): void {
   hubContactShadowScreen(ctx, layout, ox + 0.9, oy + 0.55, 1.35, 0.32, 0.28);
   fillWorldQuad(ctx, layout, ox - 0.06, oy + 0.08, 1.82, 1.08, 'rgba(60, 40, 28, 0.12)');
+  drawScreenIsoBox(ctx, layout, ox - 0.08, oy + 0.05, 1.86, 1.05, 0.08, {
+    top: '#6b4a32',
+    left: '#4a3020',
+    right: '#3a2418',
+  });
   for (const corner of [
     { x: ox, y: oy - 0.15 },
     { x: ox + 1.65, y: oy - 0.15 },
@@ -385,17 +416,32 @@ function drawTradeSealObelisk(ctx: CanvasRenderingContext2D, layout: PaintedLayo
     right: '#b89848',
   });
   const ppu = layout.pixelsPerUnit;
-  ctx.strokeStyle = 'rgba(200, 160, 80, 0.65)';
-  ctx.lineWidth = 1.5;
+  const gleam = 0.55 + Math.sin(t * 5) * 0.25;
   const runeY = y - 0.12;
+  ctx.strokeStyle = `rgba(90, 220, 255, ${0.55 + gleam * 0.35})`;
+  ctx.lineWidth = 2;
   for (let i = -2; i <= 2; i++) {
     const rc = worldToPainted({ x: x + i * 0.11, y: runeY }, layout);
     ctx.beginPath();
-    ctx.moveTo(rc.x, rc.y - 0.06 * ppu);
-    ctx.lineTo(rc.x, rc.y + 0.06 * ppu);
+    ctx.moveTo(rc.x - 4, rc.y);
+    ctx.lineTo(rc.x, rc.y - 0.08 * ppu);
+    ctx.lineTo(rc.x + 4, rc.y);
+    ctx.lineTo(rc.x, rc.y + 0.08 * ppu);
+    ctx.closePath();
     ctx.stroke();
+    ctx.fillStyle = `rgba(255, 220, 120, ${gleam * 0.45})`;
+    ctx.beginPath();
+    ctx.arc(rc.x, rc.y, 3, 0, Math.PI * 2);
+    ctx.fill();
   }
-  const gleam = 0.55 + Math.sin(t * 5) * 0.25;
+  const obTop = worldToPainted({ x, y: y - 0.52 }, layout);
+  const cyanGlow = ctx.createRadialGradient(obTop.x, obTop.y, 2, obTop.x, obTop.y, 0.4 * ppu);
+  cyanGlow.addColorStop(0, `rgba(120, 240, 255, ${gleam * 0.5})`);
+  cyanGlow.addColorStop(1, 'rgba(40, 80, 120, 0)');
+  ctx.fillStyle = cyanGlow;
+  ctx.beginPath();
+  ctx.arc(obTop.x, obTop.y, 0.38 * ppu, 0, Math.PI * 2);
+  ctx.fill();
   const sealC = worldToPainted({ x, y: y - 0.55 }, layout);
   const g = ctx.createRadialGradient(sealC.x, sealC.y, 2, sealC.x, sealC.y, 0.35 * ppu);
   g.addColorStop(0, `rgba(255, 230, 140, ${gleam})`);

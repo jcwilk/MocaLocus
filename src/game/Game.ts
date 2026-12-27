@@ -14,10 +14,22 @@ import type {
   Quest,
   SpeciesId,
   Stance,
+  MagicItem,
   StatKey,
   Vec2,
 } from './types.ts';
-import { BOUTIQUE_CHAOS_OFFERS, BOUTIQUE_PART_OFFERS, GEM_POOL, PART_POOL } from './items.ts';
+import {
+  attackCooldownForItem,
+  BOUTIQUE_CHAOS_OFFERS,
+  BOUTIQUE_PART_OFFERS,
+  cloneMagicItem,
+  GEM_POOL,
+  meleeReachForItem,
+  PART_POOL,
+  resolveGroundLoot,
+  rollChestGroundLoot,
+  rollEnemyGroundLoot,
+} from './items.ts';
 import {
   clampInnPos,
   INN_AMBIENT_NPCS,
@@ -130,6 +142,7 @@ import {
   drawParchmentPanel,
   drawQuestBoardTimber,
   drawRunSummaryOverlay,
+  drawPickupToast,
   drawSocketSwapper,
   type HudContext,
 } from '../render/hud.ts';
@@ -182,6 +195,7 @@ import {
 import {
   characterToEntity,
   enemiesInMeleeRange,
+  findEnemyAtPointer,
   meleeAttack,
   pickupMana,
   spawnEnemy,
@@ -257,7 +271,9 @@ export class Game {
   quests: Quest[] = [];
   inventoryParts = [...PART_POOL];
   inventoryGems = [...GEM_POOL];
+  inventoryWeapons: MagicItem[] = [];
   runLoot = 0;
+  wildsChestClaimed = new Set<string>();
   wildsSeed = 42;
   runNumber = 1;
   completedRuns = 0;
@@ -342,6 +358,8 @@ export class Game {
   wildsFocusKey: string | null = null;
   codexToastTimer = 0;
   codexToastText = '';
+  pickupToastTimer = 0;
+  pickupToastText = '';
   innkeeperTab: 'boba' | 'healer' = 'boba';
   regionsCleared: string[] = [];
   hubSpeechBubbles: { key: string; text: string; timer: number; wx: number; wy: number }[] = [];
@@ -550,14 +568,12 @@ export class Game {
         return;
       }
       this.wildsFocusKey = null;
-      const enemies = this.entities.filter((e) => e.isEnemy && e.hp > 0);
-      let enemyHit: (typeof enemies)[0] | undefined;
-      for (const e of enemies) {
-        const p = worldToPainted(e.pos, layout);
-        if (Math.hypot(p.x - mx, p.y - my) < 40) {
-          enemyHit = e;
-          break;
-        }
+      const touch = this.input.prefersPointer || this.input.lastPointerType !== 'mouse';
+      const enemyHit = findEnemyAtPointer(this.entities, layout, mx, my, touch);
+      const pickupHit = this.pickupAtScreen(mx, my, layout);
+      if (pickupHit) {
+        this.collectPickupOrb(pickupHit);
+        return;
       }
       this.addTapRipple(mx, my);
       if (this.explorationDone) {
@@ -593,7 +609,10 @@ export class Game {
     const active = party[this.activePartyIndex] ?? this.player;
     const activeEnt = this.entities.find((e) => e.id === active.id);
     if (!activeEnt) return;
-    const inRange = enemiesInMeleeRange(this.entities, activeEnt.pos).some((e) => e.id === enemyId);
+    const reachBonus = meleeReachForItem(active.magicItem) - 2.55;
+    const inRange = enemiesInMeleeRange(this.entities, activeEnt.pos, 2.55, reachBonus).some(
+      (e) => e.id === enemyId,
+    );
     if (inRange && activeEnt.attackCooldown <= 0) {
       this.performBasicAttack(activeEnt, active, enemy.pos);
     } else {
@@ -610,7 +629,7 @@ export class Game {
   performBasicAttack(activeEnt: ReturnType<typeof characterToEntity>, char: Character, aim: Vec2): void {
     activeEnt.facing = Math.atan2(aim.y - activeEnt.pos.y, aim.x - activeEnt.pos.x);
     const dmg = meleeAttack(this.entities, activeEnt, char, aim);
-    activeEnt.attackCooldown = 0.35;
+    activeEnt.attackCooldown = attackCooldownForItem(char.magicItem);
     this.attackLunge = 1;
     this.slashes.push({
       pos: { ...activeEnt.pos },
@@ -668,6 +687,178 @@ export class Game {
         this.hint = `Socketed ${next.name}`;
       }
       this.pendingSwapGemId = null;
+    }
+  }
+
+  showPickupToast(text: string): void {
+    this.pickupToastText = text;
+    this.pickupToastTimer = 2.4;
+    this.hint = text;
+  }
+
+  unsocketPart(slot: number): void {
+    const item = this.player.magicItem;
+    const prev = item.partSlots[slot];
+    if (!prev) return;
+    const slots = [...item.partSlots];
+    slots[slot] = null;
+    item.partSlots = slots;
+    this.inventoryParts.push(prev);
+    this.showPickupToast(`Unsocketed ${prev.name}`);
+  }
+
+  unsocketGem(slot: number): void {
+    const item = this.player.magicItem;
+    const prev = item.gemSlots[slot];
+    if (!prev) return;
+    const slots = [...item.gemSlots];
+    slots[slot] = null;
+    item.gemSlots = slots;
+    this.inventoryGems.push(prev);
+    this.showPickupToast(`Removed ${prev.name}`);
+  }
+
+  equipWeaponFromInventory(weaponInstanceId: string): void {
+    const idx = this.inventoryWeapons.findIndex((w) => w.id === weaponInstanceId);
+    if (idx < 0) return;
+    const next = this.inventoryWeapons[idx]!;
+    this.inventoryWeapons.splice(idx, 1);
+    this.inventoryWeapons.push(cloneMagicItem(this.player.magicItem));
+    this.player.magicItem = cloneMagicItem(next);
+    this.showPickupToast(`Equipped ${this.player.magicItem.name}`);
+  }
+
+  spawnLootOrbsAt(pos: Vec2, rolls: ReturnType<typeof rollEnemyGroundLoot>, scatterSeed: number): void {
+    const rng = mulberry32(scatterSeed);
+    rolls.forEach((roll, i) => {
+      const resolved = resolveGroundLoot(roll);
+      const angle = rng() * Math.PI * 2;
+      const dist = 0.35 + rng() * 0.55 + i * 0.08;
+      const orbPos = {
+        x: pos.x + Math.cos(angle) * dist,
+        y: pos.y + Math.sin(angle) * dist * 0.65,
+      };
+      if (resolved.part) {
+        const part = resolved.part;
+        this.pickups.push({
+          pos: orbPos,
+          kind: 'part',
+          t: rng() * 6,
+          amount: 1,
+          label: part.name,
+          payloadPart: part,
+        });
+      } else if (resolved.gem) {
+        const gem = resolved.gem;
+        this.pickups.push({
+          pos: orbPos,
+          kind: 'gem',
+          t: rng() * 6,
+          amount: 1,
+          label: gem.name,
+          payloadGem: gem,
+        });
+      } else if (resolved.weapon) {
+        const weapon = resolved.weapon;
+        weapon.id = `${weapon.id}_loot_${Math.floor(rng() * 1e9)}`;
+        this.pickups.push({
+          pos: orbPos,
+          kind: 'weapon',
+          t: rng() * 6,
+          amount: 1,
+          label: weapon.name,
+          payloadWeapon: weapon,
+        });
+      } else {
+        this.pickups.push({
+          pos: orbPos,
+          kind: resolved.kind === 'stamina' ? 'stamina' : 'mana',
+          t: rng() * 6,
+          amount: resolved.amount ?? 8,
+          label: resolved.label,
+        });
+      }
+    });
+  }
+
+  pickupAtScreen(mx: number, my: number, layout: ReturnType<typeof this.wildsLayout>): PickupOrb | null {
+    const touch = this.input.prefersPointer || this.input.lastPointerType !== 'mouse';
+    const radius = touch ? 52 : 36;
+    let best: (typeof this.pickups)[0] | null = null;
+    let bestD = Infinity;
+    for (const o of this.pickups) {
+      const p = worldToPainted(o.pos, layout);
+      const d = Math.hypot(p.x - mx, p.y - my);
+      if (d < radius && d < bestD) {
+        best = o;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  collectPickupOrb(orb: PickupOrb, silent = false): void {
+    if (orb.kind === 'part' && orb.payloadPart) {
+      this.inventoryParts.push(orb.payloadPart);
+      if (!silent) this.showPickupToast(`Picked up ${orb.payloadPart.name}`);
+    } else if (orb.kind === 'gem' && orb.payloadGem) {
+      this.inventoryGems.push(orb.payloadGem);
+      if (!silent) this.showPickupToast(`Picked up ${orb.payloadGem.name}`);
+    } else if (orb.kind === 'weapon' && orb.payloadWeapon) {
+      this.inventoryWeapons.push(orb.payloadWeapon);
+      if (!silent) this.showPickupToast(`Found ${orb.payloadWeapon.name}`);
+    } else if (orb.kind === 'loot') {
+      this.runLoot += Math.max(1, Math.round(orb.amount / 4));
+      if (!silent) this.showPickupToast('Loot sparkle collected');
+    } else {
+      const party = this.getPartyCharacters();
+      const active = this.entities.find(
+        (e) => e.id === (party[this.activePartyIndex]?.id ?? 'player'),
+      );
+      if (active) {
+        const manaMul = this.player.bobaBuff === 'matcha_flow' ? 1.3 : 1;
+        if (orb.kind === 'mana')
+          active.mana = Math.min(active.maxMana, active.mana + orb.amount * manaMul);
+        else active.mana = Math.min(active.maxMana, active.mana + orb.amount * 0.5 * manaMul);
+      }
+      if (!silent) this.showPickupToast(orb.label ?? 'Orb collected');
+    }
+    this.pickups = this.pickups.filter((p) => p !== orb);
+  }
+
+  collectAllGroundLoot(autoToast = true): void {
+    if (!this.pickups.length) return;
+    const copy = [...this.pickups];
+    this.pickups = [];
+    for (const orb of copy) this.collectPickupOrb(orb, true);
+    if (autoToast && copy.length) this.showPickupToast(`Auto-collected ${copy.length} ground items`);
+  }
+
+  clearingHostileAlive(clearingId: string): boolean {
+    for (const patrol of this.wildsPatrols) {
+      if (patrol.clearingId !== clearingId) continue;
+      for (const mid of patrol.memberIds) {
+        const e = this.entities.find((x) => x.id === mid);
+        if (e && e.hp > 0) return true;
+      }
+    }
+    const boss = this.entities.find((e) => e.id === `e_${clearingId}_boss`);
+    return !!(boss && boss.hp > 0);
+  }
+
+  checkClearingChestLoot(): void {
+    if (!this.wildsMap) return;
+    const rng = mulberry32(this.wildsSeed ^ this.runTimer ^ 0xc41e);
+    for (const cl of this.wildsMap.clearings) {
+      if (cl.role === 'arrival' || this.wildsChestClaimed.has(cl.id)) continue;
+      if (this.clearingHostileAlive(cl.id)) continue;
+      const hadThreat =
+        this.wildsPatrols.some((p) => p.clearingId === cl.id) || cl.hasMiniboss;
+      if (!hadThreat && cl.loot < 2) continue;
+      this.wildsChestClaimed.add(cl.id);
+      const rolls = rollChestGroundLoot(rng, Math.max(1, Math.min(cl.loot, 4)));
+      this.spawnLootOrbsAt(cl.center, rolls, this.wildsSeed ^ cl.id.charCodeAt(0));
+      this.showPickupToast('Chest cleared — loot sparkles!');
     }
   }
 
@@ -877,6 +1068,18 @@ export class Game {
     }
     if (id.startsWith('inv_gem_')) {
       this.pendingSwapGemId = id.replace('inv_gem_', '');
+      return;
+    }
+    if (id.startsWith('unsocket_part_')) {
+      this.unsocketPart(Number(id.split('_').pop()));
+      return;
+    }
+    if (id.startsWith('unsocket_gem_')) {
+      this.unsocketGem(Number(id.split('_').pop()));
+      return;
+    }
+    if (id.startsWith('equip_weapon_')) {
+      this.equipWeaponFromInventory(id.replace('equip_weapon_', ''));
       return;
     }
     if (id === 'hub_emote_sip') this.handleHubEmote('sip');
@@ -1194,6 +1397,7 @@ export class Game {
     this.quests = s.quests;
     this.inventoryParts = s.inventoryParts;
     this.inventoryGems = s.inventoryGems;
+    this.inventoryWeapons = s.inventoryWeapons ?? [];
     this.runLoot = s.runLoot;
     this.wildsSeed = s.wildsSeed;
     this.runNumber = Math.max(1, s.runNumber ?? 1);
@@ -1265,13 +1469,14 @@ export class Game {
 
   snapshot(): GameSnapshot {
     return {
-      version: 5,
+      version: 6,
       player: this.player,
       companions: this.companions,
       partyIds: this.partyIds,
       quests: this.quests,
       inventoryParts: this.inventoryParts,
       inventoryGems: this.inventoryGems,
+      inventoryWeapons: this.inventoryWeapons,
       runLoot: this.runLoot,
       wildsSeed: this.wildsSeed,
       runNumber: this.runNumber,
@@ -1360,6 +1565,7 @@ export class Game {
     this.time += dt;
     if (this.saveToastTimer > 0) this.saveToastTimer = Math.max(0, this.saveToastTimer - dt);
     if (this.codexToastTimer > 0) this.codexToastTimer = Math.max(0, this.codexToastTimer - dt);
+    if (this.pickupToastTimer > 0) this.pickupToastTimer = Math.max(0, this.pickupToastTimer - dt);
     if (this.mascotSparkleTimer > 0) this.mascotSparkleTimer = Math.max(0, this.mascotSparkleTimer - dt);
     this.hubSpeechBubbles = this.hubSpeechBubbles
       .map((b) => ({ ...b, timer: b.timer - dt }))
@@ -1590,6 +1796,29 @@ export class Game {
       pos.y += (target.y - pos.y) * step;
       this.innMillPos[adv.id] = clampInnPos(pos);
     });
+    const minSep = 1.2;
+    const castIds = castList.map((a) => a.id);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < castIds.length; i++) {
+        for (let j = i + 1; j < castIds.length; j++) {
+          const pi = this.innMillPos[castIds[i]!];
+          const pj = this.innMillPos[castIds[j]!];
+          if (!pi || !pj) continue;
+          const dx = pj.x - pi.x;
+          const dy = pj.y - pi.y;
+          const d = Math.hypot(dx, dy);
+          if (d < minSep && d > 0.02) {
+            const push = (minSep - d) * 0.5;
+            pi.x -= (dx / d) * push;
+            pi.y -= (dy / d) * push;
+            pj.x += (dx / d) * push;
+            pj.y += (dy / d) * push;
+            this.innMillPos[castIds[i]!] = clampInnPos(pi);
+            this.innMillPos[castIds[j]!] = clampInnPos(pj);
+          }
+        }
+      }
+    }
     this.updateTapRipples(dt);
   }
 
@@ -1785,7 +2014,9 @@ export class Game {
         this.overlay = 'party_roster';
         break;
       case 'merchant_gear':
-        this.overlay = 'merchant_gear';
+        this.overlay = 'socket_swapper';
+        this.socketSelectedPart = 0;
+        this.socketSelectedGem = null;
         break;
       case 'merchant_parts':
         this.overlay = 'socket_swapper';
@@ -1958,6 +2189,8 @@ export class Game {
     this.explorationDone = false;
     this.objectiveComplete = false;
     this.relicCollected = false;
+    this.wildsChestClaimed.clear();
+    this.pickups = [];
     this.runStartXp = this.player.xp;
     this.runStartMutations = [...this.player.mutationIds];
     const spawn = this.wildsArrivalPos();
@@ -2138,6 +2371,7 @@ export class Game {
   }
 
   openRunSummary(): void {
+    this.collectAllGroundLoot();
     this.runSummaryXp = xpEarnedSinceRunStart(this.player, this.runStartXp);
     this.paused = true;
     this.overlay = 'run_summary';
@@ -2294,15 +2528,14 @@ export class Game {
     const deadEnemies = this.entities.filter((x) => x.isEnemy && x.hp <= 0);
     for (const d of deadEnemies) {
       this.runLoot += 1;
-      this.pickups.push({
-        pos: { ...d.pos },
-        kind: d.maxHp > 100 ? 'loot' : Math.random() > 0.5 ? 'mana' : 'stamina',
-        t: Math.random() * 10,
-        amount: 8,
-      });
+      let seed = 0;
+      for (let i = 0; i < d.id.length; i++) seed = (seed * 31 + d.id.charCodeAt(i)) | 0;
+      const rolls = rollEnemyGroundLoot(mulberry32(seed ^ this.wildsSeed), d.maxHp > 100);
+      this.spawnLootOrbsAt(d.pos, rolls, seed);
     }
     this.entities = this.entities.filter((e) => !e.isEnemy || e.hp > 0);
     this.updatePickups(dt);
+    this.checkClearingChestLoot();
     this.updateFx(dt);
     this.clampWildsMovement();
     this.checkObjectiveProgress();
@@ -2382,6 +2615,9 @@ export class Game {
     if (this.overlay === 'socket_swapper') {
       drawSocketSwapper(ctx, this.hudBase(), regions);
     }
+    if (this.pickupToastTimer > 0 && this.pickupToastText) {
+      drawPickupToast(ctx, this.viewW, this.viewH, this.pickupToastText, this.pickupToastTimer);
+    }
     this.uiRegions = regions;
   }
 
@@ -2409,6 +2645,7 @@ export class Game {
       socketSelectedGem: this.socketSelectedGem,
       inventoryParts: this.inventoryParts,
       inventoryGems: this.inventoryGems,
+      inventoryWeapons: this.inventoryWeapons,
       pendingSwapPartId: this.pendingSwapPartId,
       pendingSwapGemId: this.pendingSwapGemId,
       conflictOverlayOpen: this.overlay === 'conflict',
@@ -2481,9 +2718,12 @@ export class Game {
   }
 
   nearestEnemyInMeleeRange(from: Vec2): ReturnType<typeof characterToEntity> | undefined {
+    const party = this.getPartyCharacters();
+    const active = party[this.activePartyIndex] ?? this.player;
+    const reachBonus = meleeReachForItem(active.magicItem) - 2.55;
     let best: (typeof this.entities)[0] | undefined;
     let bestD = 999;
-    for (const e of enemiesInMeleeRange(this.entities, from)) {
+    for (const e of enemiesInMeleeRange(this.entities, from, 2.55, reachBonus)) {
       const d = Math.hypot(e.pos.x - from.x, e.pos.y - from.y);
       if (d < bestD) {
         bestD = d;
@@ -2524,18 +2764,16 @@ export class Game {
     const party = this.getPartyCharacters();
     const active = this.entities.find((e) => e.id === (party[this.activePartyIndex]?.id ?? 'player'));
     if (!active) return;
+    const toCollect: PickupOrb[] = [];
     this.pickups = this.pickups.filter((o) => {
       if (Math.hypot(o.pos.x - active.pos.x, o.pos.y - active.pos.y) < 1.3) {
-        const manaMul = this.player.bobaBuff === 'matcha_flow' ? 1.3 : 1;
-        if (o.kind === 'mana')
-          active.mana = Math.min(active.maxMana, active.mana + o.amount * manaMul);
-        else if (o.kind === 'stamina')
-          active.mana = Math.min(active.maxMana, active.mana + o.amount * 0.5 * manaMul);
+        toCollect.push(o);
         return false;
       }
       o.t += dt;
       return true;
     });
+    for (const orb of toCollect) this.collectPickupOrb(orb);
   }
 
   updateFx(dt: number): void {
@@ -2966,6 +3204,7 @@ export class Game {
         species: adv.species,
         role: adv.behavior === 'dance' ? 'dancer' : 'wanderer',
         dancing: adv.behavior === 'dance' || this.danceCelebrateTimer > 0,
+        palette: adv.palette,
       });
     }
     for (const mascot of this.getInnMascotPositions()) {
