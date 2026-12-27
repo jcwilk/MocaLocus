@@ -100,6 +100,8 @@ export interface Character {
   codexUnlocked?: string[];
   /** Active walled region for quests & Wilds mood (DR-176). */
   activeRegionId?: string;
+  /** Stable seed for procedural inn wanderers (DR-168). */
+  innCastSeed?: number;
 }
 
 export type FormationSlot = 'front' | 'flank' | 'back';
@@ -147,6 +149,9 @@ export interface GameSnapshot {
   rumorIndex?: number;
   activeRegionId?: string;
   codexUnlocked?: string[];
+  innCastSeed?: number;
+  /** Region ids cleared at least once (unlocks mascots, DR-168). */
+  regionsCleared?: string[];
 }
 
 export interface Vec2 {

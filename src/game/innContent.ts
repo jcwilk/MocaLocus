@@ -20,6 +20,18 @@ export const INN_PROP_LORE: Record<string, string[]> = {
     'Cracked enamel lists three sieges — the fourth line reads “refill boba”.',
     'You trace guild sigils worn smooth by nervous thumbs.',
   ],
+  prop_notice_board: [
+    'Pinned notice: “No crossbows past the hearth rail. Yes, even fancy ones.”',
+    'A flyer offers double guild marks for polite arena bows.',
+  ],
+  prop_travel_packs: [
+    'Stacked packs smell like Sunlit thyme and nervous optimism.',
+    'Someone tagged each pack with doodled fox ears. Accurate.',
+  ],
+  prop_spice_shelf: [
+    'Taro dust, pearl sugar, and a jar labeled “Chaos — DO NOT SNIFF”.',
+    'Mini boba pearls rattle like lucky dice.',
+  ],
 };
 
 export const INNKEEPER_RUMORS: string[] = [

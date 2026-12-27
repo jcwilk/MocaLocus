@@ -379,13 +379,27 @@ function hubCodexButtonRect(h: { width: number; height: number }): {
   };
 }
 
-export function hubReturnInnButtonRect(h: { width: number; height: number }): {
+export function hubReturnInnButtonRect(
+  h: { width: number; height: number },
+  hubScene: 'inn' | 'mall' = 'inn',
+): {
   x: number;
   y: number;
   w: number;
   h: number;
 } {
   const codex = hubCodexButtonRect(h);
+  const portraitNarrow = h.width < 520;
+  if (hubScene === 'mall' && portraitNarrow) {
+    const gap = 6;
+    const halfW = Math.floor((codex.w - gap) / 2);
+    return {
+      x: codex.x + halfW + gap,
+      y: codex.y,
+      w: halfW,
+      h: codex.h,
+    };
+  }
   return {
     x: codex.x,
     y: codex.y + codex.h + HUB_LEFT_STACK_GAP,
@@ -394,12 +408,26 @@ export function hubReturnInnButtonRect(h: { width: number; height: number }): {
   };
 }
 
+function hubCodexDrawRect(
+  h: { width: number; height: number },
+  hubScene: 'inn' | 'mall',
+): { x: number; y: number; w: number; h: number } {
+  const base = hubCodexButtonRect(h);
+  if (hubScene === 'mall' && h.width < 520) {
+    const gap = 6;
+    const halfW = Math.floor((base.w - gap) / 2);
+    return { x: base.x, y: base.y, w: halfW, h: base.h };
+  }
+  return base;
+}
+
 function drawCodexHubButton(
   ctx: CanvasRenderingContext2D,
   h: HudContext,
   regions: UiRegion[],
 ): void {
-  const { x, y, w, h: bh } = hubCodexButtonRect(h);
+  const scene = h.hubScene ?? 'inn';
+  const { x, y, w, h: bh } = hubCodexDrawRect(h, scene);
   drawClickableButton(ctx, x, y, w, bh, 'Codex', 'open_codex', 'dark', regions, { exactTouch: true });
 }
 
@@ -979,8 +1007,10 @@ export function drawInnHud(
   drawInnPartyButton(ctx, h, regions);
   drawCodexHubButton(ctx, h, regions);
   if (h.hubScene === 'mall') {
-    const ri = hubReturnInnButtonRect(h);
-    drawClickableButton(ctx, ri.x, ri.y, ri.w, ri.h, '← Return Inn', 'mall_return_inn', 'dark', regions);
+    const ri = hubReturnInnButtonRect(h, 'mall');
+    drawClickableButton(ctx, ri.x, ri.y, ri.w, ri.h, '← Return Inn', 'mall_return_inn', 'dark', regions, {
+      exactTouch: true,
+    });
   }
   drawInnEmoteBar(ctx, h, regions, { hubLandscape });
   drawHubPartyBar(ctx, h, regions, { stripBottom: pad });
@@ -1038,8 +1068,17 @@ export function drawPortalTravelOverlay(
   const gridGap = 8;
   const cellH = landscapeCompact ? 54 : 44;
   const footerH = 44;
-  const headerBlock = landscapeCompact ? 88 : 108;
-  const gridH = landscapeCompact ? 2 * cellH + gridGap : 4 * cellH;
+  const regionGridRows = landscapeCompact
+    ? Math.ceil(EXPEDITION_REGIONS.length / 2)
+    : portraitNarrow && EXPEDITION_REGIONS.length > 4
+      ? Math.ceil(EXPEDITION_REGIONS.length / 2)
+      : EXPEDITION_REGIONS.length;
+  const useRegionGrid =
+    landscapeCompact || (portraitNarrow && EXPEDITION_REGIONS.length > 4);
+  const headerBlock = landscapeCompact ? 88 : useRegionGrid ? 98 : 108;
+  const gridH = useRegionGrid
+    ? regionGridRows * cellH + (regionGridRows - 1) * gridGap
+    : regionGridRows * cellH;
   const footerBlock = landscapeCompact ? footerH : footerH * 2 + 12;
   const portraitExtra = portraitNarrow ? 32 : 0;
   const ph = Math.min(headerBlock + gridH + footerBlock + 20 + portraitExtra, partyTop - 14);
@@ -1080,7 +1119,7 @@ export function drawPortalTravelOverlay(
   ry += landscapeCompact ? 12 : 16;
   const innerX = px + innerPad;
   const innerW = pw - innerPad * 2;
-  if (landscapeCompact) {
+  if (useRegionGrid) {
     const colW = (innerW - gridGap) / 2;
     EXPEDITION_REGIONS.forEach((region, idx) => {
       const col = idx % 2;
@@ -1116,23 +1155,44 @@ export function drawPortalTravelOverlay(
       ctx.fillText(sub, cx + colW / 2, cy + btnH + 10);
       ctx.fillStyle = INK;
     });
-    ry += 2 * cellH + gridGap + 4;
+    ry += regionGridRows * cellH + (regionGridRows - 1) * gridGap + 4;
     const halfW = (innerW - gridGap) / 2;
-    drawClickableButton(ctx, innerX, ry, halfW, footerH, 'Enter Wilds', 'portal_travel_wilds', 'gold', regions);
-    if (opts.mallUnlocked) {
-      drawClickableButton(
-        ctx,
-        innerX + halfW + gridGap,
-        ry,
-        halfW,
-        footerH,
-        'Portal Mall',
-        'portal_travel_mall',
-        'dark',
-        regions,
-      );
+    const footerCompact = landscapeCompact;
+    if (footerCompact) {
+      drawClickableButton(ctx, innerX, ry, halfW, footerH, 'Enter Wilds', 'portal_travel_wilds', 'gold', regions);
+      if (opts.mallUnlocked) {
+        drawClickableButton(
+          ctx,
+          innerX + halfW + gridGap,
+          ry,
+          halfW,
+          footerH,
+          'Portal Mall',
+          'portal_travel_mall',
+          'dark',
+          regions,
+        );
+      } else {
+        drawDisabledButton(ctx, innerX + halfW + gridGap, ry, halfW, footerH, 'Mall locked');
+      }
     } else {
-      drawDisabledButton(ctx, innerX + halfW + gridGap, ry, halfW, footerH, 'Mall locked');
+      drawClickableButton(ctx, innerX, ry, innerW, footerH, 'Enter the Wilds', 'portal_travel_wilds', 'gold', regions);
+      ry += footerH + 6;
+      if (opts.mallUnlocked) {
+        drawClickableButton(
+          ctx,
+          innerX,
+          ry,
+          innerW,
+          footerH - 4,
+          'Portal Mall (upscale hub)',
+          'portal_travel_mall',
+          'dark',
+          regions,
+        );
+      } else {
+        drawDisabledButton(ctx, innerX, ry, innerW, footerH - 4, 'Portal Mall — need Apprentice rank');
+      }
     }
   } else {
     const rowH = cellH;

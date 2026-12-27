@@ -25,7 +25,6 @@ import {
   INN_INTERACTABLES,
   INN_MILL_WAYPOINTS,
   INN_NPC_HOME,
-  INN_WANDERERS,
   innInteractableAt,
   innNpcAt,
   innPropTapHit,
@@ -53,7 +52,18 @@ import {
   DEFAULT_REGION_ID,
   questsForRegion,
   regionById,
+  regionEnemyHpScale,
 } from './regions.ts';
+import {
+  generateInnCast,
+  innCastTapHit,
+  innMascotTapHit,
+  mascotDef,
+  mascotHomeOffset,
+  randomCastLine,
+  type InnAdventurer,
+  unlockedMascotIds,
+} from './innCast.ts';
 import { CODEX_ENTRIES, RUMOR_CODEX_UNLOCK } from './codex.ts';
 import {
   cleanseMutation,
@@ -74,7 +84,11 @@ import {
   INN_PROP_LORE,
   INNKEEPER_RUMORS,
 } from './innContent.ts';
-import { drawHubCharacterWorld } from '../render/hubAvatars.ts';
+import {
+  drawHubCharacterWorld,
+  drawHubSpeechBubbleScreen,
+  drawMascotSparkleBurstScreen,
+} from '../render/hubAvatars.ts';
 import { moveInnWithSlide } from '../scenes/innCollision.ts';
 import {
   pushAwayFromArrival,
@@ -327,6 +341,11 @@ export class Game {
   codexToastTimer = 0;
   codexToastText = '';
   innkeeperTab: 'boba' | 'healer' = 'boba';
+  regionsCleared: string[] = [];
+  hubSpeechBubbles: { key: string; text: string; timer: number; wx: number; wy: number }[] = [];
+  mascotSparkleTimer = 0;
+  mascotSparkleId: string | null = null;
+  innCastCache: InnAdventurer[] | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -389,9 +408,20 @@ export class Game {
       const world = this.screenToWorld(mx, my);
       this.addTapRipple(mx, my);
       const npcMap = new Map(INN_NPCS.map((n) => [n.id, this.innNpcWorldPos(n.id)]));
+      const castMap = new Map(
+        this.getInnCast().map((c) => [
+          c.id,
+          this.innMillPos[c.id] ?? { x: 19.5 + c.id.length * 0.1, y: 12.8 },
+        ]),
+      );
+      const mascots = this.getInnMascotPositions();
       const prop = innPropTapHit(world);
       const station = prop ? undefined : innStationTapHit(world) ?? innInteractableAt(world, 0.35);
-      const npcId = station || prop ? null : innNpcAt(world, npcMap, 0.55);
+      const castId = station || prop ? null : innCastTapHit(world, castMap);
+      const mascotId =
+        station || prop || castId ? null : innMascotTapHit(world, mascots, 0.9);
+      const npcId =
+        station || prop || castId || mascotId ? null : innNpcAt(world, npcMap, 0.55);
       const focusKey = station
         ? `zone:${station.zone}`
         : prop
@@ -413,6 +443,22 @@ export class Game {
             : (station?.action ?? station?.label ?? '');
         this.hint = mouseClick && prop ? `${label}` : `${label} — tap again to go`;
         if (!(mouseClick && prop)) return;
+      }
+      if (mascotId) {
+        this.innFocusKey = null;
+        const mpos = mascots.find((m) => m.id === mascotId)!.pos;
+        const dist = Math.hypot(mpos.x - this.innPlayerPos.x, mpos.y - this.innPlayerPos.y);
+        if (dist < 1.2) this.interactInnMascot(mascotId);
+        else this.queueWalkTo(clampInnPos({ x: mpos.x, y: mpos.y + 0.35 }), () => this.interactInnMascot(mascotId));
+        return;
+      }
+      if (castId) {
+        this.innFocusKey = null;
+        const cpos = castMap.get(castId)!;
+        const dist = Math.hypot(cpos.x - this.innPlayerPos.x, cpos.y - this.innPlayerPos.y);
+        if (dist < 1.0) this.interactInnCast(castId);
+        else this.queueWalkTo(clampInnPos(cpos), () => this.interactInnCast(castId));
+        return;
       }
       if (npcId && !prop) {
         this.innFocusKey = null;
@@ -1110,6 +1156,9 @@ export class Game {
     this.scene = 'inn';
     this.partyIds = [];
     this.innCompanionPos = {};
+    this.player.innCastSeed = Math.floor(Math.random() * 1_000_000_000);
+    this.regionsCleared = [];
+    this.innCastCache = null;
     this.hint = 'Welcome to Abobatheosis Inn — tap adventurers to recruit';
   }
 
@@ -1143,6 +1192,8 @@ export class Game {
     this.wildsSeed = s.wildsSeed;
     this.runNumber = Math.max(1, s.runNumber ?? 1);
     this.completedRuns = s.completedRuns ?? 0;
+    this.regionsCleared = s.regionsCleared ?? [];
+    if (s.innCastSeed != null) this.player.innCastSeed = s.innCastSeed;
     this.explorationDone = s.explorationDone;
     this.scene = s.scene === 'wilds' || s.scene === 'mall' ? 'inn' : s.scene;
     this.wildsRunMode = s.wildsRunMode ?? 'standard';
@@ -1154,6 +1205,8 @@ export class Game {
     if (!this.player.codexUnlocked) this.player.codexUnlocked = [];
     if (!this.player.mutationBindings) this.player.mutationBindings = {};
     if (!this.player.activeRegionId) this.player.activeRegionId = DEFAULT_REGION_ID;
+    if (this.player.innCastSeed == null) this.player.innCastSeed = Math.floor(Math.random() * 1_000_000_000);
+    this.innCastCache = null;
     if (this.player.codexUnlocked.length === 0 && !this.quests.some((q) => q.id.includes('_outskirts_'))) {
       const region = this.player.activeRegionId;
       if (!this.quests.some((q) => q.id.startsWith(`q_${region}_`))) {
@@ -1206,7 +1259,7 @@ export class Game {
 
   snapshot(): GameSnapshot {
     return {
-      version: 4,
+      version: 5,
       player: this.player,
       companions: this.companions,
       partyIds: this.partyIds,
@@ -1223,13 +1276,80 @@ export class Game {
       rumorIndex: this.rumorIndex,
       activeRegionId: this.player.activeRegionId,
       codexUnlocked: this.player.codexUnlocked,
+      innCastSeed: this.player.innCastSeed,
+      regionsCleared: this.regionsCleared,
     };
+  }
+
+  getInnCast(): InnAdventurer[] {
+    if (!this.innCastCache) {
+      const seed = this.player.innCastSeed ?? 42;
+      this.innCastCache = generateInnCast(seed, 9);
+    }
+    return this.innCastCache;
+  }
+
+  pushHubBubble(key: string, text: string, world: Vec2, duration = 2.8): void {
+    this.hubSpeechBubbles = this.hubSpeechBubbles.filter((b) => b.key !== key);
+    this.hubSpeechBubbles.push({ key, text, timer: duration, wx: world.x, wy: world.y });
+  }
+
+  triggerInnDanceCheer(): void {
+    const dc = INN_HALL.danceCenter;
+    for (const adv of this.getInnCast()) {
+      const pos = this.innMillPos[adv.id] ?? { x: dc.x, y: dc.y };
+      const dist = Math.hypot(pos.x - dc.x, pos.y - dc.y);
+      if (adv.behavior === 'dance' || dist < 5.5) {
+        const line =
+          adv.behavior === 'dance'
+            ? randomCastLine('dance')
+            : '👏 The floor approves!';
+        this.pushHubBubble(adv.id, line, pos);
+      }
+    }
+  }
+
+  getInnMascotPositions(): { id: string; pos: Vec2 }[] {
+    const ids = unlockedMascotIds(this.completedRuns, this.regionsCleared);
+    const base = INN_HALL.hearthCenter;
+    return ids.map((id, i) => {
+      const off = mascotHomeOffset(i);
+      return { id, pos: { x: base.x + off.x, y: base.y + off.y } };
+    });
+  }
+
+  interactInnCast(castId: string): void {
+    const adv = this.getInnCast().find((c) => c.id === castId);
+    if (!adv) return;
+    const pos = this.innMillPos[castId] ?? { x: 20, y: 13 };
+    const line = randomCastLine(adv.behavior);
+    this.pushHubBubble(castId, `${adv.name}: ${line}`, pos);
+    this.hint = adv.name;
+    if (adv.behavior === 'dance') {
+      this.danceCelebrateTimer = Math.max(this.danceCelebrateTimer, 1.5);
+    }
+  }
+
+  interactInnMascot(mascotId: string): void {
+    const def = mascotDef(mascotId);
+    const pos =
+      this.getInnMascotPositions().find((m) => m.id === mascotId)?.pos ?? INN_HALL.hearthCenter;
+    const line = def?.flavor[Math.floor(Math.random() * (def?.flavor.length ?? 1))] ?? '*sparkle*';
+    this.pushHubBubble(mascotId, line, pos, 3.2);
+    this.mascotSparkleId = mascotId;
+    this.mascotSparkleTimer = 1.4;
+    this.hint = def?.name ?? 'Mascot';
+    addSocialProgress(this.player, 2);
   }
 
   tick(dt: number): void {
     this.time += dt;
     if (this.saveToastTimer > 0) this.saveToastTimer = Math.max(0, this.saveToastTimer - dt);
     if (this.codexToastTimer > 0) this.codexToastTimer = Math.max(0, this.codexToastTimer - dt);
+    if (this.mascotSparkleTimer > 0) this.mascotSparkleTimer = Math.max(0, this.mascotSparkleTimer - dt);
+    this.hubSpeechBubbles = this.hubSpeechBubbles
+      .map((b) => ({ ...b, timer: b.timer - dt }))
+      .filter((b) => b.timer > 0);
     if (this.input.consumePress('f5')) {
       saveToSlot(0, this.snapshot());
       this.hint = 'Saved to Slot 1';
@@ -1416,9 +1536,41 @@ export class Game {
     if (isOnDanceFloor(this.innPlayerPos) && !this.walkTarget) {
       this.danceCelebrateTimer = Math.max(this.danceCelebrateTimer, 0.15);
     }
-    for (const w of INN_WANDERERS) {
-      if (!this.innMillPos[w.id])
-        this.innMillPos[w.id] = { x: 18 + Math.random() * 8, y: 12 + Math.random() * 2 };
+    const dc = INN_HALL.danceCenter;
+    for (const adv of this.getInnCast()) {
+      if (!this.innMillPos[adv.id]) {
+        this.innMillPos[adv.id] = {
+          x: 16 + adv.waypointBias * 1.1,
+          y: 11.2 + (adv.palette % 3) * 0.8,
+        };
+      }
+      const pos = this.innMillPos[adv.id]!;
+      let target: Vec2;
+      let speed = 0.45;
+      if (adv.behavior === 'dance' || (this.danceCelebrateTimer > 0 && adv.behavior === 'chat')) {
+        const orbit = this.danceCelebrateTimer > 0 ? 1.8 : 2.4;
+        const a = this.time * 1.6 + adv.waypointBias;
+        target = { x: dc.x + Math.cos(a) * orbit, y: dc.y + Math.sin(a) * orbit * 0.55 };
+        speed = 1.1;
+      } else if (adv.behavior === 'relax') {
+        target = { x: 20.2 + adv.waypointBias * 0.15, y: 13.4 };
+        speed = 0.25;
+      } else {
+        const wpIdx =
+          this.innMillWp[adv.id] ??
+          (adv.waypointBias + adv.behavior.length) % INN_MILL_WAYPOINTS.length;
+        const wp = INN_MILL_WAYPOINTS[wpIdx % INN_MILL_WAYPOINTS.length]!;
+        const md = Math.hypot(wp.x - pos.x, wp.y - pos.y);
+        if (md < 0.3) {
+          this.innMillWp[adv.id] = (wpIdx + 1) % INN_MILL_WAYPOINTS.length;
+        }
+        target = wp;
+        speed = adv.behavior === 'chat' ? 0.35 : 0.55;
+      }
+      const step = Math.min(1, dt * speed);
+      pos.x += (target.x - pos.x) * step;
+      pos.y += (target.y - pos.y) * step;
+      this.innMillPos[adv.id] = clampInnPos(pos);
     }
     this.updateTapRipples(dt);
   }
@@ -1536,9 +1688,13 @@ export class Game {
     const lines = INN_PROP_LORE[propId] ?? [`${label} hums with cozy tavern energy.`];
     const line = lines[Math.floor(Math.random() * lines.length)]!;
     if (propId.startsWith('table') || propId === 'chair_w') {
-      this.innSipTimer = 2.2;
-      addSocialProgress(this.player, +2);
-      this.hint = `*sip* ${line}`;
+      this.innSipTimer = 2.4;
+      this.hubEmoteSpin = 0;
+      addSocialProgress(this.player, +3);
+      this.hint = `You sit, sip warm boba, and rest. ${line}`;
+    } else if (propId === 'hearth_log') {
+      syncEntitiesFullHp(this.getPartyCharacters(), this.entities);
+      this.hint = `Hearth warmth: ${line}`;
     } else {
       this.hint = line;
     }
@@ -1569,6 +1725,7 @@ export class Game {
         this.danceCelebrateTimer = 2.6;
         this.hubEmoteSpin = 2.6;
         addSocialProgress(this.player, 3);
+        this.triggerInnDanceCheer();
         if (isOnDanceFloor(this.innPlayerPos)) {
           this.hint = 'Dance floor sparkles swirl with you!';
         } else {
@@ -1651,6 +1808,7 @@ export class Game {
         addSocialProgress(this.player, 4);
         this.danceCelebrateTimer = 2.8;
         this.hubEmoteSpin = 2.8;
+        this.triggerInnDanceCheer();
         this.hint = isOnDanceFloor(this.innPlayerPos)
           ? 'Dance floor joy! Sparkle lights orbit your boots.'
           : 'You hear the beat from the east stage — step closer to shine.';
@@ -1804,6 +1962,7 @@ export class Game {
     );
     this.wildsLoreSites = spawnWildsLoreSites(this.wildsMap, this.wildsSeed, spawn);
     this.wildsFocusKey = null;
+    const enemyHp = regionEnemyHpScale(this.player.activeRegionId ?? DEFAULT_REGION_ID);
     for (const patrol of this.wildsPatrols) {
       const isObjective =
         patrol.clearingId === this.wildsMap.objectiveId &&
@@ -1817,6 +1976,7 @@ export class Game {
           miniboss ? 'Clearing Guardian' : 'Chaos Sprite',
           safeWp,
           miniboss,
+          enemyHp,
         );
         ent.patrolId = patrol.id;
         ent.patrolWp = i % patrol.waypoints.length;
@@ -1835,7 +1995,7 @@ export class Game {
           spawn,
           SPAWN_MIN_FROM_ARRIVAL,
         );
-        const ent = spawnEnemy(`e_${cl.id}_boss`, 'Clearing Guardian', bossPos, true);
+        const ent = spawnEnemy(`e_${cl.id}_boss`, 'Clearing Guardian', bossPos, true, enemyHp);
         ent.aggro = false;
         this.entities.push(ent);
       }
@@ -1971,6 +2131,13 @@ export class Game {
     const goldKept = Math.round(goldFromRunLoot(this.runLoot) * lootMul);
     this.player.gold += goldKept;
     this.completedRuns += 1;
+    const regionId = this.player.activeRegionId ?? DEFAULT_REGION_ID;
+    if (!this.regionsCleared.includes(regionId)) {
+      this.regionsCleared.push(regionId);
+      if (regionId === 'sapphire_paragon') this.unlockCodexEntry('region_sapphire_paragon');
+      if (regionId === 'sovereign_tide') this.unlockCodexEntry('region_sovereign_tide');
+    }
+    if (this.completedRuns === 1) this.unlockCodexEntry('rumor_crystal_fox');
     const socialBase = this.wildsRunMode === 'mall_expedition' ? 18 : 10;
     addSocialProgress(this.player, Math.round(socialBase * lootMul));
     this.player.bobaBuff = null;
@@ -2757,18 +2924,18 @@ export class Game {
         facing: amb.role === 'innkeeper' ? 1 : -1,
       });
     }
-    for (const w of INN_WANDERERS) {
-      const pos = this.innMillPos[w.id] ?? { x: 20, y: 13 };
-      drawHubCharacterWorld(ctx, pos.x, pos.y, ppu, this.time, assets, {
-        id: w.id,
-        species: w.species,
-        role: 'wanderer',
+    for (const adv of this.getInnCast()) {
+      const pos = this.innMillPos[adv.id] ?? { x: 20, y: 13 };
+      drawHubCharacterWorld(ctx, pos.x, pos.y, ppu, this.time + pos.x, assets, {
+        id: adv.id,
+        species: adv.species,
+        role: adv.behavior === 'dance' ? 'dancer' : 'wanderer',
+        dancing: adv.behavior === 'dance' || this.danceCelebrateTimer > 0,
       });
     }
-    if (this.completedRuns > 0) {
-      const mascotPos = { x: INN_HALL.hearthCenter.x + 1.4, y: INN_HALL.hearthCenter.y + 0.4 };
-      drawHubCharacterWorld(ctx, mascotPos.x, mascotPos.y, ppu, this.time, assets, {
-        id: 'mascot_fox',
+    for (const mascot of this.getInnMascotPositions()) {
+      drawHubCharacterWorld(ctx, mascot.pos.x, mascot.pos.y, ppu, this.time, assets, {
+        id: mascot.id,
         species: 'hibi',
         role: 'mascot',
       });
@@ -2803,6 +2970,32 @@ export class Game {
       ctx.fillStyle = '#fff1c8';
       ctx.fillText('Celebration!', dc.x, dc.y - 42);
       ctx.restore();
+    }
+    for (const bubble of this.hubSpeechBubbles) {
+      const sp = worldToPainted({ x: bubble.wx, y: bubble.wy - 0.95 }, layout);
+      drawHubSpeechBubbleScreen(ctx, sp.x, sp.y, bubble.text, Math.min(220, w - 40));
+    }
+    if (this.innSipTimer > 0) {
+      const sp = worldToPainted(this.innPlayerPos, layout);
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, this.innSipTimer);
+      ctx.font = '12px "Source Serif 4", Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#98e4c8';
+      ctx.fillText('☕ cozy sip…', sp.x, sp.y - 1.1 * layout.pixelsPerUnit);
+      ctx.restore();
+    }
+    for (const mascot of this.getInnMascotPositions()) {
+      if (this.mascotSparkleId === mascot.id && this.mascotSparkleTimer > 0) {
+        const sp = worldToPainted(mascot.pos, layout);
+        drawMascotSparkleBurstScreen(
+          ctx,
+          sp.x,
+          sp.y - 0.5 * layout.pixelsPerUnit,
+          this.time,
+          this.mascotSparkleTimer / 1.4,
+        );
+      }
     }
     const portal = INN_INTERACTABLES.find((z) => z.zone === 'portal');
     if (portal) {

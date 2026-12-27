@@ -11,6 +11,8 @@ export interface ExpeditionRegion {
   /** Wilds ambience tint (hue degrees, screen blend strength). */
   wildsHue: number;
   wildsTintStrength: number;
+  /** Enemy HP multiplier in regional Wilds (DR-176). */
+  enemyHpScale: number;
   description: string;
 }
 
@@ -23,6 +25,7 @@ export const EXPEDITION_REGIONS: ExpeditionRegion[] = [
     rewardMultiplier: 1,
     wildsHue: 145,
     wildsTintStrength: 0.22,
+    enemyHpScale: 1,
     description: 'Gentle groves and tutorial mist — the default caravan route.',
   },
   {
@@ -33,6 +36,7 @@ export const EXPEDITION_REGIONS: ExpeditionRegion[] = [
     rewardMultiplier: 1.15,
     wildsHue: 280,
     wildsTintStrength: 0.26,
+    enemyHpScale: 1.12,
     description: 'Lavender fog over pearl barges — richer loot for guild novices.',
   },
   {
@@ -43,6 +47,7 @@ export const EXPEDITION_REGIONS: ExpeditionRegion[] = [
     rewardMultiplier: 1.35,
     wildsHue: 42,
     wildsTintStrength: 0.28,
+    enemyHpScale: 1.28,
     description: 'Gilded terraces and forge-wind — journeyman contracts only.',
   },
   {
@@ -53,9 +58,38 @@ export const EXPEDITION_REGIONS: ExpeditionRegion[] = [
     rewardMultiplier: 1.55,
     wildsHue: 265,
     wildsTintStrength: 0.32,
+    enemyHpScale: 1.45,
     description: 'Obsidian ramparts and violet lightning — master-ranked expeditions.',
   },
+  {
+    id: 'sapphire_paragon',
+    name: 'Sapphire Paragon Gardens',
+    rankTitle: 'Paragon',
+    requiredClass: 'Master',
+    rewardMultiplier: 1.78,
+    wildsHue: 198,
+    wildsTintStrength: 0.36,
+    enemyHpScale: 1.62,
+    description:
+      'Azure conservatories and chorus moss — master Paragon contracts with surging Chaos cyan.',
+  },
+  {
+    id: 'sovereign_tide',
+    name: 'Sovereign Tide Bastion',
+    rankTitle: 'Sovereign',
+    requiredClass: 'Legend',
+    rewardMultiplier: 2.05,
+    wildsHue: 12,
+    wildsTintStrength: 0.4,
+    enemyHpScale: 1.85,
+    description:
+      'Coral ramparts and ember surf — Legend Sovereign trials where the wall meets the sea.',
+  },
 ];
+
+export function regionEnemyHpScale(regionId: string): number {
+  return regionById(regionId)?.enemyHpScale ?? 1;
+}
 
 export const DEFAULT_REGION_ID = 'sunlit_outskirts';
 

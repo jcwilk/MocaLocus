@@ -15,6 +15,7 @@ import {
   xpEarnedSinceRunStart,
 } from '../src/game/runLoop.ts';
 import type { Character } from '../src/game/types.ts';
+import { EXPEDITION_REGIONS } from '../src/game/regions.ts';
 
 function testSeededLayoutsDiffer(): void {
   const a = generateWildsMap(42, 1);
@@ -100,6 +101,13 @@ function testPartyWipe(): void {
   assert.equal(partyWiped([0, 5]), false);
 }
 
+function testSixWalledRegions(): void {
+  assert.equal(EXPEDITION_REGIONS.length, 6);
+  const ids = EXPEDITION_REGIONS.map((r) => r.id);
+  assert.ok(ids.includes('sapphire_paragon'));
+  assert.ok(ids.includes('sovereign_tide'));
+}
+
 testSeededLayoutsDiffer();
 testObjectiveRotation();
 testSequentialRunNumbers();
@@ -107,5 +115,6 @@ testGhostKeepsSemiPermanentMutations();
 testGhostKeepsXpClearsLoot();
 testReturnBanking();
 testPartyWipe();
+testSixWalledRegions();
 
 console.log('run-loop unit tests passed');

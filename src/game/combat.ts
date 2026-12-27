@@ -35,15 +35,23 @@ export function characterToEntity(c: Character, pos: Vec2): Entity {
   };
 }
 
-export function spawnEnemy(id: string, name: string, pos: Vec2, miniboss: boolean): Entity {
+export function spawnEnemy(
+  id: string,
+  name: string,
+  pos: Vec2,
+  miniboss: boolean,
+  hpScale = 1,
+): Entity {
+  const base = (miniboss ? 180 : 45) * Math.max(0.75, hpScale);
+  const hp = Math.round(base);
   return {
     id,
     name,
     pos: { ...pos },
     vel: { x: 0, y: 0 },
     facing: 0,
-    hp: miniboss ? 180 : 45,
-    maxHp: miniboss ? 180 : 45,
+    hp,
+    maxHp: hp,
     mana: 0,
     maxMana: 0,
     isPlayer: false,

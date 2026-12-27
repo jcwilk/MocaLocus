@@ -397,6 +397,22 @@ async function main() {
       g.render();
     });
     await page.screenshot({ path: path.join(artifactsDir, 'v070-mall-portrait-412x915.png'), type: 'png' });
+    const mallHud = await page.evaluate(() => {
+      const regions = window.__MOCALOCUS__.uiRegions;
+      const codex = regions.find((r) => r.id === 'open_codex');
+      const ret = regions.find((r) => r.id === 'mall_return_inn');
+      if (!codex || !ret) return { ok: false, reason: 'missing mall nav buttons', codex, ret };
+      const overlap =
+        codex.x < ret.x + ret.w &&
+        codex.x + codex.w > ret.x &&
+        codex.y < ret.y + ret.h &&
+        codex.y + codex.h > ret.y;
+      return { ok: !overlap, codex, ret };
+    });
+    if (!mallHud.ok) {
+      console.error('Portal Mall portrait Codex / Return Inn overlap', mallHud);
+      failed = true;
+    }
 
     await page.evaluate(() => {
       window.__MOCALOCUS__.screenshotWildsCombat();
