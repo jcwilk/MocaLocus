@@ -13,6 +13,7 @@ import {
   type ArenaCamera,
 } from './viewport.ts';
 import {
+  markTouchInputObserved,
   pointInRect,
   thumbstickDeflection,
   thumbstickToMoveAxis,
@@ -150,6 +151,7 @@ export class InputManager {
   }
 
   private onPointerDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') markTouchInputObserved();
     const p = this.toCanvas(e.clientX, e.clientY);
     const layout = this.layoutForPointer();
     const paused = this.getPaused();

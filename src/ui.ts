@@ -1,4 +1,9 @@
-import { computeTouchControlsLayout, type TouchControlsLayout } from './touchControls.ts';
+import {
+  computeTouchControlsLayout,
+  readTouchUiSignals,
+  type TouchControlsLayout,
+  type TouchUiSignals,
+} from './touchControls.ts';
 
 export interface Rect {
   id: string;
@@ -74,6 +79,7 @@ export function computeHudLayout(
   width: number,
   height: number,
   showPausedActions = false,
+  touchSignals: TouchUiSignals = readTouchUiSignals(),
 ): HudLayout {
   const pad = Math.max(8, Math.min(width, height) * 0.018);
   const gap = 10;
@@ -170,7 +176,7 @@ export function computeHudLayout(
     Math.max(46, height * 0.065),
   );
 
-  const touchControls = computeTouchControlsLayout(arena, width, height);
+  const touchControls = computeTouchControlsLayout(arena, width, height, touchSignals);
 
   const allInteractive = [
     pauseBtn,

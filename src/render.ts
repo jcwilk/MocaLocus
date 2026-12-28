@@ -12,7 +12,13 @@ import {
   type ArenaCamera,
   type ArenaViewport,
 } from './viewport.ts';
-import { splashControlHint, type TouchControlsLayout } from './touchControls.ts';
+import {
+  maxSplashSubtitleLineWidth,
+  splashControlHintLines,
+  readTouchUiSignals,
+  estimateSplashLineWidthPx,
+  type TouchControlsLayout,
+} from './touchControls.ts';
 
 export type RenderMetrics = ArenaViewport;
 
@@ -389,14 +395,32 @@ function drawBtn(ctx: CanvasRenderingContext2D, rect: { x: number; y: number; w:
   ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
 }
 
-function drawSubtitle(ctx: CanvasRenderingContext2D, w: number, y: number, text: string): void {
+function drawSubtitleLines(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  y: number,
+  lines: string[],
+): void {
   ctx.font = '600 15px "Source Serif 4", serif';
   ctx.textAlign = 'center';
-  ctx.strokeStyle = 'rgba(8, 4, 2, 0.92)';
-  ctx.lineWidth = 4;
-  ctx.strokeText(text, w / 2, y);
-  ctx.fillStyle = '#f8efe0';
-  ctx.fillText(text, w / 2, y);
+  ctx.textBaseline = 'middle';
+  const lineH = 20;
+  const maxW = maxSplashSubtitleLineWidth(w);
+  const startY = y - ((lines.length - 1) * lineH) / 2;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const meas = ctx.measureText(line).width || estimateSplashLineWidthPx(line);
+    const fs =
+      meas > maxW ? Math.max(11, Math.floor(15 * (maxW / Math.max(meas, 1)))) : 15;
+    if (fs !== 15) ctx.font = `600 ${fs}px "Source Serif 4", serif`;
+    const ly = startY + i * lineH;
+    ctx.strokeStyle = 'rgba(8, 4, 2, 0.92)';
+    ctx.lineWidth = 4;
+    ctx.strokeText(line, w / 2, ly);
+    ctx.fillStyle = '#f8efe0';
+    ctx.fillText(line, w / 2, ly);
+    if (fs !== 15) ctx.font = '600 15px "Source Serif 4", serif';
+  }
 }
 
 function drawOverlay(
@@ -414,7 +438,8 @@ function drawOverlay(
   ctx.font = '700 28px "Cinzel", serif';
   ctx.textAlign = 'center';
   ctx.fillText(title, w / 2, h * 0.3);
-  drawSubtitle(ctx, w, h * 0.39, subtitle);
+  const lines = subtitle.includes('\n') ? subtitle.split('\n') : [subtitle];
+  drawSubtitleLines(ctx, w, h * 0.39, lines);
   if (btn) drawBtn(ctx, btn, btnLabel);
 }
 
@@ -435,6 +460,11 @@ export function renderFrame(
     const sh = state.screenShake * 8;
     ctx.translate((Math.random() - 0.5) * sh, (Math.random() - 0.5) * sh);
   }
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(m.drawX, m.drawY, m.drawW, m.drawH);
+  ctx.clip();
 
   drawMeadow(ctx, m);
   for (const ob of state.obstacles) {
@@ -459,14 +489,20 @@ export function renderFrame(
   drawAllFloatingText(ctx, m, state);
 
   ctx.restore();
+  ctx.restore();
   drawHud(ctx, state, layout, t, touchStickVisual);
 
   if (state.phase === 'splash') {
+    const splashLines = splashControlHintLines(
+      layout.canvas.w,
+      layout.canvas.h,
+      readTouchUiSignals(),
+    );
     drawOverlay(
       ctx,
       layout,
       'Read the Wind-Up',
-      splashControlHint(layout.canvas.w, layout.canvas.h),
+      splashLines.join('\n'),
       layout.splashPlay,
       'Play',
     );

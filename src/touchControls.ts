@@ -13,15 +13,91 @@ export interface TouchControlsLayout {
   attackBtn: Rect;
 }
 
-/** DR-182: thumbstick + Attack on touch-first / narrow layouts. */
-export function shouldShowTouchControls(canvasW: number, canvasH: number): boolean {
-  return canvasH > canvasW || canvasW <= 900;
+export interface TouchUiSignals {
+  maxTouchPoints: number;
+  coarsePointer: boolean;
+  touchEventsAvailable: boolean;
+  touchInputObserved: boolean;
+}
+
+export const TOUCH_SIGNALS_DESKTOP: TouchUiSignals = {
+  maxTouchPoints: 0,
+  coarsePointer: false,
+  touchEventsAvailable: false,
+  touchInputObserved: false,
+};
+
+export const TOUCH_SIGNALS_ANDROID: TouchUiSignals = {
+  maxTouchPoints: 5,
+  coarsePointer: true,
+  touchEventsAvailable: true,
+  touchInputObserved: false,
+};
+
+let touchInputObserved = false;
+
+export function markTouchInputObserved(): void {
+  touchInputObserved = true;
+}
+
+export function resetTouchInputObservedForTests(): void {
+  touchInputObserved = false;
+}
+
+export function readTouchUiSignals(): TouchUiSignals {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return { ...TOUCH_SIGNALS_DESKTOP, touchInputObserved };
+  }
+  let coarsePointer = false;
+  try {
+    coarsePointer = window.matchMedia('(pointer: coarse)').matches;
+  } catch {
+    coarsePointer = false;
+  }
+  return {
+    maxTouchPoints: navigator.maxTouchPoints ?? 0,
+    coarsePointer,
+    touchEventsAvailable: 'ontouchstart' in window,
+    touchInputObserved,
+  };
+}
+
+export function isDesktopNonTouchViewport(
+  canvasW: number,
+  canvasH: number,
+  signals: TouchUiSignals,
+): boolean {
+  return (
+    canvasW >= 1000 &&
+    canvasH <= canvasW &&
+    signals.maxTouchPoints === 0 &&
+    !signals.coarsePointer &&
+    !signals.touchInputObserved
+  );
+}
+
+/** DR-182: thumbstick + Attack on touch / narrow / portrait viewports. */
+export function shouldShowTouchControls(
+  canvasW: number,
+  canvasH: number,
+  signals: TouchUiSignals = readTouchUiSignals(),
+): boolean {
+  if (isDesktopNonTouchViewport(canvasW, canvasH, signals)) return false;
+  return (
+    canvasH > canvasW ||
+    canvasW <= 900 ||
+    signals.maxTouchPoints > 0 ||
+    signals.coarsePointer ||
+    signals.touchEventsAvailable ||
+    signals.touchInputObserved
+  );
 }
 
 export function computeTouchControlsLayout(
   arena: Rect,
   canvasW: number,
   canvasH: number,
+  signals: TouchUiSignals = readTouchUiSignals(),
 ): TouchControlsLayout {
   const hidden: TouchControlsLayout = {
     visible: false,
@@ -32,16 +108,21 @@ export function computeTouchControlsLayout(
     stickHit: { id: 'stick-hit', x: 0, y: 0, w: 0, h: 0 },
     attackBtn: { id: 'touch-attack', x: 0, y: 0, w: 0, h: 0 },
   };
-  if (!shouldShowTouchControls(canvasW, canvasH)) return hidden;
+  if (!shouldShowTouchControls(canvasW, canvasH, signals)) return hidden;
 
-  const margin = Math.max(14, Math.min(arena.w, arena.h) * 0.04);
-  const stickOuterRadius = Math.max(52, Math.min(70, arena.w * 0.15));
-  const stickKnobRadius = Math.max(20, stickOuterRadius * 0.38);
-  const attackSize = Math.max(48, Math.min(68, arena.w * 0.14));
+  const isLandscape = canvasW > canvasH;
+  const margin = Math.max(10, Math.min(arena.w, arena.h) * (isLandscape ? 0.035 : 0.04));
+  let stickOuterRadius = Math.max(
+    42,
+    Math.min(70, arena.w * (isLandscape ? 0.1 : 0.15)),
+  );
+  stickOuterRadius = Math.min(stickOuterRadius, arena.h * 0.34, arena.w * 0.13);
+  const stickKnobRadius = Math.max(18, stickOuterRadius * 0.38);
+  const attackSize = Math.max(48, Math.min(64, arena.w * (isLandscape ? 0.11 : 0.14)));
 
   const stickCenterX = arena.x + margin + stickOuterRadius;
   const stickCenterY = arena.y + arena.h - margin - stickOuterRadius;
-  const hitPad = 12;
+  const hitPad = 10;
   const stickHit: Rect = {
     id: 'stick-hit',
     x: stickCenterX - stickOuterRadius - hitPad,
@@ -104,9 +185,43 @@ export function thumbstickToMoveAxis(dx: number, dy: number): AxisInput {
   return quantizePointerDirection(dx, dy);
 }
 
-export function splashControlHint(canvasW: number, canvasH: number): string {
-  if (shouldShowTouchControls(canvasW, canvasH)) {
-    return 'Play — Enter / Space · Move: thumbstick · Attack: button · Pause: P / Esc';
+const SPLASH_SUBTITLE_CHAR_PX = 8.2;
+
+export function maxSplashSubtitleLineWidth(canvasW: number): number {
+  return canvasW - 32;
+}
+
+export function estimateSplashLineWidthPx(text: string): number {
+  return text.length * SPLASH_SUBTITLE_CHAR_PX;
+}
+
+export function splashControlHintLines(
+  canvasW: number,
+  canvasH: number,
+  signals: TouchUiSignals = readTouchUiSignals(),
+): string[] {
+  const touch = shouldShowTouchControls(canvasW, canvasH, signals);
+  const lines = touch
+    ? ['Enter or Space to play', 'Thumbstick · Attack · Pause P']
+    : ['Enter or Space to play', 'WASD · Space/J/Z attack · Pause P'];
+  const maxW = maxSplashSubtitleLineWidth(canvasW);
+  return lines.map((line) => shrinkLineToWidth(line, maxW));
+}
+
+function shrinkLineToWidth(line: string, maxWidthPx: number): string {
+  if (estimateSplashLineWidthPx(line) <= maxWidthPx) return line;
+  let trimmed = line;
+  while (trimmed.length > 8 && estimateSplashLineWidthPx(`${trimmed}…`) > maxWidthPx) {
+    trimmed = trimmed.slice(0, -1);
   }
-  return 'Play — Enter / Space · Move: WASD / Arrows · Attack: Space / J / Z · Pause: P / Esc';
+  return `${trimmed}…`;
+}
+
+/** @deprecated use splashControlHintLines */
+export function splashControlHint(
+  canvasW: number,
+  canvasH: number,
+  signals?: TouchUiSignals,
+): string {
+  return splashControlHintLines(canvasW, canvasH, signals).join(' ');
 }
