@@ -26,6 +26,8 @@ export type BossState =
 
 export type FormationRole = 'front' | 'flank' | 'back';
 
+export type CompanionStance = 'aggressive' | 'spread' | 'hold';
+
 export interface Vec2 {
   x: number;
   y: number;
@@ -91,6 +93,13 @@ export interface Companion extends EntityBase {
   attackCooldown: number;
   animPhase: number;
   facing: Facing4;
+  stance: CompanionStance;
+  queuedStance: CompanionStance | null;
+  actionBusy: boolean;
+  ko: boolean;
+  targetId: string | null;
+  swingFrame: number;
+  swingActive: boolean;
 }
 
 export interface Imp extends EntityBase {
@@ -166,7 +175,7 @@ export interface SimState {
   version: string;
 }
 
-export const VERSION = 'v0.2.2-combat-tuning';
+export const VERSION = 'v0.2.3-companion-stances';
 
 /** Logical arena coordinates (native 16:9, no canvas stretch in sim). */
 export const ARENA = { w: 960, h: 540, groundY: 400, pad: 40 };

@@ -3,8 +3,10 @@ import {
   computeHudLayout,
   hitTest,
   actionIdFromHit,
+  stanceIdFromHit,
   type HudLayout,
 } from './ui.ts';
+import type { CompanionStance } from './types.ts';
 import { emptyInput, type SimInput } from './sim.ts';
 import {
   arenaCameraFromHero,
@@ -229,6 +231,8 @@ export class InputManager {
       if (action === 'dodge') sim.dodge = true;
       if (action === 'shield') sim.shield = true;
       if (action === 'heal') sim.heal = true;
+      const stance = stanceIdFromHit(hit);
+      if (stance) sim.setCompanionStance = stance as CompanionStance;
     }
 
     const edge = (k: string) => this.edges.has(k);
@@ -241,10 +245,13 @@ export class InputManager {
       else if (phase === 'playing') sim.attack = true;
     }
     if (paused) {
-      if (edge('1')) sim.interrupt = true;
-      if (edge('2')) sim.shield = true;
-      if (edge('3')) sim.dodge = true;
+      if (edge('1')) sim.setCompanionStance = 'aggressive';
+      if (edge('2')) sim.setCompanionStance = 'spread';
+      if (edge('3')) sim.setCompanionStance = 'hold';
       if (edge('4')) sim.heal = true;
+      if (edge('b')) sim.interrupt = true;
+      if (edge('f')) sim.shield = true;
+      if (edge('g')) sim.dodge = true;
     }
     this.edges.clear();
 

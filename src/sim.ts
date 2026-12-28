@@ -1,4 +1,17 @@
 import {
+  applyCompanionStrikeDamage,
+  COMPANION_DAMAGE,
+  COMPANION_MELEE_RANGE,
+  COMPANION_STRIKE,
+  companionCanStrike,
+  companionMoveIntent,
+  enemyById,
+  isCompanionActionBusy,
+  pickCompanionTarget,
+  requestCompanionStance,
+  tryApplyQueuedStance,
+} from './companions.ts';
+import {
   ARENA,
   ARENA_OBSTACLES,
   BOSS_ENCOUNTER,
@@ -8,6 +21,7 @@ import {
   VERSION,
   type Boss,
   type Companion,
+  type CompanionStance,
   type DamageNumber,
   type Hero,
   type Imp,
@@ -64,6 +78,7 @@ export interface SimInput {
   walkSpotSet: Vec2 | null;
   /** Clear walk-to-spot and stop movement (tap hero while moving). */
   clearWalkSpot: boolean;
+  setCompanionStance: CompanionStance | null;
 }
 
 export const emptyInput = (): SimInput => ({
@@ -79,7 +94,32 @@ export const emptyInput = (): SimInput => ({
   startPlay: false,
   walkSpotSet: null,
   clearWalkSpot: false,
+  setCompanionStance: null,
 });
+
+function companionDefaults(
+  partial: Omit<
+    Companion,
+    | 'stance'
+    | 'queuedStance'
+    | 'actionBusy'
+    | 'ko'
+    | 'targetId'
+    | 'swingFrame'
+    | 'swingActive'
+  >,
+): Companion {
+  return {
+    ...partial,
+    stance: 'aggressive',
+    queuedStance: null,
+    actionBusy: false,
+    ko: false,
+    targetId: null,
+    swingFrame: 0,
+    swingActive: false,
+  };
+}
 
 function vec(x: number, y: number): Vec2 {
   return { x, y };
@@ -236,7 +276,7 @@ export function createInitialState(): SimState {
   };
 
   const companions: Companion[] = [
-    {
+    companionDefaults({
       id: 'comp-front',
       role: 'front',
       x: hero.x,
@@ -254,8 +294,8 @@ export function createInitialState(): SimState {
       attackCooldown: 0.6,
       animPhase: 0,
       facing: 'down',
-    },
-    {
+    }),
+    companionDefaults({
       id: 'comp-flank',
       role: 'flank',
       x: hero.x - 48,
@@ -273,8 +313,8 @@ export function createInitialState(): SimState {
       attackCooldown: 0.8,
       animPhase: 0.3,
       facing: 'left',
-    },
-    {
+    }),
+    companionDefaults({
       id: 'comp-back',
       role: 'back',
       x: hero.x,
@@ -292,7 +332,7 @@ export function createInitialState(): SimState {
       attackCooldown: 1.1,
       animPhase: 0.6,
       facing: 'down',
-    },
+    }),
   ];
 
   const boss: Boss = {
@@ -380,15 +420,23 @@ function resetCombat(state: SimState): void {
   Object.assign(state, createInitialState());
 }
 
-function formationOffset(role: Companion['role']): Vec2 {
-  switch (role) {
-    case 'front':
-      return vec(0, 32);
-    case 'flank':
-      return vec(-48, 6);
-    case 'back':
-      return vec(0, 64);
+export function setPartyCompanionStance(state: SimState, stance: CompanionStance): boolean {
+  if (!state.paused || state.phase !== 'playing') return false;
+  for (const comp of state.companions) {
+    requestCompanionStance(comp, stance);
   }
+  return true;
+}
+
+function koCompanion(comp: Companion): void {
+  comp.hp = 0;
+  comp.ko = true;
+  comp.alive = false;
+  comp.swingActive = false;
+  comp.swingFrame = 0;
+  comp.actionBusy = false;
+  comp.targetId = null;
+  comp.queuedStance = null;
 }
 
 function tryStartHeroSwing(hero: Hero): void {
@@ -617,6 +665,20 @@ function resolveMagmaBurst(state: SimState): void {
       state.phase = 'defeat';
     }
   }
+
+  for (const comp of state.companions) {
+    if (comp.ko || !comp.alive) continue;
+    const cd = dist(comp, { x: cx, y: cy });
+    if (cd <= MAGMA_SLAM_RADIUS && !entitySettling(comp)) {
+      const dmg = COMPANION_DAMAGE.magmaSlam;
+      comp.hp = Math.max(0, comp.hp - dmg);
+      spawnDamageNumber(comp, `-${dmg}`, false);
+      comp.hitFlash = 0.35;
+      comp.hitReaction = 'flinch';
+      comp.hitReactionTimer = 0.25;
+      if (comp.hp <= 0) koCompanion(comp);
+    }
+  }
 }
 
 function executeQueued(state: SimState): void {
@@ -748,6 +810,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (input.shield) queueAction(state, 'shield');
     if (input.dodge) queueAction(state, 'dodge', state.dodgeAim ?? state.hero.dodgeDir);
     if (input.heal) queueAction(state, 'heal');
+    if (input.setCompanionStance) setPartyCompanionStance(state, input.setCompanionStance);
     return;
   }
 
@@ -883,19 +946,54 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   }
 
   for (const comp of state.companions) {
-    if (!comp.alive) continue;
     tickDamageNumbers(comp);
-    const off = formationOffset(comp.role);
+    tryApplyQueuedStance(comp);
+    comp.actionBusy = isCompanionActionBusy(comp);
+    if (comp.ko || !comp.alive) {
+      comp.actionBusy = false;
+      continue;
+    }
+
+    const tgtId = pickCompanionTarget(state, comp, comp.stance);
+    comp.targetId = tgtId;
+    const target = enemyById(state, tgtId);
+
+    if (comp.swingActive) {
+      comp.swingFrame += 1;
+      if (comp.swingFrame === COMPANION_STRIKE.windupEnd && tgtId) {
+        const ref = enemyById(state, tgtId);
+        const entity =
+          state.boss.id === tgtId ? state.boss : state.imps.find((i) => i.id === tgtId);
+        if (
+          ref &&
+          entity &&
+          dist(comp, ref) < COMPANION_MELEE_RANGE + 6 &&
+          !entitySettling(entity)
+        ) {
+          const dmg = applyCompanionStrikeDamage(state, comp, tgtId);
+          if (dmg > 0) spawnDamageNumber(entity, String(Math.round(dmg)), false);
+        }
+      }
+      if (comp.swingFrame >= COMPANION_STRIKE.total) {
+        comp.swingActive = false;
+        comp.swingFrame = 0;
+        comp.attackCooldown = comp.role === 'front' ? 1.35 : comp.role === 'flank' ? 0.95 : 1.55;
+      }
+      comp.actionBusy = isCompanionActionBusy(comp);
+      continue;
+    }
+
+    comp.attackCooldown -= dt;
     const bodies = actorsBlockingMover(state, comp.id);
-    const targetX = hero.x + off.x;
-    const targetY = hero.y + off.y;
-    const dx = Math.sign(targetX - comp.x) * Math.min(WALK_SPEED, Math.abs(targetX - comp.x));
-    const dy = Math.sign(targetY - comp.y) * Math.min(WALK_SPEED, Math.abs(targetY - comp.y));
+    const intent = companionMoveIntent(state, comp, comp.stance, target);
+    if (intent.dx !== 0 || intent.dy !== 0) {
+      comp.facing = facingFromAxes(intent.dx, intent.dy, comp.facing);
+    }
     const moved = trySlideMove(
       comp.x,
       comp.y,
-      dx,
-      dy,
+      intent.dx,
+      intent.dy,
       comp.bodyR,
       state.obstacles,
       bodies,
@@ -905,27 +1003,13 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     comp.x = moved.x;
     comp.y = moved.y;
     comp.animPhase += dt * 3;
-    comp.attackCooldown -= dt;
-    if (comp.attackCooldown <= 0 && !entitySettling(state.boss)) {
-      comp.attackCooldown = comp.role === 'front' ? 1.35 : comp.role === 'flank' ? 0.95 : 1.55;
-      const tgt = state.boss.alive ? state.boss : state.imps.find((i) => i.alive);
-      if (tgt && dist(comp, tgt) < 52) {
-        let dmg = comp.role === 'front' ? 4 : comp.role === 'flank' ? 3 : 2;
-        dmg = damageWithArmorBreak(dmg, tgt.armorBreakTimer);
-        if (!entitySettling(tgt)) {
-          tgt.hp -= dmg;
-          spawnDamageNumber(tgt, String(Math.round(dmg)), false);
-          if (tgt.hp <= 0) {
-            tgt.hp = 0;
-            tgt.alive = false;
-          }
-        }
-      }
+
+    if (companionCanStrike(state, comp, comp.stance, target) && !entitySettling(state.boss)) {
+      comp.swingActive = true;
+      comp.swingFrame = 0;
     }
-    if (comp.hp <= 0) {
-      comp.hp = 0;
-      comp.alive = false;
-    }
+    comp.actionBusy = isCompanionActionBusy(comp);
+    if (comp.hp <= 0) koCompanion(comp);
   }
 
   for (const imp of state.imps) {
@@ -974,8 +1058,18 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
             hero.hitFlash = 0.35;
             resetHeroRechargeFromEnemyHit(hero);
             if (hero.hp <= 0) {
-              hero.alive = false;
+              state.hero.alive = false;
               state.phase = 'defeat';
+            }
+          }
+          for (const comp of state.companions) {
+            if (comp.ko || !comp.alive || entitySettling(comp)) continue;
+            if (dist(imp, comp) < 30) {
+              const cdmg = COMPANION_DAMAGE.impLunge;
+              comp.hp = Math.max(0, comp.hp - cdmg);
+              spawnDamageNumber(comp, `-${cdmg}`, false);
+              comp.hitFlash = 0.3;
+              if (comp.hp <= 0) koCompanion(comp);
             }
           }
         }

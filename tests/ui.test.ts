@@ -10,6 +10,7 @@ import {
 
 const VIEWPORTS = [
   { w: 412, h: 915, name: 'mobile portrait' },
+  { w: 915, h: 412, name: 'mobile landscape 915' },
   { w: 780, h: 360, name: 'mobile landscape' },
   { w: 1280, h: 720, name: 'desktop' },
 ] as const;
@@ -41,6 +42,10 @@ describe('HUD layout', () => {
       for (const rect of layout.pausedActions) {
         expect(rect.w).toBeGreaterThanOrEqual(44);
         expect(rect.h).toBeGreaterThanOrEqual(44);
+      }
+      for (const rect of layout.pausedStances) {
+        expect(rect.w).toBeGreaterThanOrEqual(44);
+        expect(rect.h).toBeGreaterThanOrEqual(40);
       }
       expect(layout.pauseBtn.h).toBeGreaterThanOrEqual(40);
       expect(layout.muteBtn.w).toBeGreaterThanOrEqual(40);
