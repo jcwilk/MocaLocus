@@ -1,5 +1,13 @@
 import { worldToScreen, type ArenaViewport } from './viewport.ts';
-import type { DamageNumber, Facing4, HitReactionKind, Rect, Vec2 } from './types.ts';
+import {
+  BOSS_ENCOUNTER,
+  COMBAT,
+  type DamageNumber,
+  type Facing4,
+  type HitReactionKind,
+  type Rect,
+  type Vec2,
+} from './types.ts';
 
 export const WALK_SPEED = 2;
 export const FIXED_HZ = 60;
@@ -119,7 +127,11 @@ export function trySlideMove(
 }
 
 export function rechargeDurationFrames(agility: number): number {
-  return 50 + Math.floor((100 - agility) / 2);
+  return COMBAT.heroRechargeFrames + Math.floor((100 - agility) / 5);
+}
+
+export function isFullRechargeSwing(recharge: number, rechargeMax: number): boolean {
+  return recharge >= rechargeMax;
 }
 
 export function swingDamage(
@@ -127,18 +139,65 @@ export function swingDamage(
   recharge: number,
   rechargeMax: number,
 ): number {
-  if (recharge >= rechargeMax) return strength;
-  const ratio = rechargeMax > 0 ? recharge / rechargeMax : 0;
-  return (strength / 2) * ratio;
+  if (isFullRechargeSwing(recharge, rechargeMax)) return strength;
+  return strength * COMBAT.unchargedJabDamageRatio;
 }
 
 export function swingHitChance(recharge: number, rechargeMax: number): number {
-  if (recharge >= rechargeMax) return 1;
-  return 0.5;
+  void recharge;
+  void rechargeMax;
+  return 1;
 }
 
 export function swingAllowsCrit(recharge: number, rechargeMax: number): boolean {
-  return recharge >= rechargeMax;
+  return isFullRechargeSwing(recharge, rechargeMax);
+}
+
+export function swingHitReaction(recharge: number, rechargeMax: number): HitReactionKind {
+  return isFullRechargeSwing(recharge, rechargeMax) ? 'knockback' : 'flinch';
+}
+
+export function swingPushPower(recharge: number, rechargeMax: number): number {
+  return isFullRechargeSwing(recharge, rechargeMax)
+    ? COMBAT.heavyKnockbackPx
+    : COMBAT.lightFlinchPx;
+}
+
+export function swingHitReactionTimer(reaction: HitReactionKind): number {
+  if (reaction === 'knockback' || reaction === 'knockdown') return 0.45;
+  if (reaction === 'flinch') return 0.14;
+  return 0;
+}
+
+export function damageWithArmorBreak(baseDamage: number, armorBreakTimer: number): number {
+  if (armorBreakTimer <= 0) return baseDamage;
+  return baseDamage * COMBAT.armorBreakDamageMult;
+}
+
+export function isChopActiveFrame(swingFrame: number): boolean {
+  return swingFrame >= DEED_STRIKES.windupEnd && swingFrame < DEED_STRIKES.activeEnd;
+}
+
+export function chopMoveSpeedMultiplier(swingFrame: number): number {
+  return isChopActiveFrame(swingFrame) ? COMBAT.chopMoveSpeedRatio : 0;
+}
+
+export function heroSwingMoveInputLocked(swingFrame: number, swingActive: boolean): boolean {
+  return swingActive && swingFrame < DEED_STRIKES.windupEnd;
+}
+
+export function bossInterruptWindowOpen(ringProgress: number): boolean {
+  return ringProgress >= 1 - BOSS_ENCOUNTER.interruptWindowFrac;
+}
+
+export function bossWindupDuration(index: number): number {
+  const list = BOSS_ENCOUNTER.windupDurations;
+  return list[Math.min(index, list.length - 1)]!;
+}
+
+export function bossChaseInterval(index: number): number {
+  const list = BOSS_ENCOUNTER.chaseBeforeNext;
+  return list[Math.min(index, list.length - 1)]!;
 }
 
 export function classifyHitReaction(damage: number, maxHp: number): HitReactionKind {

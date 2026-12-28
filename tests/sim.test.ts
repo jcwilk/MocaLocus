@@ -9,7 +9,8 @@ import {
   simWindupProgress,
   stepSimulation,
 } from '../src/sim.ts';
-import { TIMING } from '../src/types.ts';
+import { BOSS_ENCOUNTER, TIMING } from '../src/types.ts';
+import { bossWindupDuration } from '../src/combat.ts';
 
 describe('pause & action queue', () => {
   it('freezes elapsed time and simulation while paused', () => {
@@ -40,6 +41,27 @@ describe('wind-up telegraph', () => {
     stepSimulation(s, TIMING.windupDuration * 0.5, emptyInput());
     expect(simWindupProgress(s)).toBeGreaterThan(0.45);
     expect(simWindupProgress(s)).toBeLessThan(0.55);
+  });
+
+  it('reveals sweeping line telegraph after early wind-up progress', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    simForceWindup(s);
+    stepSimulation(s, s.boss.windupTotal * BOSS_ENCOUNTER.sweepTelegraphFrom + 0.05, emptyInput());
+    expect(s.boss.sweepVisible).toBe(true);
+    expect(s.boss.sweepHeroX).toBeCloseTo(s.hero.x, 1);
+  });
+
+  it('shortens later magma slam wind-ups in sequence', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    simForceWindup(s);
+    const first = s.boss.windupTotal;
+    s.boss.state = 'chase';
+    s.boss.windupIndex = 2;
+    simForceWindup(s);
+    expect(s.boss.windupTotal).toBeLessThan(first);
+    expect(s.boss.windupTotal).toBe(bossWindupDuration(2));
   });
 });
 

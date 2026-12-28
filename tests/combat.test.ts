@@ -1,18 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bossChaseInterval,
+  bossInterruptWindowOpen,
+  bossWindupDuration,
+  chopMoveSpeedMultiplier,
   DEED_STRIKES,
   DAMAGE_NUMBER_TOTAL,
   axisVelocity,
   classifyHitReaction,
+  damageWithArmorBreak,
   facingFromAxes,
+  isChopActiveFrame,
   quantizePointerDirection,
   stepDamageNumber,
   swingDamage,
   swingHitChance,
   swingAllowsCrit,
+  swingHitReaction,
+  swingPushPower,
   trySlideMove,
+  WALK_SPEED,
 } from '../src/combat.ts';
-import { COMBAT } from '../src/types.ts';
+import { BOSS_ENCOUNTER, COMBAT } from '../src/types.ts';
 import {
   clampWalkSpotToArena,
   createInitialState,
@@ -94,27 +103,37 @@ describe('wall sliding', () => {
 });
 
 describe('attack movement lock & recharge', () => {
-  it('zeros velocity and locks movement for full DEED_STRIKES swing', () => {
+  it('locks movement during wind-up but allows 50% speed during active chop', () => {
     const s = createInitialState();
     s.phase = 'playing';
+    s.boss.x = 800;
+    for (const imp of s.imps) imp.alive = false;
     stepSimulation(s, 1 / 60, { ...emptyInput(), attack: true });
     expect(s.hero.swingActive).toBe(true);
-    expect(s.hero.vx).toBe(0);
     expect(s.hero.moveInputLock).toBe(true);
     const x0 = s.hero.x;
-    for (let i = 0; i < DEED_STRIKES.total - 1; i++) {
+    while (s.hero.swingActive && s.hero.swingFrame < DEED_STRIKES.windupEnd) {
       stepSimulation(s, 1 / 60, { ...emptyInput(), moveAxis: { x: 1, y: 0 } });
     }
     expect(s.hero.x).toBe(x0);
-    expect(s.hero.swingActive).toBe(false);
-    expect(s.hero.moveInputLock).toBe(false);
+    const xWindupEnd = s.hero.x;
+    const activeFrames = DEED_STRIKES.activeEnd - DEED_STRIKES.windupEnd;
+    for (let i = 0; i < activeFrames; i++) {
+      stepSimulation(s, 1 / 60, { ...emptyInput(), moveAxis: { x: 1, y: 0 } });
+    }
+    const expectedMove = activeFrames * WALK_SPEED * COMBAT.chopMoveSpeedRatio;
+    expect(s.hero.x - xWindupEnd).toBeGreaterThanOrEqual(expectedMove - 1);
+    expect(s.hero.x - xWindupEnd).toBeLessThanOrEqual(expectedMove);
+    while (s.hero.swingActive) {
+      stepSimulation(s, 1 / 60, emptyInput());
+    }
     expect(s.hero.recharge).toBe(0);
     stepSimulation(s, 1 / 60, emptyInput());
     expect(s.hero.recharge).toBe(1);
   });
 
-  it('refills recharge at 1 per frame over agility-based duration', () => {
-    expect(COMBAT.heroRechargeFrames).toBe(63);
+  it('refills recharge over 2.0 s (120 frames at 60 Hz)', () => {
+    expect(COMBAT.heroRechargeFrames).toBe(120);
     const s = createInitialState();
     s.phase = 'playing';
     s.hero.recharge = 0;
@@ -124,13 +143,143 @@ describe('attack movement lock & recharge', () => {
     expect(s.hero.recharge).toBe(s.hero.rechargeMax);
   });
 
-  it('penalizes early swings on damage and crit eligibility', () => {
-    const max = 63;
-    expect(swingDamage(32, 0, max)).toBe(0);
-    expect(swingDamage(32, 31, max)).toBeCloseTo(7.87, 1);
-    expect(swingHitChance(31, max)).toBe(0.5);
-    expect(swingAllowsCrit(31, max)).toBe(false);
-    expect(swingAllowsCrit(63, max)).toBe(true);
+  it('uncharged jabs deal 25% damage and never crit; full chops crit-eligible', () => {
+    const max = COMBAT.heroRechargeFrames;
+    expect(swingDamage(32, 0, max)).toBe(8);
+    expect(swingDamage(32, max - 1, max)).toBe(8);
+    expect(swingDamage(32, max, max)).toBe(32);
+    expect(swingHitChance(0, max)).toBe(1);
+    expect(swingAllowsCrit(max - 1, max)).toBe(false);
+    expect(swingAllowsCrit(max, max)).toBe(true);
+  });
+});
+
+describe('hit feel & armor break helpers', () => {
+  it('maps full chops to knockback and uncharged jabs to light flinch push', () => {
+    const max = COMBAT.heroRechargeFrames;
+    expect(swingHitReaction(max, max)).toBe('knockback');
+    expect(swingHitReaction(0, max)).toBe('flinch');
+    expect(swingPushPower(max, max)).toBe(COMBAT.heavyKnockbackPx);
+    expect(swingPushPower(0, max)).toBe(COMBAT.lightFlinchPx);
+  });
+
+  it('applies +35% damage while Armor Break is active', () => {
+    expect(damageWithArmorBreak(10, 0)).toBe(10);
+    expect(damageWithArmorBreak(10, 2)).toBeCloseTo(13.5, 5);
+  });
+
+  it('identifies active chop frames for movement tuning', () => {
+    expect(isChopActiveFrame(DEED_STRIKES.windupEnd)).toBe(true);
+    expect(isChopActiveFrame(DEED_STRIKES.activeEnd - 1)).toBe(true);
+    expect(isChopActiveFrame(DEED_STRIKES.windupEnd - 1)).toBe(false);
+    expect(chopMoveSpeedMultiplier(DEED_STRIKES.windupEnd)).toBe(COMBAT.chopMoveSpeedRatio);
+  });
+});
+
+describe('uncharged interrupts & armor break simulation', () => {
+  function strikeImp(s: ReturnType<typeof createInitialState>, recharge: number): void {
+    s.hero.facing = 'right';
+    s.hero.recharge = recharge;
+    s.hero.rechargeMax = COMBAT.heroRechargeFrames;
+    s.imps[0]!.x = s.hero.x + 28;
+    s.imps[0]!.y = s.hero.y;
+    s.imps[0]!.damageNumber = null;
+    s.hero.swingActive = true;
+    s.hero.swingHitIds = new Set();
+    s.hero.swingFrame = DEED_STRIKES.windupEnd;
+    stepSimulation(s, 1 / 60, emptyInput());
+  }
+
+  it('uncharged jab cancels standard imp charge wind-ups', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    const imp = s.imps[0]!;
+    imp.charging = true;
+    imp.chargeTimer = 1;
+    strikeImp(s, 0);
+    expect(imp.charging).toBe(false);
+    expect(imp.chargeTimer).toBe(0);
+  });
+
+  it('full chop inflicts Armor Break for 4s without applying on uncharged jabs', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    strikeImp(s, s.hero.rechargeMax);
+    expect(s.imps[0]!.armorBreakTimer).toBeCloseTo(COMBAT.armorBreakDuration, 2);
+    const s2 = createInitialState();
+    s2.phase = 'playing';
+    strikeImp(s2, 0);
+    expect(s2.imps[0]!.armorBreakTimer).toBe(0);
+  });
+
+  it('companion hits gain Armor Break bonus damage', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    s.boss.alive = true;
+    s.boss.x = s.companions[0]!.x + 20;
+    s.boss.y = s.companions[0]!.y;
+    s.boss.armorBreakTimer = 2;
+    s.boss.damageNumber = null;
+    s.companions[0]!.attackCooldown = 0;
+    const hp0 = s.boss.hp;
+    stepSimulation(s, 1 / 60, emptyInput());
+    const dealt = hp0 - s.boss.hp;
+    expect(dealt).toBeCloseTo(4 * COMBAT.armorBreakDamageMult, 2);
+  });
+
+  it('enemy uncharged hit resets hero recharge progress', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    s.hero.recharge = 80;
+    s.imps[0]!.x = s.hero.x + 4;
+    s.imps[0]!.y = s.hero.y;
+    s.imps[0]!.charging = false;
+    s.imps[0]!.lungeCooldown = 0;
+    s.imps[0]!.chargeTimer = 0;
+    // Force completed charge into melee range
+    s.imps[0]!.charging = true;
+    s.imps[0]!.chargeTimer = 0.001;
+    stepSimulation(s, 0.02, emptyInput());
+    expect(s.hero.recharge).toBe(0);
+  });
+
+  it('boss uncharged jab interrupts only in the brief window on the wind-up bar', () => {
+    expect(bossInterruptWindowOpen(0.5)).toBe(false);
+    expect(bossInterruptWindowOpen(0.85)).toBe(true);
+    const s = createInitialState();
+    s.phase = 'playing';
+    simForceWindup(s);
+    s.boss.ringProgress = 0.5;
+    s.hero.facing = 'right';
+    s.hero.y = s.boss.y;
+    s.hero.x = s.boss.x - 30;
+    s.hero.recharge = 0;
+    s.hero.swingActive = true;
+    s.hero.swingHitIds = new Set();
+    s.hero.swingFrame = DEED_STRIKES.windupEnd;
+    stepSimulation(s, 1 / 60, emptyInput());
+    expect(s.boss.state).toBe('windup');
+
+    s.boss.state = 'windup';
+    s.boss.ringProgress = 0.9;
+    s.hero.y = s.boss.y;
+    s.hero.x = s.boss.x - 30;
+    s.hero.swingHitIds = new Set();
+    s.hero.swingFrame = DEED_STRIKES.windupEnd;
+    stepSimulation(s, 1 / 60, emptyInput());
+    expect(s.boss.state).toBe('stagger');
+    expect(s.stats.interrupts).toBe(1);
+  });
+});
+
+describe('boss escalating wind-ups', () => {
+  it('speeds up successive magma slams and spaces them for showcase pacing', () => {
+    expect(bossWindupDuration(0)).toBe(3.5);
+    expect(bossWindupDuration(1)).toBe(2.75);
+    expect(bossWindupDuration(2)).toBe(2.1);
+    expect(bossWindupDuration(3)).toBe(1.65);
+    expect(bossChaseInterval(0)).toBeGreaterThan(bossChaseInterval(2));
+    expect(BOSS_ENCOUNTER.windupDurations.length).toBeGreaterThanOrEqual(3);
   });
 });
 
@@ -141,14 +290,22 @@ describe('hit reactions & damage numbers', () => {
   });
 
   it('settles bouncing damage numbers over total frame budget', () => {
-    let dn = { text: '12', frame: 0, phase: 'bounce' as const, isCrit: false };
+    let dn = { text: '12', frame: 0, phase: 'bounce' as const, isCrit: false, armorBreakTint: false };
     let steps = 0;
     while (dn && steps < 200) {
       dn = stepDamageNumber(dn)!;
       steps++;
     }
     expect(steps).toBe(DAMAGE_NUMBER_TOTAL);
-    expect(stepDamageNumber({ text: '1', frame: DAMAGE_NUMBER_TOTAL - 1, phase: 'rest', isCrit: false })).toBeNull();
+    expect(
+      stepDamageNumber({
+        text: '1',
+        frame: DAMAGE_NUMBER_TOTAL - 1,
+        phase: 'rest',
+        isCrit: false,
+        armorBreakTint: false,
+      }),
+    ).toBeNull();
   });
 
   it('waits to apply hits while damage number is settling', () => {
@@ -158,7 +315,13 @@ describe('hit reactions & damage numbers', () => {
     s.imps[0]!.y = s.hero.y;
     s.hero.facing = 'right';
     s.hero.recharge = s.hero.rechargeMax;
-    s.imps[0]!.damageNumber = { text: '5', frame: 0, phase: 'bounce', isCrit: false };
+    s.imps[0]!.damageNumber = {
+      text: '5',
+      frame: 0,
+      phase: 'bounce',
+      isCrit: false,
+      armorBreakTint: false,
+    };
     const hp0 = s.imps[0]!.hp;
     s.hero.swingActive = true;
     s.hero.swingFrame = DEED_STRIKES.windupEnd;
