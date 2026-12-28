@@ -31,6 +31,7 @@ import {
   swingHitChance,
   trySlideMove,
   WALK_SPEED,
+  WALK_SPOT_ARRIVAL_RADIUS,
   type AxisInput,
   type ActorBody,
 } from './combat.ts';
@@ -48,6 +49,10 @@ export interface SimInput {
   togglePause: boolean;
   restart: boolean;
   startPlay: boolean;
+  /** Set/clamp hero walk-to-spot target this frame (pointer drag outside hero tap radius). */
+  walkSpotSet: Vec2 | null;
+  /** Clear walk-to-spot and stop movement (tap hero while moving). */
+  clearWalkSpot: boolean;
 }
 
 export const emptyInput = (): SimInput => ({
@@ -61,6 +66,8 @@ export const emptyInput = (): SimInput => ({
   togglePause: false,
   restart: false,
   startPlay: false,
+  walkSpotSet: null,
+  clearWalkSpot: false,
 });
 
 function vec(x: number, y: number): Vec2 {
@@ -203,6 +210,7 @@ export function createInitialState(): SimState {
     moveInputLock: false,
     vx: 0,
     vy: 0,
+    walkSpotTarget: null,
   };
 
   const companions: Companion[] = [
@@ -346,6 +354,7 @@ function formationOffset(role: Companion['role']): Vec2 {
 
 function tryStartHeroSwing(hero: Hero): void {
   if (hero.swingActive || hero.state === 'dodge' || hero.state === 'interrupt') return;
+  hero.walkSpotTarget = null;
   hero.vx = 0;
   hero.vy = 0;
   hero.swingFrame = 0;
@@ -667,7 +676,24 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   for (const imp of state.imps) tickFlash(imp);
   for (const comp of state.companions) tickFlash(comp);
 
+  if (input.clearWalkSpot) {
+    hero.walkSpotTarget = null;
+    hero.vx = 0;
+    hero.vy = 0;
+    if (hero.state === 'move') hero.state = 'idle';
+  }
+
+  if (input.walkSpotSet) {
+    hero.walkSpotTarget = clampWalkSpotToArena(input.walkSpotSet);
+  }
+
+  const keyboardMoving = input.moveAxis.x !== 0 || input.moveAxis.y !== 0;
+  if (keyboardMoving) {
+    hero.walkSpotTarget = null;
+  }
+
   if (input.attack && !hero.swingActive) {
+    hero.walkSpotTarget = null;
     tryStartHeroSwing(hero);
   }
 
@@ -678,18 +704,37 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   } else {
     tickHeroRecharge(hero);
     if (!hero.moveInputLock) {
-      const vel = axisVelocity(input.moveAxis);
-      hero.vx = vel.vx;
-      hero.vy = vel.vy;
-      if (vel.vx !== 0 || vel.vy !== 0) {
-        hero.facing = facingFromAxes(vel.vx, vel.vy, hero.facing);
+      let stepVx = 0;
+      let stepVy = 0;
+      if (keyboardMoving) {
+        const vel = axisVelocity(input.moveAxis);
+        stepVx = vel.vx;
+        stepVy = vel.vy;
+      } else if (hero.walkSpotTarget) {
+        const dx = hero.walkSpotTarget.x - hero.x;
+        const dy = hero.walkSpotTarget.y - hero.y;
+        const d = Math.hypot(dx, dy);
+        if (d <= WALK_SPOT_ARRIVAL_RADIUS) {
+          hero.walkSpotTarget = null;
+        } else {
+          stepVx = Math.sign(dx) * Math.min(WALK_SPEED, Math.abs(dx));
+          stepVy = Math.sign(dy) * Math.min(WALK_SPEED, Math.abs(dy));
+        }
+      }
+
+      hero.vx = stepVx;
+      hero.vy = stepVy;
+      if (stepVx !== 0 || stepVy !== 0) {
+        hero.facing = facingFromAxes(stepVx, stepVy, hero.facing);
         hero.state = 'move';
         const bodies = actorsBlockingMover(state, hero.id);
+        const prevX = hero.x;
+        const prevY = hero.y;
         const moved = trySlideMove(
           hero.x,
           hero.y,
-          vel.vx,
-          vel.vy,
+          stepVx,
+          stepVy,
           hero.bodyR,
           state.obstacles,
           bodies,
@@ -698,6 +743,12 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         );
         hero.x = moved.x;
         hero.y = moved.y;
+        if (moved.x === prevX && moved.y === prevY) {
+          hero.walkSpotTarget = null;
+          hero.vx = 0;
+          hero.vy = 0;
+          hero.state = 'idle';
+        }
       } else {
         hero.vx = 0;
         hero.vy = 0;
@@ -893,6 +944,13 @@ export function simTickToDetonation(state: SimState): void {
     stepSimulation(state, 0.02, emptyInput());
     if (state.boss.state !== 'windup' && state.boss.state !== 'detonate') break;
   }
+}
+
+export function clampWalkSpotToArena(p: Vec2): Vec2 {
+  return {
+    x: Math.min(moveBounds.maxX, Math.max(moveBounds.minX, p.x)),
+    y: Math.min(moveBounds.maxY, Math.max(moveBounds.minY, p.y)),
+  };
 }
 
 /** Test helper: export movement slide with arena defaults. */
