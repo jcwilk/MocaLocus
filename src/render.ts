@@ -6,12 +6,24 @@ import {
   resolveTacticalBannerRect,
   type HudLayout,
 } from './ui.ts';
-import { computeArenaViewport, worldToScreen, type ArenaViewport } from './viewport.ts';
+import {
+  computeArenaViewport,
+  worldToScreen,
+  type ArenaCamera,
+  type ArenaViewport,
+} from './viewport.ts';
+import {
+  maxSplashSubtitleLineWidth,
+  splashControlHintLines,
+  readTouchUiSignals,
+  estimateSplashLineWidthPx,
+  type TouchControlsLayout,
+} from './touchControls.ts';
 
 export type RenderMetrics = ArenaViewport;
 
-export function computeRenderMetrics(layout: HudLayout, state: SimState): RenderMetrics {
-  return computeArenaViewport(layout, state);
+export function computeRenderMetrics(layout: HudLayout, camera: ArenaCamera): RenderMetrics {
+  return computeArenaViewport(layout, camera);
 }
 
 export { worldToScreen };
@@ -233,7 +245,13 @@ function drawCompanion(ctx: CanvasRenderingContext2D, m: RenderMetrics, c: SimSt
   ctx.fillRect(p.x - s(m, 9), p.y - s(m, 12), s(m, 18), s(m, 22));
 }
 
-function drawHud(ctx: CanvasRenderingContext2D, state: SimState, layout: HudLayout, t: number): void {
+function drawHud(
+  ctx: CanvasRenderingContext2D,
+  state: SimState,
+  layout: HudLayout,
+  t: number,
+  touchStickVisual: { dx: number; dy: number } | null,
+): void {
   const { w: cw } = layout.canvas;
   ctx.fillStyle = 'rgba(12, 8, 6, 0.55)';
   ctx.fillRect(layout.dock.x, layout.dock.y, layout.dock.w, layout.dock.h);
@@ -297,12 +315,53 @@ function drawHud(ctx: CanvasRenderingContext2D, state: SimState, layout: HudLayo
   ctx.textAlign = 'right';
   ctx.fillText(state.version, layout.versionLabel.x + layout.versionLabel.w, layout.versionLabel.y + 10);
 
+  if (layout.touchControls.visible && state.phase === 'playing') {
+    drawTouchControls(ctx, layout.touchControls, touchStickVisual);
+  }
+
   for (let i = 0; i < state.companions.length; i++) {
     const pip = layout.companionPips[i];
     if (!pip) continue;
     ctx.fillStyle = state.companions[i]!.alive ? '#58a848' : '#444';
     ctx.fillRect(pip.x, pip.y, pip.w, pip.h);
   }
+}
+
+function drawTouchControls(
+  ctx: CanvasRenderingContext2D,
+  tc: TouchControlsLayout,
+  stickVisual: { dx: number; dy: number } | null,
+): void {
+  const { stickCenterX: cx, stickCenterY: cy, stickOuterRadius: or, stickKnobRadius: kr } = tc;
+  ctx.save();
+  ctx.globalAlpha = 0.88;
+  ctx.fillStyle = 'rgba(16, 22, 34, 0.42)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, or, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(160, 190, 235, 0.4)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const maxKnob = or - kr * 0.4;
+  let nx = stickVisual?.dx ?? 0;
+  let ny = stickVisual?.dy ?? 0;
+  const len = Math.hypot(nx, ny);
+  if (len > maxKnob && len > 0) {
+    nx = (nx / len) * maxKnob;
+    ny = (ny / len) * maxKnob;
+  }
+  ctx.fillStyle = 'rgba(230, 238, 255, 0.62)';
+  ctx.beginPath();
+  ctx.arc(cx + nx, cy + ny, kr, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const ab = tc.attackBtn;
+  drawBtn(ctx, ab, 'Attack');
+  ctx.restore();
 }
 
 function roundRect(
@@ -336,14 +395,32 @@ function drawBtn(ctx: CanvasRenderingContext2D, rect: { x: number; y: number; w:
   ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
 }
 
-function drawSubtitle(ctx: CanvasRenderingContext2D, w: number, y: number, text: string): void {
+function drawSubtitleLines(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  y: number,
+  lines: string[],
+): void {
   ctx.font = '600 15px "Source Serif 4", serif';
   ctx.textAlign = 'center';
-  ctx.strokeStyle = 'rgba(8, 4, 2, 0.92)';
-  ctx.lineWidth = 4;
-  ctx.strokeText(text, w / 2, y);
-  ctx.fillStyle = '#f8efe0';
-  ctx.fillText(text, w / 2, y);
+  ctx.textBaseline = 'middle';
+  const lineH = 20;
+  const maxW = maxSplashSubtitleLineWidth(w);
+  const startY = y - ((lines.length - 1) * lineH) / 2;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const meas = ctx.measureText(line).width || estimateSplashLineWidthPx(line);
+    const fs =
+      meas > maxW ? Math.max(11, Math.floor(15 * (maxW / Math.max(meas, 1)))) : 15;
+    if (fs !== 15) ctx.font = `600 ${fs}px "Source Serif 4", serif`;
+    const ly = startY + i * lineH;
+    ctx.strokeStyle = 'rgba(8, 4, 2, 0.92)';
+    ctx.lineWidth = 4;
+    ctx.strokeText(line, w / 2, ly);
+    ctx.fillStyle = '#f8efe0';
+    ctx.fillText(line, w / 2, ly);
+    if (fs !== 15) ctx.font = '600 15px "Source Serif 4", serif';
+  }
 }
 
 function drawOverlay(
@@ -361,7 +438,8 @@ function drawOverlay(
   ctx.font = '700 28px "Cinzel", serif';
   ctx.textAlign = 'center';
   ctx.fillText(title, w / 2, h * 0.3);
-  drawSubtitle(ctx, w, h * 0.39, subtitle);
+  const lines = subtitle.includes('\n') ? subtitle.split('\n') : [subtitle];
+  drawSubtitleLines(ctx, w, h * 0.39, lines);
   if (btn) drawBtn(ctx, btn, btnLabel);
 }
 
@@ -369,17 +447,24 @@ export function renderFrame(
   ctx: CanvasRenderingContext2D,
   state: SimState,
   layout: HudLayout,
+  camera: ArenaCamera,
   t: number,
+  touchStickVisual: { dx: number; dy: number } | null = null,
 ): void {
   const { w: cw, h: ch } = layout.canvas;
   ctx.clearRect(0, 0, cw, ch);
-  const m = computeRenderMetrics(layout, state);
+  const m = computeRenderMetrics(layout, camera);
 
   ctx.save();
   if (state.screenShake > 0) {
     const sh = state.screenShake * 8;
     ctx.translate((Math.random() - 0.5) * sh, (Math.random() - 0.5) * sh);
   }
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(m.drawX, m.drawY, m.drawW, m.drawH);
+  ctx.clip();
 
   drawMeadow(ctx, m);
   for (const ob of state.obstacles) {
@@ -404,14 +489,20 @@ export function renderFrame(
   drawAllFloatingText(ctx, m, state);
 
   ctx.restore();
-  drawHud(ctx, state, layout, t);
+  ctx.restore();
+  drawHud(ctx, state, layout, t, touchStickVisual);
 
   if (state.phase === 'splash') {
+    const splashLines = splashControlHintLines(
+      layout.canvas.w,
+      layout.canvas.h,
+      readTouchUiSignals(),
+    );
     drawOverlay(
       ctx,
       layout,
       'Read the Wind-Up',
-      'Play — Enter / Space · Move: WASD · Attack: Space / J / Z · Tap arena to walk · Tap hero to attack or stop · Pause: P / Esc',
+      splashLines.join('\n'),
       layout.splashPlay,
       'Play',
     );

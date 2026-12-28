@@ -1,11 +1,14 @@
+import { worldToScreen, type ArenaViewport } from './viewport.ts';
 import type { DamageNumber, Facing4, HitReactionKind, Rect, Vec2 } from './types.ts';
 
 export const WALK_SPEED = 2;
 export const FIXED_HZ = 60;
 export const FIXED_DT = 1 / FIXED_HZ;
 
-/** Screen/world tap on the hero — tight to body footprint (not full swing range). */
-export const HERO_TAP_RADIUS = 22;
+/** World-space tap on the hero (generous for touch; not full swing range). */
+export const HERO_TAP_RADIUS = 45;
+/** Minimum screen-space radius (CSS px) for hero tap hits on narrow viewports. */
+export const HERO_TAP_MIN_SCREEN_RADIUS = 44;
 
 /** Stop walk-to-spot once the hero center is within this distance of the target. */
 export const WALK_SPOT_ARRIVAL_RADIUS = 6;
@@ -220,8 +223,20 @@ export interface HeroTapMotionState {
   walkSpotTarget: Vec2 | null;
 }
 
-export function isWithinHeroTapRadius(world: Vec2, hero: Pick<HeroTapMotionState, 'x' | 'y'>): boolean {
-  return Math.hypot(world.x - hero.x, world.y - hero.y) <= HERO_TAP_RADIUS;
+export function isWithinHeroTapRadius(
+  world: Vec2,
+  hero: Pick<HeroTapMotionState, 'x' | 'y'>,
+  vp?: ArenaViewport,
+  screen?: Vec2,
+): boolean {
+  if (Math.hypot(world.x - hero.x, world.y - hero.y) <= HERO_TAP_RADIUS) return true;
+  if (vp && screen) {
+    const hs = worldToScreen(hero.x, hero.y, vp);
+    if (Math.hypot(screen.x - hs.x, screen.y - hs.y) <= HERO_TAP_MIN_SCREEN_RADIUS) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function heroIsMoving(hero: HeroTapMotionState): boolean {
@@ -234,8 +249,14 @@ export type PointerTapIntent =
   | { kind: 'stop' }
   | { kind: 'attack' };
 
-export function pointerTapIntent(hero: HeroTapMotionState, worldTap: Vec2, clamp: (p: Vec2) => Vec2): PointerTapIntent {
-  if (!isWithinHeroTapRadius(worldTap, hero)) {
+export function pointerTapIntent(
+  hero: HeroTapMotionState,
+  worldTap: Vec2,
+  clamp: (p: Vec2) => Vec2,
+  vp?: ArenaViewport,
+  screenTap?: Vec2,
+): PointerTapIntent {
+  if (!isWithinHeroTapRadius(worldTap, hero, vp, screenTap)) {
     return { kind: 'walk', target: clamp(worldTap) };
   }
   if (heroIsMoving(hero)) return { kind: 'stop' };
