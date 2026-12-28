@@ -42,9 +42,14 @@ function main(): void {
   inputMgr.attach(canvas);
 
   let state: SimState = createInitialState();
+  inputMgr.setGameStateAccessors(
+    () => state.paused,
+    () => state.phase,
+    () => ({ hero: state.hero, boss: state.boss }),
+  );
   let accum = 0;
   let last = performance.now();
-  let layout = computeHudLayout(window.innerWidth, window.innerHeight);
+  let layout = computeHudLayout(window.innerWidth, window.innerHeight, state.paused);
   let dpr = resizeCanvas(canvas, inputMgr);
 
   const unlock = (): void => {
@@ -57,7 +62,7 @@ function main(): void {
 
   window.addEventListener('resize', () => {
     dpr = resizeCanvas(canvas, inputMgr);
-    layout = computeHudLayout(window.innerWidth, window.innerHeight);
+    layout = computeHudLayout(window.innerWidth, window.innerHeight, state.paused);
   });
 
   function applySimInput(sim: SimInput): void {
@@ -75,13 +80,14 @@ function main(): void {
 
   function step(dt: number): void {
     accum += dt;
+    inputMgr.setHeroArenaRef({ x: state.hero.x, y: state.hero.y });
     while (accum >= FIXED_DT) {
-      const frame = inputMgr.consumeFrame(state.paused);
+      const frame = inputMgr.consumeFrame();
       layout = frame.layout;
       const sim = frame.sim;
-      const prev = state.hero.state;
+      const prevSwing = state.hero.swingActive;
       applySimInput(sim);
-      if (state.hero.state === 'attack' && prev !== 'attack') audio.sfxSwing();
+      if (state.hero.swingActive && !prevSwing) audio.sfxSwing();
       if (state.stats.interrupts > 0 && state.boss.interrupted) audio.sfxInterrupt();
       accum -= FIXED_DT;
     }
@@ -90,6 +96,7 @@ function main(): void {
   function loop(now: number): void {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
+    layout = computeHudLayout(window.innerWidth, window.innerHeight, state.paused);
     step(dt);
     const g = ctx!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);

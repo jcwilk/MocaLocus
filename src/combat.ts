@@ -1,0 +1,232 @@
+import type { DamageNumber, Facing4, HitReactionKind, Rect } from './types.ts';
+
+export const WALK_SPEED = 2;
+export const FIXED_HZ = 60;
+export const FIXED_DT = 1 / FIXED_HZ;
+
+/** Secret-of-Mana-style deed strike phases (frames at 60 Hz). */
+export const DEED_STRIKES = {
+  windupEnd: 6,
+  activeEnd: 12,
+  total: 22,
+} as const;
+
+export const DAMAGE_NUMBER_BOUNCE_FRAMES = 62;
+export const DAMAGE_NUMBER_REST_FRAMES = 36;
+export const DAMAGE_NUMBER_TOTAL =
+  DAMAGE_NUMBER_BOUNCE_FRAMES + DAMAGE_NUMBER_REST_FRAMES;
+
+const KNOCKDOWN_HP_RATIO = 0.25;
+
+export interface AxisInput {
+  x: -1 | 0 | 1;
+  y: -1 | 0 | 1;
+}
+
+export function axisVelocity(input: AxisInput): { vx: number; vy: number } {
+  return {
+    vx: input.x * WALK_SPEED,
+    vy: input.y * WALK_SPEED,
+  };
+}
+
+export function facingFromAxes(
+  vx: number,
+  vy: number,
+  prev: Facing4,
+): Facing4 {
+  if (vx !== 0) return vx < 0 ? 'left' : 'right';
+  if (vy !== 0) return vy < 0 ? 'up' : 'down';
+  return prev;
+}
+
+function circleRectOverlap(cx: number, cy: number, r: number, rect: Rect): boolean {
+  const nx = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
+  const ny = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
+  const dx = cx - nx;
+  const dy = cy - ny;
+  return dx * dx + dy * dy < r * r;
+}
+
+function circlesOverlap(
+  ax: number,
+  ay: number,
+  ar: number,
+  bx: number,
+  by: number,
+  br: number,
+): boolean {
+  const dx = ax - bx;
+  const dy = ay - by;
+  const min = ar + br;
+  return dx * dx + dy * dy < min * min;
+}
+
+export interface ActorBody {
+  id: string;
+  x: number;
+  y: number;
+  r: number;
+}
+
+export interface MoveBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+export function trySlideMove(
+  x: number,
+  y: number,
+  dx: number,
+  dy: number,
+  bodyR: number,
+  obstacles: Rect[],
+  actors: ActorBody[],
+  bounds: MoveBounds,
+  selfId: string,
+): { x: number; y: number } {
+  const tryPos = (tx: number, ty: number): { x: number; y: number } | null => {
+    const cx = Math.min(bounds.maxX - bodyR, Math.max(bounds.minX + bodyR, tx));
+    const cy = Math.min(bounds.maxY - bodyR, Math.max(bounds.minY + bodyR, ty));
+    for (const o of obstacles) {
+      if (circleRectOverlap(cx, cy, bodyR, o)) return null;
+    }
+    for (const a of actors) {
+      if (a.id === selfId) continue;
+      if (circlesOverlap(cx, cy, bodyR, a.x, a.y, a.r)) return null;
+    }
+    return { x: cx, y: cy };
+  };
+
+  let pos = tryPos(x + dx, y + dy);
+  if (pos) return pos;
+  pos = tryPos(x + dx, y);
+  if (pos) return pos;
+  pos = tryPos(x, y + dy);
+  if (pos) return pos;
+  return { x, y };
+}
+
+export function rechargeDurationFrames(agility: number): number {
+  return 50 + Math.floor((100 - agility) / 2);
+}
+
+export function swingDamage(
+  strength: number,
+  recharge: number,
+  rechargeMax: number,
+): number {
+  if (recharge >= rechargeMax) return strength;
+  const ratio = rechargeMax > 0 ? recharge / rechargeMax : 0;
+  return (strength / 2) * ratio;
+}
+
+export function swingHitChance(recharge: number, rechargeMax: number): number {
+  if (recharge >= rechargeMax) return 1;
+  return 0.5;
+}
+
+export function swingAllowsCrit(recharge: number, rechargeMax: number): boolean {
+  return recharge >= rechargeMax;
+}
+
+export function classifyHitReaction(damage: number, maxHp: number): HitReactionKind {
+  if (damage > maxHp * KNOCKDOWN_HP_RATIO) return 'knockdown';
+  return 'flinch';
+}
+
+export function hitboxForFacing(
+  x: number,
+  y: number,
+  facing: Facing4,
+  reach = 34,
+  thickness = 22,
+): Rect {
+  switch (facing) {
+    case 'left':
+      return { x: x - reach, y: y - thickness / 2, w: reach, h: thickness };
+    case 'right':
+      return { x, y: y - thickness / 2, w: reach, h: thickness };
+    case 'up':
+      return { x: x - thickness / 2, y: y - reach, w: thickness, h: reach };
+    case 'down':
+      return { x: x - thickness / 2, y, w: thickness, h: reach };
+  }
+}
+
+export function rectContainsPoint(rect: Rect, px: number, py: number): boolean {
+  return px >= rect.x && px <= rect.x + rect.w && py >= rect.y && py <= rect.y + rect.h;
+}
+
+export function damageNumberOffset(frame: number): number {
+  if (frame >= DAMAGE_NUMBER_BOUNCE_FRAMES) {
+    return 0;
+  }
+  const bounceIndex = Math.floor(frame / 8);
+  const local = frame % 8;
+  const amplitude = 18 / Math.pow(2, bounceIndex);
+  const t = local / 8;
+  return -amplitude * 4 * t * (1 - t);
+}
+
+export function stepDamageNumber(dn: DamageNumber): DamageNumber | null {
+  const nextFrame = dn.frame + 1;
+  if (nextFrame >= DAMAGE_NUMBER_TOTAL) return null;
+  if (nextFrame >= DAMAGE_NUMBER_BOUNCE_FRAMES) {
+    return { ...dn, frame: nextFrame, phase: 'rest' };
+  }
+  return { ...dn, frame: nextFrame, phase: 'bounce' };
+}
+
+export function isDamageNumberSettling(dn: DamageNumber | null): boolean {
+  return dn !== null;
+}
+
+/** Quantize screen delta to 8-way d-pad (-1, 0, 1) per axis (unnormalized diagonals). */
+export function quantizePointerDirection(dx: number, dy: number): AxisInput {
+  if (Math.hypot(dx, dy) < 4) return { x: 0, y: 0 };
+  const angle = Math.atan2(dy, dx);
+  const oct = Math.round(angle / (Math.PI / 4));
+  const map: Record<number, AxisInput> = {
+    0: { x: 1, y: 0 },
+    1: { x: 1, y: 1 },
+    2: { x: 0, y: 1 },
+    3: { x: -1, y: 1 },
+    4: { x: -1, y: 0 },
+    [-4]: { x: -1, y: 0 },
+    5: { x: -1, y: -1 },
+    6: { x: 0, y: -1 },
+    7: { x: 1, y: -1 },
+    [-1]: { x: 1, y: -1 },
+    [-2]: { x: 0, y: -1 },
+    [-3]: { x: -1, y: -1 },
+  };
+  return map[oct] ?? { x: 0, y: 0 };
+}
+
+const DOUBLE_TAP_MS = 320;
+
+export function createDoubleTapDetector(): {
+  registerTap(nowMs: number): boolean;
+  reset(): void;
+} {
+  let lastTap = -Infinity;
+  return {
+    registerTap(nowMs: number): boolean {
+      const isDouble = nowMs - lastTap <= DOUBLE_TAP_MS;
+      lastTap = nowMs;
+      return isDouble;
+    },
+    reset() {
+      lastTap = -Infinity;
+    },
+  };
+}
+
+/** Deterministic 0..1 roll from integer seed (tests). */
+export function seededUnit(seed: number): number {
+  const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}

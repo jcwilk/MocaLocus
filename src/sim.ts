@@ -1,11 +1,13 @@
 import {
   ARENA,
+  ARENA_OBSTACLES,
   COMBAT,
   MAGMA_SLAM_RADIUS,
   TIMING,
   VERSION,
   type Boss,
   type Companion,
+  type DamageNumber,
   type Hero,
   type Imp,
   type Particle,
@@ -13,11 +15,30 @@ import {
   type SimState,
   type Vec2,
 } from './types.ts';
+import {
+  DEED_STRIKES,
+  axisVelocity,
+  classifyHitReaction,
+  damageNumberOffset,
+  facingFromAxes,
+  hitboxForFacing,
+  isDamageNumberSettling,
+  rectContainsPoint,
+  seededUnit,
+  stepDamageNumber,
+  swingAllowsCrit,
+  swingDamage,
+  swingHitChance,
+  trySlideMove,
+  WALK_SPEED,
+  type AxisInput,
+  type ActorBody,
+} from './combat.ts';
 
-const IMP_IDS = ['imp0', 'imp1', 'imp2', 'imp3'] as const;
+const IMP_IDS = ['imp0', 'imp1', 'imp2'] as const;
 
 export interface SimInput {
-  moveTarget: Vec2 | null;
+  moveAxis: AxisInput;
   attack: boolean;
   dodge: boolean;
   interrupt: boolean;
@@ -30,7 +51,7 @@ export interface SimInput {
 }
 
 export const emptyInput = (): SimInput => ({
-  moveTarget: null,
+  moveAxis: { x: 0, y: 0 },
   attack: false,
   dodge: false,
   interrupt: false,
@@ -47,18 +68,12 @@ function vec(x: number, y: number): Vec2 {
 }
 
 function dist(a: Vec2, b: Vec2): number {
-  const dx = a.x - b.x;
-  const dy = a.y - b.y;
-  return Math.hypot(dx, dy);
+  return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
 function norm(v: Vec2): Vec2 {
   const d = Math.hypot(v.x, v.y) || 1;
   return { x: v.x / d, y: v.y / d };
-}
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
 }
 
 function spawnParticle(
@@ -86,37 +101,108 @@ function spawnParticle(
   }
 }
 
-function floatText(state: SimState, x: number, y: number, text: string, hue: number): void {
-  state.floatTexts.push({ x, y, text, life: 1.1, hue, scale: 1 });
+function entitySettling(entity: { damageNumber: DamageNumber | null }): boolean {
+  return isDamageNumberSettling(entity.damageNumber);
 }
 
-function damageHero(state: SimState, amount: number): void {
-  if (state.hero.iFrames > 0 || state.hero.shieldActive > 0) return;
-  state.hero.hp = Math.max(0, state.hero.hp - amount);
-  state.stats.damageTaken += amount;
-  if (state.hero.hp <= 0) {
-    state.hero.alive = false;
-    state.phase = 'defeat';
+function spawnDamageNumber(
+  entity: { damageNumber: DamageNumber | null },
+  text: string,
+  isCrit: boolean,
+): void {
+  entity.damageNumber = { text, frame: 0, phase: 'bounce', isCrit };
+}
+
+function tickDamageNumbers(entity: {
+  damageNumber: DamageNumber | null;
+  hitReaction: Hero['hitReaction'];
+  hitReactionTimer: number;
+}): void {
+  if (entity.hitReactionTimer > 0) {
+    entity.hitReactionTimer -= 1 / 60;
+    if (entity.hitReactionTimer <= 0) entity.hitReaction = 'none';
+  }
+  if (!entity.damageNumber) return;
+  const next = stepDamageNumber(entity.damageNumber);
+  entity.damageNumber = next;
+}
+
+function pushFromFacing(
+  entity: { x: number; y: number },
+  facing: Hero['facing'],
+  power: number,
+): void {
+  switch (facing) {
+    case 'left':
+      entity.x -= power;
+      break;
+    case 'right':
+      entity.x += power;
+      break;
+    case 'up':
+      entity.y -= power;
+      break;
+    case 'down':
+      entity.y += power;
+      break;
   }
 }
 
+/** Collision actors for a mover; hero passes through allies and enemies cleanly. */
+function actorsBlockingMover(state: SimState, selfId: string): ActorBody[] {
+  if (selfId === state.hero.id) return [];
+  const out: ActorBody[] = [];
+  if (state.boss.alive && state.boss.id !== selfId) {
+    out.push({ id: state.boss.id, x: state.boss.x, y: state.boss.y, r: state.boss.bodyR });
+  }
+  for (const c of state.companions) {
+    if (c.alive && c.id !== selfId) out.push({ id: c.id, x: c.x, y: c.y, r: c.bodyR });
+  }
+  for (const imp of state.imps) {
+    if (imp.alive && imp.id !== selfId) out.push({ id: imp.id, x: imp.x, y: imp.y, r: imp.bodyR });
+  }
+  return out;
+}
+
+const moveBounds = {
+  minX: ARENA.pad,
+  maxX: ARENA.w - ARENA.pad,
+  minY: ARENA.pad + 60,
+  maxY: ARENA.groundY,
+};
+
 export function createInitialState(): SimState {
+  const rechargeMax = COMBAT.heroRechargeFrames;
   const hero: Hero = {
     id: 'hero',
     x: ARENA.w * 0.5,
-    y: ARENA.groundY - 30,
+    y: ARENA.groundY - 36,
     hp: COMBAT.heroHp,
     maxHp: COMBAT.heroHp,
     alive: true,
+    bodyR: COMBAT.bodyHero,
+    damageNumber: null,
+    hitReaction: 'none',
+    hitReactionTimer: 0,
+    hitFlash: 0,
     state: 'idle',
     stateTimer: 0,
-    moveTarget: null,
     dodgeDir: vec(1, 0),
     iFrames: 0,
     shieldActive: 0,
-    attackCooldown: 0,
     healCharges: COMBAT.heroHealCharges,
-    facing: 1,
+    facing: 'down',
+    strength: COMBAT.heroStrength,
+    agility: 50,
+    recharge: rechargeMax,
+    rechargeMax,
+    rechargeReadyFlash: 0,
+    swingFrame: 0,
+    swingActive: false,
+    swingHitIds: new Set(),
+    moveInputLock: false,
+    vx: 0,
+    vy: 0,
   };
 
   const companions: Companion[] = [
@@ -124,44 +210,67 @@ export function createInitialState(): SimState {
       id: 'comp-front',
       role: 'front',
       x: hero.x,
-      y: hero.y + 36,
+      y: hero.y + 32,
       hp: 60,
       maxHp: 60,
       alive: true,
-      attackCooldown: 0,
+      bodyR: 10,
+      damageNumber: null,
+      hitReaction: 'none',
+      hitReactionTimer: 0,
+      hitFlash: 0,
+      attackCooldown: 0.6,
       animPhase: 0,
+      facing: 'down',
     },
     {
       id: 'comp-flank',
       role: 'flank',
-      x: hero.x - 54,
-      y: hero.y + 8,
+      x: hero.x - 48,
+      y: hero.y + 6,
       hp: 45,
       maxHp: 45,
       alive: true,
-      attackCooldown: 0,
-      animPhase: 0,
+      bodyR: 10,
+      damageNumber: null,
+      hitReaction: 'none',
+      hitReactionTimer: 0,
+      hitFlash: 0,
+      attackCooldown: 0.8,
+      animPhase: 0.3,
+      facing: 'left',
     },
     {
       id: 'comp-back',
       role: 'back',
       x: hero.x,
-      y: hero.y + 72,
+      y: hero.y + 64,
       hp: 50,
       maxHp: 50,
       alive: true,
-      attackCooldown: 0,
-      animPhase: 0,
+      bodyR: 10,
+      damageNumber: null,
+      hitReaction: 'none',
+      hitReactionTimer: 0,
+      hitFlash: 0,
+      attackCooldown: 1.1,
+      animPhase: 0.6,
+      facing: 'down',
     },
   ];
 
   const boss: Boss = {
     id: 'golem',
     x: ARENA.w * 0.5,
-    y: ARENA.groundY - 110,
+    y: ARENA.groundY - 120,
     hp: COMBAT.bossHp,
     maxHp: COMBAT.bossHp,
     alive: true,
+    bodyR: COMBAT.bodyBoss,
+    damageNumber: null,
+    hitReaction: 'none',
+    hitReactionTimer: 0,
+    hitFlash: 0,
     state: 'chase',
     windupTimer: 0,
     windupTotal: TIMING.windupDuration,
@@ -170,17 +279,24 @@ export function createInitialState(): SimState {
     vulnerable: false,
     stompPhase: 0,
     interrupted: false,
+    facing: 'down',
   };
 
   const imps: Imp[] = IMP_IDS.map((id, i) => ({
     id,
-    x: ARENA.w * 0.25 + (i % 2) * ARENA.w * 0.5,
-    y: ARENA.groundY - 80 - Math.floor(i / 2) * 40,
+    x: ARENA.w * 0.28 + (i % 2) * ARENA.w * 0.44,
+    y: ARENA.groundY - 70 - Math.floor(i / 2) * 36,
     hp: COMBAT.impHp,
     maxHp: COMBAT.impHp,
     alive: true,
+    bodyR: COMBAT.bodyImp,
+    damageNumber: null,
+    hitReaction: 'none',
+    hitReactionTimer: 0,
+    hitFlash: 0,
     hopPhase: i * 0.7,
-    lungeCooldown: 0.5 + i * 0.15,
+    lungeCooldown: 0.8 + i * 0.2,
+    facing: 'down',
   }));
 
   return {
@@ -203,12 +319,12 @@ export function createInitialState(): SimState {
       healsUsed: 0,
     },
     particles: [],
-    floatTexts: [],
-    hitstop: 0,
-    screenShake: 0,
+    obstacles: [...ARENA_OBSTACLES],
+    statsSeed: 1,
+    pendingExecuteQueue: false,
     nextWindupAt: TIMING.firstWindupAt,
     magmaBurstTimer: 0,
-    pendingExecuteQueue: false,
+    screenShake: 0,
     version: VERSION,
   };
 }
@@ -220,58 +336,116 @@ function resetCombat(state: SimState): void {
 function formationOffset(role: Companion['role']): Vec2 {
   switch (role) {
     case 'front':
-      return vec(0, 38);
+      return vec(0, 32);
     case 'flank':
-      return vec(-58, 6);
+      return vec(-48, 6);
     case 'back':
-      return vec(0, 78);
+      return vec(0, 64);
   }
 }
 
-function nearestEnemy(state: SimState, from: Vec2): { x: number; y: number; kind: 'boss' | 'imp'; ref: Boss | Imp } | null {
-  let best: { x: number; y: number; kind: 'boss' | 'imp'; ref: Boss | Imp; d: number } | null = null;
-  if (state.boss.alive) {
-    const d = dist(from, state.boss);
-    best = { x: state.boss.x, y: state.boss.y, kind: 'boss', ref: state.boss, d };
-  }
-  for (const imp of state.imps) {
-    if (!imp.alive) continue;
-    const d = dist(from, imp);
-    if (!best || d < best.d) best = { x: imp.x, y: imp.y, kind: 'imp', ref: imp, d };
-  }
-  return best;
+function tryStartHeroSwing(hero: Hero): void {
+  if (hero.swingActive || hero.state === 'dodge' || hero.state === 'interrupt') return;
+  hero.vx = 0;
+  hero.vy = 0;
+  hero.swingFrame = 0;
+  hero.swingActive = true;
+  hero.swingHitIds = new Set();
+  hero.moveInputLock = true;
+  hero.state = 'attack';
 }
 
-function applyMeleeDamage(
+function finishHeroSwing(hero: Hero): void {
+  hero.swingActive = false;
+  hero.moveInputLock = false;
+  hero.swingFrame = 0;
+  hero.recharge = 0;
+  if (hero.state === 'attack') hero.state = 'idle';
+}
+
+function tickHeroRecharge(hero: Hero): void {
+  if (hero.swingActive) return;
+  if (hero.recharge < hero.rechargeMax) {
+    hero.recharge = Math.min(hero.rechargeMax, hero.recharge + 1);
+  }
+  if (hero.recharge >= hero.rechargeMax) {
+    hero.rechargeReadyFlash = Math.max(hero.rechargeReadyFlash, 12);
+  } else if (hero.rechargeReadyFlash > 0) {
+    hero.rechargeReadyFlash -= 1;
+  }
+}
+
+function applyMeleeToTarget(
   state: SimState,
-  from: Vec2,
-  power: number,
-  range: number,
-  vulnerableBonus = 1,
-): void {
-  const bossD = state.boss.alive ? dist(from, state.boss) : Infinity;
-  if (state.boss.alive && bossD < range) {
-    const mult = state.boss.vulnerable ? 1.6 * vulnerableBonus : vulnerableBonus;
-    state.boss.hp -= power * mult;
-    spawnParticle(state, state.boss.x, state.boss.y - 40, 'spark', 45, 5);
-    if (state.boss.hp <= 0) {
-      state.boss.hp = 0;
-      state.boss.alive = false;
-      state.boss.state = 'dead';
-    }
-    return;
+  attackerFacing: Hero['facing'],
+  hitId: string,
+  target: Hero | Imp | Boss,
+  attackerStrength: number,
+  recharge: number,
+  rechargeMax: number,
+  swingHits: Set<string>,
+): boolean {
+  if (!target.alive || swingHits.has(hitId) || entitySettling(target)) return false;
+  const box = hitboxForFacing(
+    state.hero.x,
+    state.hero.y - 4,
+    attackerFacing,
+    36,
+    24,
+  );
+  if (!rectContainsPoint(box, target.x, target.y)) return false;
+
+  swingHits.add(hitId);
+  const hitChance = swingHitChance(recharge, rechargeMax);
+  const roll = seededUnit(state.statsSeed++);
+  if (roll > hitChance) return true;
+
+  let dmg = swingDamage(attackerStrength, recharge, rechargeMax);
+  if (target === state.boss && state.boss.vulnerable) dmg *= COMBAT.vulnerableMult;
+  target.hitFlash = 0.2;
+  if (swingAllowsCrit(recharge, rechargeMax) && seededUnit(state.statsSeed++) < COMBAT.critChance) {
+    dmg *= COMBAT.critMult;
+    spawnDamageNumber(target, String(Math.round(dmg)), true);
+  } else {
+    spawnDamageNumber(target, String(Math.round(dmg)), false);
   }
+  target.hp = Math.max(0, target.hp - dmg);
+  const reaction = classifyHitReaction(dmg, target.maxHp);
+  target.hitReaction = reaction;
+  target.hitReactionTimer = reaction === 'knockdown' ? 0.65 : 0.22;
+  pushFromFacing(target, attackerFacing, reaction === 'knockdown' ? 14 : 6);
+  spawnParticle(state, target.x, target.y - 16, 'spark', 42, 5);
+  if (target.hp <= 0) {
+    target.hp = 0;
+    target.alive = false;
+    if (target === state.boss) state.boss.state = 'dead';
+  }
+  return true;
+}
+
+function heroMeleeHitFrame(state: SimState, hero: Hero): void {
+  if (hero.swingFrame !== DEED_STRIKES.windupEnd) return;
+  applyMeleeToTarget(
+    state,
+    hero.facing,
+    state.boss.id,
+    state.boss,
+    hero.strength,
+    hero.recharge,
+    hero.rechargeMax,
+    hero.swingHitIds,
+  );
   for (const imp of state.imps) {
-    if (!imp.alive) continue;
-    if (dist(from, imp) < range) {
-      imp.hp -= power;
-      spawnParticle(state, imp.x, imp.y, 'spark', 280, 4);
-      if (imp.hp <= 0) {
-        imp.hp = 0;
-        imp.alive = false;
-      }
-      return;
-    }
+    applyMeleeToTarget(
+      state,
+      hero.facing,
+      imp.id,
+      imp,
+      hero.strength,
+      hero.recharge,
+      hero.rechargeMax,
+      hero.swingHitIds,
+    );
   }
 }
 
@@ -300,25 +474,33 @@ function resolveMagmaBurst(state: SimState): void {
   const cy = state.boss.y + 28;
   spawnParticle(state, cx, cy, 'magma', 25, 24);
   state.screenShake = 0.35;
-  state.hitstop = TIMING.hitstopHeavyMs;
 
   if (state.hero.shieldActive > 0) {
     state.stats.blocks += 1;
-    floatText(state, state.hero.x, state.hero.y - 50, 'BLOCKED!', 48);
+    spawnDamageNumber(state.hero, 'BLOCK', false);
     spawnParticle(state, state.hero.x, state.hero.y, 'spark', 48, 16);
     return;
   }
 
   if (state.hero.iFrames > 0) {
     state.stats.dodges += 1;
-    floatText(state, state.hero.x, state.hero.y - 50, 'DODGED!', 200);
+    spawnDamageNumber(state.hero, 'DODGE', false);
     return;
   }
 
   const heroDist = dist(state.hero, { x: cx, y: cy });
-  if (heroDist <= MAGMA_SLAM_RADIUS) {
-    damageHero(state, 34);
-    floatText(state, state.hero.x, state.hero.y - 40, '-34', 0);
+  if (heroDist <= MAGMA_SLAM_RADIUS && !entitySettling(state.hero)) {
+    const dmg = 34;
+    state.hero.hp = Math.max(0, state.hero.hp - dmg);
+    state.stats.damageTaken += dmg;
+    spawnDamageNumber(state.hero, `-${dmg}`, false);
+    state.hero.hitReaction = classifyHitReaction(dmg, state.hero.maxHp);
+    state.hero.hitReactionTimer = 0.35;
+    state.hero.hitFlash = 0.35;
+    if (state.hero.hp <= 0) {
+      state.hero.alive = false;
+      state.phase = 'defeat';
+    }
   }
 }
 
@@ -329,13 +511,15 @@ function executeQueued(state: SimState): void {
   if (!q) return;
 
   const boss = state.boss;
+  const hero = state.hero;
   switch (q.kind) {
     case 'interrupt': {
-      state.hero.state = 'interrupt';
-      state.hero.stateTimer = 0.42;
-      const dir = norm({ x: boss.x - state.hero.x, y: boss.y - state.hero.y });
-      state.hero.x += dir.x * 52;
-      state.hero.y += dir.y * 52;
+      hero.state = 'interrupt';
+      hero.stateTimer = 0.42;
+      hero.moveInputLock = true;
+      const dir = norm({ x: boss.x - hero.x, y: boss.y - hero.y });
+      hero.x += dir.x * 48;
+      hero.y += dir.y * 48;
       if (boss.state === 'windup') {
         boss.state = 'stagger';
         boss.staggerTimer = TIMING.staggerDuration;
@@ -344,39 +528,49 @@ function executeQueued(state: SimState): void {
         boss.interrupted = true;
         boss.ringProgress = 0;
         state.stats.interrupts += 1;
-        floatText(state, boss.x, boss.y - 70, 'INTERRUPTED!', 48);
+        spawnDamageNumber(boss, 'BREAK!', false);
         spawnParticle(state, boss.x, boss.y - 20, 'spark', 45, 20);
-        state.hitstop = TIMING.hitstopHeavyMs;
         state.screenShake = 0.25;
       }
       break;
     }
     case 'shield': {
-      state.hero.state = 'shield';
-      state.hero.stateTimer = 0.35;
-      state.hero.shieldActive = 1.0;
+      hero.state = 'shield';
+      hero.stateTimer = 0.35;
+      hero.shieldActive = 1.0;
       break;
     }
     case 'dodge': {
-      const dir = q.dodgeDir ? norm(q.dodgeDir) : state.hero.dodgeDir;
-      state.hero.dodgeDir = dir;
-      state.hero.state = 'dodge';
-      state.hero.stateTimer = 0.38;
-      state.hero.iFrames = 0.55;
-      state.hero.x += dir.x * 86;
-      state.hero.y += dir.y * 50;
-      state.hero.x = Math.min(ARENA.w - ARENA.pad, Math.max(ARENA.pad, state.hero.x));
-      state.hero.y = Math.min(ARENA.groundY, Math.max(ARENA.groundY - 120, state.hero.y));
+      const dir = q.dodgeDir ? norm(q.dodgeDir) : hero.dodgeDir;
+      hero.dodgeDir = dir;
+      hero.state = 'dodge';
+      hero.stateTimer = 0.38;
+      hero.iFrames = 0.55;
+      hero.moveInputLock = true;
+      const bodies = actorsBlockingMover(state, hero.id);
+      const moved = trySlideMove(
+        hero.x,
+        hero.y,
+        dir.x * 96,
+        dir.y * 72,
+        hero.bodyR,
+        state.obstacles,
+        bodies,
+        moveBounds,
+        hero.id,
+      );
+      hero.x = moved.x;
+      hero.y = moved.y;
       break;
     }
     case 'heal': {
-      if (state.hero.healCharges > 0) {
-        state.hero.healCharges -= 1;
+      if (hero.healCharges > 0) {
+        hero.healCharges -= 1;
         const heal = COMBAT.heroHealAmount;
-        state.hero.hp = Math.min(state.hero.maxHp, state.hero.hp + heal);
+        hero.hp = Math.min(hero.maxHp, hero.hp + heal);
         state.stats.healsUsed += 1;
-        floatText(state, state.hero.x, state.hero.y - 55, `+${heal}`, 130);
-        spawnParticle(state, state.hero.x, state.hero.y, 'heal', 130, 12);
+        spawnDamageNumber(hero, `+${heal}`, false);
+        spawnParticle(state, hero.x, hero.y, 'heal', 130, 12);
       }
       break;
     }
@@ -394,6 +588,15 @@ export function queueAction(
 }
 
 export function stepSimulation(state: SimState, dt: number, input: SimInput): void {
+  const frameDt = 1 / 60;
+  const steps = Math.max(1, Math.round(dt / frameDt));
+  for (let s = 0; s < steps; s++) {
+    stepSimulationFrame(state, frameDt, input);
+    if (state.phase !== 'playing' && state.phase !== 'intro' && state.phase !== 'splash') break;
+  }
+}
+
+function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void {
   if (input.restart && (state.phase === 'victory' || state.phase === 'defeat')) {
     resetCombat(state);
     state.phase = 'playing';
@@ -433,14 +636,7 @@ export function stepSimulation(state: SimState, dt: number, input: SimInput): vo
     return;
   }
 
-  if (state.pendingExecuteQueue) {
-    executeQueued(state);
-  }
-
-  if (state.hitstop > 0) {
-    state.hitstop -= dt;
-    return;
-  }
+  if (state.pendingExecuteQueue) executeQueued(state);
 
   state.elapsed += dt;
   state.screenShake = Math.max(0, state.screenShake - dt * 2.5);
@@ -450,42 +646,67 @@ export function stepSimulation(state: SimState, dt: number, input: SimInput): vo
   const hero = state.hero;
   if (hero.iFrames > 0) hero.iFrames -= dt;
   if (hero.shieldActive > 0) hero.shieldActive -= dt;
-  if (hero.attackCooldown > 0) hero.attackCooldown -= dt;
 
-  if (input.moveTarget) hero.moveTarget = input.moveTarget;
-
-  if (input.attack && hero.attackCooldown <= 0 && hero.state !== 'dodge') {
-    hero.state = 'attack';
-    hero.stateTimer = 0.22;
-    hero.attackCooldown = 0.38;
-    const target = nearestEnemy(state, hero);
-    if (target) {
-      hero.facing = target.x >= hero.x ? 1 : -1;
-      if (dist(hero, target) > 62) {
-        hero.moveTarget = vec(target.x, target.y + (target.kind === 'boss' ? 40 : 10));
-      }
+  if (hero.stateTimer > 0) {
+    hero.stateTimer -= dt;
+    if (hero.stateTimer <= 0 && ['dodge', 'shield', 'interrupt'].includes(hero.state)) {
+      hero.moveInputLock = false;
+      hero.state = 'idle';
     }
   }
 
-  if (input.dodge && hero.state !== 'dodge') {
-    hero.state = 'dodge';
-    hero.stateTimer = 0.34;
-    hero.iFrames = 0.45;
-    const dir = input.dodgeAim ? norm(input.dodgeAim) : hero.dodgeDir;
-    hero.dodgeDir = dir;
-    hero.x += dir.x * 70;
-    hero.y += dir.y * 40;
+  const tickFlash = (e: { hitFlash: number }) => {
+    if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+  };
+
+  tickDamageNumbers(hero);
+  tickDamageNumbers(state.boss);
+  for (const imp of state.imps) tickDamageNumbers(imp);
+  tickFlash(hero);
+  tickFlash(state.boss);
+  for (const imp of state.imps) tickFlash(imp);
+  for (const comp of state.companions) tickFlash(comp);
+
+  if (input.attack && !hero.swingActive) {
+    tryStartHeroSwing(hero);
   }
 
-  if (input.shield) {
-    hero.shieldActive = 0.75;
-    hero.state = 'shield';
-    hero.stateTimer = 0.25;
-  }
-
-  if (input.interrupt && state.boss.state === 'windup') {
-    state.queued = { kind: 'interrupt', dodgeDir: null };
-    executeQueued(state);
+  if (hero.swingActive) {
+    heroMeleeHitFrame(state, hero);
+    hero.swingFrame += 1;
+    if (hero.swingFrame >= DEED_STRIKES.total) finishHeroSwing(hero);
+  } else {
+    tickHeroRecharge(hero);
+    if (!hero.moveInputLock) {
+      const vel = axisVelocity(input.moveAxis);
+      hero.vx = vel.vx;
+      hero.vy = vel.vy;
+      if (vel.vx !== 0 || vel.vy !== 0) {
+        hero.facing = facingFromAxes(vel.vx, vel.vy, hero.facing);
+        hero.state = 'move';
+        const bodies = actorsBlockingMover(state, hero.id);
+        const moved = trySlideMove(
+          hero.x,
+          hero.y,
+          vel.vx,
+          vel.vy,
+          hero.bodyR,
+          state.obstacles,
+          bodies,
+          moveBounds,
+          hero.id,
+        );
+        hero.x = moved.x;
+        hero.y = moved.y;
+      } else {
+        hero.vx = 0;
+        hero.vy = 0;
+        if (hero.state === 'move') hero.state = 'idle';
+      }
+    } else {
+      hero.vx = 0;
+      hero.vy = 0;
+    }
   }
 
   if (input.heal && hero.healCharges > 0) {
@@ -493,48 +714,46 @@ export function stepSimulation(state: SimState, dt: number, input: SimInput): vo
     const heal = COMBAT.heroHealAmount;
     hero.hp = Math.min(hero.maxHp, hero.hp + heal);
     state.stats.healsUsed += 1;
-    floatText(state, hero.x, hero.y - 55, `+${heal}`, 130);
+    spawnDamageNumber(hero, `+${heal}`, false);
     spawnParticle(state, hero.x, hero.y, 'heal', 130, 10);
-  }
-
-  if (hero.stateTimer > 0) {
-    hero.stateTimer -= dt;
-    if (hero.state === 'attack' && hero.stateTimer <= 0.08) {
-      applyMeleeDamage(state, hero, 18, 68, 1);
-      spawnParticle(state, hero.x + hero.facing * 28, hero.y - 10, 'slash', 190, 6);
-    }
-    if (hero.stateTimer <= 0 && hero.state !== 'move') hero.state = 'idle';
-  }
-
-  const moveSpeed = 210;
-  if (hero.moveTarget && hero.state !== 'dodge' && hero.state !== 'interrupt') {
-    const d = dist(hero, hero.moveTarget);
-    if (d > 6) {
-      hero.state = 'move';
-      const dir = norm({ x: hero.moveTarget.x - hero.x, y: hero.moveTarget.y - hero.y });
-      hero.x += dir.x * moveSpeed * dt;
-      hero.y += dir.y * moveSpeed * dt;
-      hero.facing = dir.x >= 0 ? 1 : -1;
-    } else {
-      hero.moveTarget = null;
-    }
   }
 
   for (const comp of state.companions) {
     if (!comp.alive) continue;
+    tickDamageNumbers(comp);
     const off = formationOffset(comp.role);
-    comp.x = lerp(comp.x, hero.x + off.x, Math.min(1, dt * 4));
-    comp.y = lerp(comp.y, hero.y + off.y, Math.min(1, dt * 4));
+    const bodies = actorsBlockingMover(state, comp.id);
+    const targetX = hero.x + off.x;
+    const targetY = hero.y + off.y;
+    const dx = Math.sign(targetX - comp.x) * Math.min(WALK_SPEED, Math.abs(targetX - comp.x));
+    const dy = Math.sign(targetY - comp.y) * Math.min(WALK_SPEED, Math.abs(targetY - comp.y));
+    const moved = trySlideMove(
+      comp.x,
+      comp.y,
+      dx,
+      dy,
+      comp.bodyR,
+      state.obstacles,
+      bodies,
+      moveBounds,
+      comp.id,
+    );
+    comp.x = moved.x;
+    comp.y = moved.y;
     comp.animPhase += dt * 3;
     comp.attackCooldown -= dt;
-    if (comp.attackCooldown <= 0) {
-      comp.attackCooldown = comp.role === 'front' ? 1.45 : comp.role === 'flank' ? 1.05 : 1.85;
-      const tgt = nearestEnemy(state, comp);
-      if (tgt && dist(comp, tgt) < 220) {
-        const power = comp.role === 'front' ? 5.5 : comp.role === 'flank' ? 3.5 : 2.5;
-        applyMeleeDamage(state, tgt, power, 200, 1);
-        if (comp.role === 'back' && hero.hp < hero.maxHp) {
-          hero.hp = Math.min(hero.maxHp, hero.hp + 1);
+    if (comp.attackCooldown <= 0 && !entitySettling(state.boss)) {
+      comp.attackCooldown = comp.role === 'front' ? 1.35 : comp.role === 'flank' ? 0.95 : 1.55;
+      const tgt = state.boss.alive ? state.boss : state.imps.find((i) => i.alive);
+      if (tgt && dist(comp, tgt) < 52) {
+        const dmg = comp.role === 'front' ? 4 : comp.role === 'flank' ? 3 : 2;
+        if (!entitySettling(tgt)) {
+          tgt.hp -= dmg;
+          spawnDamageNumber(tgt, String(dmg), false);
+          if (tgt.hp <= 0) {
+            tgt.hp = 0;
+            tgt.alive = false;
+          }
         }
       }
     }
@@ -548,12 +767,39 @@ export function stepSimulation(state: SimState, dt: number, input: SimInput): vo
     if (!imp.alive) continue;
     imp.hopPhase += dt * 6;
     imp.lungeCooldown -= dt;
-    const toHero = norm({ x: hero.x - imp.x, y: hero.y - imp.y });
-    imp.x += toHero.x * 95 * dt;
-    imp.y += toHero.y * 95 * dt;
-    if (imp.lungeCooldown <= 0 && dist(imp, hero) < 36) {
-      imp.lungeCooldown = 1.2;
-      damageHero(state, 6);
+    if (!entitySettling(hero)) {
+      const toHero = norm({ x: hero.x - imp.x, y: hero.y - imp.y });
+      const bodies = actorsBlockingMover(state, imp.id);
+      const moved = trySlideMove(
+        imp.x,
+        imp.y,
+        toHero.x * WALK_SPEED * 0.65,
+        toHero.y * WALK_SPEED * 0.85,
+        imp.bodyR,
+        state.obstacles,
+        bodies,
+        moveBounds,
+        imp.id,
+      );
+      imp.x = moved.x;
+      imp.y = moved.y;
+      imp.facing = facingFromAxes(toHero.x, toHero.y, imp.facing);
+      if (imp.lungeCooldown <= 0 && dist(imp, hero) < 30) {
+        imp.lungeCooldown = 1.15;
+        if (!entitySettling(hero)) {
+          const dmg = 6;
+          hero.hp = Math.max(0, hero.hp - dmg);
+          state.stats.damageTaken += dmg;
+          spawnDamageNumber(hero, `-${dmg}`, false);
+          hero.hitReaction = classifyHitReaction(dmg, hero.maxHp);
+          hero.hitReactionTimer = 0.2;
+          hero.hitFlash = 0.35;
+          if (hero.hp <= 0) {
+            hero.alive = false;
+            state.phase = 'defeat';
+          }
+        }
+      }
     }
     if (imp.hp <= 0) {
       imp.hp = 0;
@@ -564,6 +810,7 @@ export function stepSimulation(state: SimState, dt: number, input: SimInput): vo
   const boss = state.boss;
   if (boss.alive) {
     boss.stompPhase += dt * 4;
+    tickDamageNumbers(boss);
     if (boss.state === 'stagger') {
       boss.staggerTimer -= dt;
       if (boss.staggerTimer <= 0) {
@@ -573,9 +820,21 @@ export function stepSimulation(state: SimState, dt: number, input: SimInput): vo
       }
     }
     if (boss.state === 'chase') {
-      const toHero = norm({ x: hero.x - boss.x, y: hero.y + 20 - boss.y });
-      boss.x += toHero.x * 42 * dt;
-      boss.y += toHero.y * 42 * dt;
+      const toHero = norm({ x: hero.x - boss.x, y: hero.y + 16 - boss.y });
+      const bodies = actorsBlockingMover(state, boss.id);
+      const moved = trySlideMove(
+        boss.x,
+        boss.y,
+        toHero.x * 1.1,
+        toHero.y * 1.1,
+        boss.bodyR,
+        state.obstacles,
+        bodies,
+        moveBounds,
+        boss.id,
+      );
+      boss.x = moved.x;
+      boss.y = moved.y;
     } else if (boss.state === 'windup') {
       boss.windupTimer -= dt;
       boss.ringProgress = 1 - boss.windupTimer / boss.windupTotal;
@@ -587,12 +846,8 @@ export function stepSimulation(state: SimState, dt: number, input: SimInput): vo
       state.magmaBurstTimer -= dt;
       if (state.magmaBurstTimer <= 0) {
         resolveMagmaBurst(state);
-        if (boss.interrupted) {
-          boss.state = 'stagger';
-        } else {
-          boss.state = 'chase';
-          scheduleNextWindup(state);
-        }
+        boss.state = boss.interrupted ? 'stagger' : 'chase';
+        if (!boss.interrupted) scheduleNextWindup(state);
       }
     }
     if (boss.hp <= 0) {
@@ -610,19 +865,10 @@ export function stepSimulation(state: SimState, dt: number, input: SimInput): vo
     return p.life > 0;
   });
 
-  state.floatTexts = state.floatTexts.filter((f) => {
-    f.life -= dt;
-    f.y -= 28 * dt;
-    return f.life > 0;
-  });
-
   const impsDead = state.imps.every((i) => !i.alive);
-  if (impsDead && !boss.alive) {
-    state.phase = 'victory';
-  }
+  if (impsDead && !boss.alive) state.phase = 'victory';
 }
 
-/** Test helpers */
 export function simWindupProgress(state: SimState): number {
   return state.boss.ringProgress;
 }
@@ -631,7 +877,6 @@ export function simForceWindup(state: SimState): void {
   startBossWindup(state);
 }
 
-/** Advance playing combat with no player input (for pacing tests). */
 export function simAdvancePlaying(state: SimState, seconds: number): void {
   state.phase = 'playing';
   const steps = Math.ceil(seconds * 60);
@@ -649,3 +894,24 @@ export function simTickToDetonation(state: SimState): void {
     if (state.boss.state !== 'windup' && state.boss.state !== 'detonate') break;
   }
 }
+
+/** Test helper: export movement slide with arena defaults. */
+export function simTryHeroMove(
+  state: SimState,
+  dx: number,
+  dy: number,
+): { x: number; y: number } {
+  return trySlideMove(
+    state.hero.x,
+    state.hero.y,
+    dx,
+    dy,
+    state.hero.bodyR,
+    state.obstacles,
+    actorsBlockingMover(state, state.hero.id),
+    moveBounds,
+    state.hero.id,
+  );
+}
+
+export { damageNumberOffset };
