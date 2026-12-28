@@ -37,7 +37,7 @@ describe('wind-up telegraph', () => {
     s.phase = 'playing';
     simForceWindup(s);
     expect(simWindupProgress(s)).toBe(0);
-    stepSimulation(s, 1.2, emptyInput());
+    stepSimulation(s, TIMING.windupDuration * 0.5, emptyInput());
     expect(simWindupProgress(s)).toBeGreaterThan(0.45);
     expect(simWindupProgress(s)).toBeLessThan(0.55);
   });

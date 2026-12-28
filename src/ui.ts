@@ -9,6 +9,7 @@ export interface Rect {
 export interface HudLayout {
   canvas: { w: number; h: number };
   heroHp: Rect;
+  rechargeGauge: Rect;
   companionPips: Rect[];
   bossHp: Rect;
   windupBar: Rect;
@@ -18,19 +19,19 @@ export interface HudLayout {
   versionLabel: Rect;
   topHudBottom: number;
   dock: Rect;
-  actions: Rect[];
+  pausedActions: Rect[];
   arena: Rect;
   splashPlay: Rect | null;
   summaryPlayAgain: Rect | null;
   allInteractive: Rect[];
+  showPausedActions: boolean;
 }
 
-export const ACTION_IDS = ['attack', 'dodge', 'interrupt', 'shield', 'heal'] as const;
-export const ACTION_LABELS: Record<(typeof ACTION_IDS)[number], string> = {
-  attack: 'Attack',
-  dodge: 'Dodge',
+export const PAUSED_ACTION_IDS = ['interrupt', 'shield', 'dodge', 'heal'] as const;
+export const PAUSED_ACTION_LABELS: Record<(typeof PAUSED_ACTION_IDS)[number], string> = {
   interrupt: 'Break',
   shield: 'Shield',
+  dodge: 'Dodge',
   heal: 'Heal',
 };
 
@@ -52,35 +53,36 @@ export function rectsOverlap(a: Rect, b: Rect): boolean {
   return overlaps(a, b);
 }
 
-export const TACTICAL_PAUSE_TEXT = 'MAGMA SLAM · 1.7s — INTERRUPT, SHIELD, OR DODGE';
+export const TACTICAL_PAUSE_TEXT =
+  'MAGMA SLAM WIND-UP — BREAK · SHIELD · DODGE · HEAL';
 
-/** Conservative width for layout (bold ~13px Source Serif 4). */
 export function estimateTacticalTextWidth(text: string, _canvasW: number): number {
-  return text.length * 7.55;
+  return text.length * 6.8;
 }
 
 export function resolveTacticalBannerRect(base: Rect, canvasW: number, measuredTextW?: number): Rect {
   const textW = measuredTextW ?? estimateTacticalTextWidth(TACTICAL_PAUSE_TEXT, canvasW);
-  const w = Math.min(canvasW - 24, Math.max(base.w, textW + 24));
+  const w = Math.min(canvasW - 20, Math.max(base.w, textW + 20));
   const x = (canvasW - w) / 2;
   return { ...base, x, w };
 }
 
-export function computeHudLayout(width: number, height: number): HudLayout {
-  const pad = Math.max(10, Math.min(width, height) * 0.022);
-  const gap = 12;
+export function computeHudLayout(
+  width: number,
+  height: number,
+  showPausedActions = false,
+): HudLayout {
+  const pad = Math.max(8, Math.min(width, height) * 0.018);
+  const gap = 10;
   const isPortrait = height > width;
-  const dockH = Math.max(52, Math.min(76, height * (isPortrait ? 0.105 : 0.13)));
+  const dockH = Math.max(48, Math.min(68, height * (isPortrait ? 0.085 : 0.1)));
   const dockY = height - dockH - pad;
-  const btnSize = Math.max(48, Math.min(62, (width - pad * 2) / 5.4));
-
-  const muteSize = Math.max(44, isPortrait ? 44 : 48);
-  const row1H = Math.max(44, isPortrait ? 46 : 48);
-  const bossBarH = 14;
-  const windupH = 9;
-  const tacticalH = isPortrait ? 34 : 30;
+  const pauseW = Math.max(72, Math.min(110, width * 0.18));
+  const muteSize = Math.max(40, isPortrait ? 40 : 44);
+  const row1H = Math.max(40, isPortrait ? 42 : 44);
 
   let heroHp: Rect;
+  let rechargeGauge: Rect;
   let companionPips: Rect[];
   let bossHp: Rect;
   let windupBar: Rect;
@@ -90,98 +92,93 @@ export function computeHudLayout(width: number, height: number): HudLayout {
   let versionLabel: Rect;
   let topHudBottom: number;
 
-  const pauseW = Math.max(92, Math.min(130, width * 0.22));
-
   if (isPortrait) {
     const y1 = pad;
     muteBtn = r('mute', pad, y1 + (row1H - muteSize) / 2, muteSize, muteSize);
     pauseBtn = r('pause', width - pad - pauseW, y1, pauseW, row1H);
-
-    const heroLeft = muteBtn.x + muteBtn.w + gap;
-    const heroRight = pauseBtn.x - gap;
-    const heroW = Math.max(80, heroRight - heroLeft - 3 * 20 - gap * 2);
-    heroHp = r('hero-hp', heroLeft, y1 + 10, heroW, 18);
-
-    const pipW = 18;
+    const innerLeft = muteBtn.x + muteBtn.w + gap;
+    const innerRight = pauseBtn.x - gap;
+    const barW = Math.max(72, innerRight - innerLeft - 58);
+    heroHp = r('hero-hp', innerLeft, y1 + 6, barW * 0.52, 14);
+    rechargeGauge = r('recharge-gauge', heroHp.x + heroHp.w + 6, y1 + 8, barW * 0.42, 10);
+    const pipW = 16;
     companionPips = [0, 1, 2].map((i) =>
-      r(
-        `comp-pip-${i}`,
-        heroHp.x + heroHp.w + gap + i * (pipW + 6),
-        y1 + 12,
-        pipW,
-        14,
-      ),
+      r(`comp-pip-${i}`, innerLeft + barW + 6 + i * (pipW + 4), y1 + 9, pipW, 12),
     );
-
     const y2 = y1 + row1H + gap;
-    bossHp = r('boss-hp', pad, y2, width - pad * 2, bossBarH);
-    windupBar = r('windup-bar', pad, y2 + bossBarH + 4, width - pad * 2, windupH);
+    bossHp = r('boss-hp', pad, y2, width - pad * 2, 12);
+    windupBar = r('windup-bar', pad, y2 + 14, width - pad * 2, 8);
     tacticalBanner = resolveTacticalBannerRect(
-      r('tactical-banner', pad, windupBar.y + windupBar.h + 6, width - pad * 2, tacticalH),
+      r('tactical-banner', pad, windupBar.y + windupBar.h + 4, width - pad * 2, 28),
       width,
     );
-    versionLabel = r('version', pad, tacticalBanner.y + tacticalBanner.h + 4, 96, 11);
+    versionLabel = r('version', pad, tacticalBanner.y + tacticalBanner.h + 2, 90, 10);
     topHudBottom = versionLabel.y + versionLabel.h + pad;
   } else {
     const yTop = pad;
-    const topH = row1H;
-    muteBtn = r('mute', pad, yTop + (topH - muteSize) / 2, muteSize, muteSize);
-
-    const centerW = width * (width >= 1000 ? 0.36 : 0.34);
+    muteBtn = r('mute', pad, yTop + (row1H - muteSize) / 2, muteSize, muteSize);
+    pauseBtn = r('pause', width - pad - pauseW, yTop, pauseW, row1H);
+    const centerW = width * (width >= 1000 ? 0.34 : 0.32);
     const bossX = (width - centerW) / 2;
-    const leftMaxX = bossX - gap;
+    const leftMax = bossX - gap;
     const heroLeft = muteBtn.x + muteBtn.w + gap;
-    const heroBudget = Math.max(100, leftMaxX - heroLeft - 3 * 20 - gap * 2);
-    heroHp = r('hero-hp', heroLeft, yTop + 12, Math.min(heroBudget * 0.58, 148), 16);
-
-    const pipW = 18;
+    const budget = Math.max(90, leftMax - heroLeft - 52);
+    heroHp = r('hero-hp', heroLeft, yTop + 8, Math.min(budget * 0.5, 120), 14);
+    rechargeGauge = r('recharge-gauge', heroHp.x + heroHp.w + 6, yTop + 10, Math.min(90, budget * 0.38), 10);
     companionPips = [0, 1, 2].map((i) =>
-      r(
-        `comp-pip-${i}`,
-        heroHp.x + heroHp.w + gap + i * (pipW + 5),
-        yTop + 13,
-        pipW,
-        14,
-      ),
+      r(`comp-pip-${i}`, rechargeGauge.x + rechargeGauge.w + 6 + i * 20, yTop + 9, 16, 12),
     );
-    bossHp = r('boss-hp', bossX, yTop + 4, centerW, bossBarH);
-    windupBar = r('windup-bar', bossX, bossHp.y + bossHp.h + 3, centerW, windupH);
-
-    pauseBtn = r('pause', width - pad - pauseW, yTop, pauseW, topH);
-
+    bossHp = r('boss-hp', bossX, yTop + 4, centerW, 12);
+    windupBar = r('windup-bar', bossX, bossHp.y + bossHp.h + 3, centerW, 8);
     tacticalBanner = resolveTacticalBannerRect(
-      r('tactical-banner', bossX, windupBar.y + windupBar.h + 4, centerW, tacticalH),
+      r('tactical-banner', bossX, windupBar.y + windupBar.h + 3, centerW, 26),
       width,
     );
     topHudBottom = Math.max(pauseBtn.y + pauseBtn.h, tacticalBanner.y + tacticalBanner.h) + pad;
-    versionLabel = r('version', width - pad - 96, yTop + topH + 4, 96, 12);
+    versionLabel = r('version', width - pad - 88, yTop + row1H + 2, 88, 10);
   }
 
   const arena = r('arena', pad, topHudBottom, width - pad * 2, dockY - topHudBottom - pad);
-
-  const totalBtnW = btnSize * 5 + gap * 0.65 * 4;
-  let btnX = (width - totalBtnW) / 2;
-  const actions: Rect[] = ACTION_IDS.map((id) => {
-    const rect = r(`action-${id}`, btnX, dockY + (dockH - btnSize) / 2, btnSize, btnSize);
-    btnX += btnSize + gap * 0.65;
-    return rect;
-  });
   const dock = r('dock', pad, dockY, width - pad * 2, dockH);
 
-  const splashPlay = r('splash-play', width * 0.22, height * 0.4, width * 0.56, Math.max(52, height * 0.08));
+  const btnSize = Math.max(44, Math.min(56, (width - pad * 2) / 5.2));
+  const pausedActions: Rect[] = [];
+  if (showPausedActions) {
+    const totalW = btnSize * 4 + gap * 0.6 * 3;
+    let bx = (width - totalW) / 2;
+    for (const id of PAUSED_ACTION_IDS) {
+      pausedActions.push(r(`action-${id}`, bx, dockY + (dockH - btnSize) / 2, btnSize, btnSize));
+      bx += btnSize + gap * 0.6;
+    }
+  }
+
+  const splashPlay = r(
+    'splash-play',
+    width * 0.2,
+    height * 0.38,
+    width * 0.6,
+    Math.max(50, height * 0.075),
+  );
   const summaryPlayAgain = r(
     'play-again',
     width * 0.28,
-    height * 0.62,
+    height * 0.6,
     width * 0.44,
-    Math.max(48, height * 0.07),
+    Math.max(46, height * 0.065),
   );
 
-  const allInteractive = [pauseBtn, muteBtn, ...actions, splashPlay, summaryPlayAgain];
+  const allInteractive = [
+    pauseBtn,
+    muteBtn,
+    ...pausedActions,
+    splashPlay,
+    summaryPlayAgain,
+  ];
 
   return {
     canvas: { w: width, h: height },
     heroHp,
+    rechargeGauge,
     companionPips,
     bossHp,
     windupBar,
@@ -191,22 +188,25 @@ export function computeHudLayout(width: number, height: number): HudLayout {
     versionLabel,
     topHudBottom,
     dock,
-    actions,
+    pausedActions,
     arena,
     splashPlay,
     summaryPlayAgain,
     allInteractive,
+    showPausedActions,
   };
 }
 
 export function playingInteractiveRegions(layout: HudLayout): Rect[] {
-  return [layout.pauseBtn, layout.muteBtn, ...layout.actions];
+  const base = [layout.pauseBtn, layout.muteBtn];
+  if (layout.showPausedActions) return [...base, ...layout.pausedActions];
+  return base;
 }
 
-/** HUD bars and banners that must not overlap on any viewport (excludes version tag). */
 export function hudBarRegions(layout: HudLayout): Rect[] {
   return [
     layout.heroHp,
+    layout.rechargeGauge,
     ...layout.companionPips,
     layout.bossHp,
     layout.windupBar,
@@ -242,8 +242,18 @@ export function hudBarsHaveOverlaps(layout: HudLayout): { ok: boolean; pairs: [s
   return { ok: bad.length === 0, pairs: bad };
 }
 
-export function hitTest(layout: HudLayout, px: number, py: number): string | null {
-  for (const rect of layout.allInteractive) {
+export function hitTest(
+  layout: HudLayout,
+  px: number,
+  py: number,
+  paused: boolean,
+): string | null {
+  const interactive = paused
+    ? layout.allInteractive
+  : layout.allInteractive.filter(
+        (rect) => !rect.id.startsWith('action-'),
+      );
+  for (const rect of interactive) {
     if (!rect) continue;
     if (px >= rect.x && px <= rect.x + rect.w && py >= rect.y && py <= rect.y + rect.h) {
       return rect.id;

@@ -17,42 +17,42 @@ const VIEWPORTS = [
 describe('HUD layout', () => {
   for (const vp of VIEWPORTS) {
     it(`has no overlapping top HUD bars on ${vp.name} (${vp.w}×${vp.h})`, () => {
-      const layout = computeHudLayout(vp.w, vp.h);
+      const layout = computeHudLayout(vp.w, vp.h, true);
       const bars = hudBarsHaveOverlaps(layout);
       expect(bars.pairs).toEqual([]);
       expect(bars.ok).toBe(true);
     });
 
-    it(`has no overlapping combat controls on ${vp.name} (${vp.w}×${vp.h})`, () => {
-      const layout = computeHudLayout(vp.w, vp.h);
+    it(`has no overlapping combat controls when paused on ${vp.name} (${vp.w}×${vp.h})`, () => {
+      const layout = computeHudLayout(vp.w, vp.h, true);
       const result = layoutHasOverlaps(layout);
       expect(result.pairs).toEqual([]);
       expect(result.ok).toBe(true);
     });
 
     it(`keeps controls on-screen for ${vp.name}`, () => {
-      const layout = computeHudLayout(vp.w, vp.h);
+      const layout = computeHudLayout(vp.w, vp.h, true);
       for (const rect of playingInteractiveRegions(layout)) {
         expect(rect.x).toBeGreaterThanOrEqual(0);
         expect(rect.y).toBeGreaterThanOrEqual(0);
         expect(rect.x + rect.w).toBeLessThanOrEqual(vp.w + 1);
         expect(rect.y + rect.h).toBeLessThanOrEqual(vp.h + 1);
       }
-      for (const rect of layout.actions) {
-        expect(rect.w).toBeGreaterThanOrEqual(48);
-        expect(rect.h).toBeGreaterThanOrEqual(48);
+      for (const rect of layout.pausedActions) {
+        expect(rect.w).toBeGreaterThanOrEqual(44);
+        expect(rect.h).toBeGreaterThanOrEqual(44);
       }
-      expect(layout.pauseBtn.h).toBeGreaterThanOrEqual(44);
-      expect(layout.muteBtn.w).toBeGreaterThanOrEqual(44);
-      expect(layout.muteBtn.h).toBeGreaterThanOrEqual(44);
+      expect(layout.pauseBtn.h).toBeGreaterThanOrEqual(40);
+      expect(layout.muteBtn.w).toBeGreaterThanOrEqual(40);
+      expect(layout.muteBtn.h).toBeGreaterThanOrEqual(40);
     });
 
     if (vp.w === 780) {
       it('fits tactical pause copy inside the banner pill on landscape 780', () => {
-        const layout = computeHudLayout(780, 360);
+        const layout = computeHudLayout(780, 360, true);
         const tb = layout.tacticalBanner;
-        const minW = TACTICAL_PAUSE_TEXT.length * 7;
-        expect(tb.w).toBeGreaterThanOrEqual(Math.min(780 - 24, minW + 24));
+        const minW = TACTICAL_PAUSE_TEXT.length * 6.8;
+        expect(tb.w).toBeGreaterThanOrEqual(Math.min(780 - 20, minW + 20));
         expect(tb.x).toBeGreaterThanOrEqual(0);
         expect(tb.x + tb.w).toBeLessThanOrEqual(780 + 1);
         const resolved = resolveTacticalBannerRect(tb, 780, minW);

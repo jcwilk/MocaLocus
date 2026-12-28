@@ -1,6 +1,6 @@
-# MocaLocus — Read the Wind-Up (`v0.1.0-rwu`)
+# MocaLocus — Read the Wind-Up (`v0.2.0-rwu-som`)
 
-Lean 30-second calibration prototype: engage a wilds skirmish, **pause** on the Stone Golem’s magma slam wind-up, queue **Interrupt / Shield / Dodge / Heal**, then unpause for instant payoff.
+Ground-up melee calibration: *Secret of Mana*–style 60 Hz movement, recharge-gated deeds, and a meadow skirmish against imps and the **Stone Guardian**. **Pause** on the magma slam wind-up, queue **Break / Shield / Dodge / Heal**, then resume for instant payoff.
 
 Previous `v0.10.x` lives on branch [`legacy_v1`](https://github.com/jcwilk/MocaLocus/tree/legacy_v1).
 

@@ -1,22 +1,17 @@
 import { ARENA, type Vec2 } from './types.ts';
-import { actionIdFromHit, computeHudLayout, hitTest, type HudLayout } from './ui.ts';
+import {
+  computeHudLayout,
+  hitTest,
+  actionIdFromHit,
+  type HudLayout,
+} from './ui.ts';
+import { createDoubleTapDetector, quantizePointerDirection } from './combat.ts';
 import { emptyInput, type SimInput } from './sim.ts';
-
-export interface PointerState {
-  active: boolean;
-  id: number;
-  startX: number;
-  startY: number;
-  x: number;
-  y: number;
-  mode: 'none' | 'stick' | 'tap';
-}
 
 export interface InputFrame {
   sim: SimInput;
   layout: HudLayout;
-  stick: Vec2 | null;
-  arenaTap: Vec2 | null;
+  pointerSteer: Vec2 | null;
 }
 
 export class InputManager {
@@ -24,10 +19,12 @@ export class InputManager {
   private height = 720;
   private keys = new Set<string>();
   private edges = new Set<string>();
-  private pointer: PointerState | null = null;
-  private stickVec: Vec2 | null = null;
-  private pendingArena: Vec2 | null = null;
   private canvas: HTMLCanvasElement | null = null;
+  private pointerActive = false;
+  private pointerArena: Vec2 | null = null;
+  private heroArenaRef: Vec2 = { x: ARENA.w / 2, y: ARENA.groundY - 36 };
+  private doubleTap = createDoubleTapDetector();
+  uiHitQueue: string[] = [];
 
   attach(canvas: HTMLCanvasElement): void {
     this.canvas = canvas;
@@ -37,6 +34,7 @@ export class InputManager {
     canvas.addEventListener('pointermove', this.onPointerMove);
     canvas.addEventListener('pointerup', this.onPointerUp);
     canvas.addEventListener('pointercancel', this.onPointerUp);
+    canvas.addEventListener('dblclick', this.onDoubleClick);
   }
 
   detach(): void {
@@ -46,6 +44,7 @@ export class InputManager {
     this.canvas?.removeEventListener('pointermove', this.onPointerMove);
     this.canvas?.removeEventListener('pointerup', this.onPointerUp);
     this.canvas?.removeEventListener('pointercancel', this.onPointerUp);
+    this.canvas?.removeEventListener('dblclick', this.onDoubleClick);
   }
 
   setSize(w: number, h: number): void {
@@ -53,11 +52,15 @@ export class InputManager {
     this.height = h;
   }
 
+  setHeroArenaRef(pos: Vec2): void {
+    this.heroArenaRef = pos;
+  }
+
   private onKeyDown = (e: KeyboardEvent): void => {
     const k = e.key.toLowerCase();
     if (!this.keys.has(k)) this.edges.add(k);
     this.keys.add(k);
-    if ([' ', 'p', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(e.key.toLowerCase())) {
+    if ([' ', 'p', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
       e.preventDefault();
     }
   };
@@ -79,73 +82,62 @@ export class InputManager {
     const a = layout.arena;
     if (p.x < a.x || p.y < a.y || p.x > a.x + a.w || p.y > a.y + a.h) return null;
     const nx = ((p.x - a.x) / a.w) * ARENA.w;
-    const ny = ARENA.groundY - 30 + ((p.y - a.y) / a.h) * (ARENA.h * 0.55);
+    const ny = ARENA.pad + ((p.y - a.y) / a.h) * (ARENA.groundY - ARENA.pad);
     return { x: nx, y: ny };
   }
 
   private onPointerDown = (e: PointerEvent): void => {
     const p = this.toCanvas(e.clientX, e.clientY);
     const layout = computeHudLayout(this.width, this.height);
-    const hit = hitTest(layout, p.x, p.y);
+    const hit = hitTest(layout, p.x, p.y, false);
     if (hit) {
-      this.pointer = { active: true, id: e.pointerId, startX: p.x, startY: p.y, x: p.x, y: p.y, mode: 'tap' };
       this.handleUiHit(hit);
       return;
     }
     const arena = this.arenaFromScreen(p, layout);
     if (arena) {
-      this.pointer = { active: true, id: e.pointerId, startX: p.x, startY: p.y, x: p.x, y: p.y, mode: 'stick' };
+      this.pointerActive = true;
+      this.pointerArena = arena;
       this.canvas?.setPointerCapture(e.pointerId);
+      if (this.doubleTap.registerTap(e.timeStamp)) {
+        this.uiHitQueue.push('__attack__');
+      }
     }
   };
 
   private onPointerMove = (e: PointerEvent): void => {
-    if (!this.pointer || this.pointer.id !== e.pointerId) return;
+    if (!this.pointerActive) return;
     const p = this.toCanvas(e.clientX, e.clientY);
-    this.pointer.x = p.x;
-    this.pointer.y = p.y;
-    if (this.pointer.mode === 'stick') {
-      const dx = p.x - this.pointer.startX;
-      const dy = p.y - this.pointer.startY;
-      const len = Math.hypot(dx, dy);
-      if (len > 10) {
-        const max = 72;
-        const scale = Math.min(1, len / max);
-        this.stickVec = { x: (dx / len) * scale, y: (dy / len) * scale };
-        const layout = computeHudLayout(this.width, this.height);
-        this.pendingArena = this.arenaFromScreen(
-          { x: this.pointer.startX + dx, y: this.pointer.startY + dy },
-          layout,
-        );
-      }
-    }
+    const layout = computeHudLayout(this.width, this.height);
+    this.pointerArena = this.arenaFromScreen(p, layout);
   };
 
   private onPointerUp = (e: PointerEvent): void => {
-    if (!this.pointer || this.pointer.id !== e.pointerId) return;
-    if (this.pointer.mode === 'tap') {
-      /* ui handled on down */
-    } else {
-      const layout = computeHudLayout(this.width, this.height);
-      const p = this.toCanvas(e.clientX, e.clientY);
-      const moved = Math.hypot(p.x - this.pointer.startX, p.y - this.pointer.startY);
-      if (moved < 12) {
-        const arena = this.arenaFromScreen(p, layout);
-        if (arena) this.pendingArena = arena;
+    if (this.pointerActive) {
+      try {
+        this.canvas?.releasePointerCapture(e.pointerId);
+      } catch {
+        /* ignore */
       }
     }
-    this.pointer = null;
-    this.stickVec = null;
+    this.pointerActive = false;
+    this.pointerArena = null;
   };
 
-  uiHitQueue: string[] = [];
+  private onDoubleClick = (e: MouseEvent): void => {
+    const p = this.toCanvas(e.clientX, e.clientY);
+    const layout = computeHudLayout(this.width, this.height);
+    if (hitTest(layout, p.x, p.y, false)) return;
+    const arena = this.arenaFromScreen(p, layout);
+    if (arena) this.uiHitQueue.push('__attack__');
+  };
 
   private handleUiHit(hit: string): void {
     this.uiHitQueue.push(hit);
   }
 
   consumeFrame(paused: boolean): InputFrame {
-    const layout = computeHudLayout(this.width, this.height);
+    const layout = computeHudLayout(this.width, this.height, paused);
     const sim = emptyInput();
     const uiHits = this.uiHitQueue.splice(0);
 
@@ -154,10 +146,10 @@ export class InputManager {
       if (hit === 'play-again') sim.restart = true;
       if (hit === 'pause') sim.togglePause = true;
       if (hit === 'mute') this.uiHitQueue.push('__mute__');
+      if (hit === '__attack__') sim.attack = true;
       const action = actionIdFromHit(hit);
-      if (action === 'attack') sim.attack = true;
-      if (action === 'dodge') sim.dodge = true;
       if (action === 'interrupt') sim.interrupt = true;
+      if (action === 'dodge') sim.dodge = true;
       if (action === 'shield') sim.shield = true;
       if (action === 'heal') sim.heal = true;
     }
@@ -165,41 +157,38 @@ export class InputManager {
     const edge = (k: string) => this.edges.has(k);
     if (edge('r')) sim.restart = true;
     if (edge(' ') || edge('p')) sim.togglePause = true;
-    if (this.keys.has('1') || this.keys.has('j')) sim.attack = true;
-    if (edge('2') || edge('shift')) sim.dodge = true;
-    if (edge('3') || edge('k')) sim.interrupt = true;
-    if (edge('4') || edge('l')) sim.shield = true;
-    if (edge('5') || edge('h')) sim.heal = true;
     if (edge('enter')) sim.startPlay = true;
+    if (edge('j') || edge('z') || edge('enter')) sim.attack = true;
+    if (paused) {
+      if (edge('1')) sim.interrupt = true;
+      if (edge('2')) sim.shield = true;
+      if (edge('3')) sim.dodge = true;
+      if (edge('4')) sim.heal = true;
+    }
     this.edges.clear();
 
-    const move = { x: 0, y: 0 };
-    if (this.keys.has('w') || this.keys.has('arrowup')) move.y -= 1;
-    if (this.keys.has('s') || this.keys.has('arrowdown')) move.y += 1;
-    if (this.keys.has('a') || this.keys.has('arrowleft')) move.x -= 1;
-    if (this.keys.has('d') || this.keys.has('arrowright')) move.x += 1;
-    if (move.x || move.y) {
-      const len = Math.hypot(move.x, move.y) || 1;
-      sim.moveTarget = {
-        x: ARENA.w * 0.5 + (move.x / len) * 140,
-        y: ARENA.groundY - 40 + (move.y / len) * 90,
-      };
+    const move = { x: 0 as -1 | 0 | 1, y: 0 as -1 | 0 | 1 };
+    if (this.keys.has('w') || this.keys.has('arrowup')) move.y = -1;
+    if (this.keys.has('s') || this.keys.has('arrowdown')) move.y = 1;
+    if (this.keys.has('a') || this.keys.has('arrowleft')) move.x = -1;
+    if (this.keys.has('d') || this.keys.has('arrowright')) move.x = 1;
+    sim.moveAxis = move;
+
+    if (this.pointerActive && this.pointerArena) {
+      const dx = this.pointerArena.x - this.heroArenaRef.x;
+      const dy = this.pointerArena.y - this.heroArenaRef.y;
+      sim.moveAxis = quantizePointerDirection(dx, dy);
     }
 
-    if (this.stickVec) {
-      sim.moveTarget = this.pendingArena;
-    } else if (this.pendingArena && !paused) {
-      sim.moveTarget = this.pendingArena;
-      this.pendingArena = null;
-    }
-
-    if (paused && this.pendingArena) {
+    if (paused && this.pointerArena) {
       sim.dodgeAim = {
-        x: this.pendingArena.x - ARENA.w * 0.5,
-        y: this.pendingArena.y - (ARENA.groundY - 30),
+        x: this.pointerArena.x - this.heroArenaRef.x,
+        y: this.pointerArena.y - this.heroArenaRef.y,
       };
     }
 
-    return { sim, layout, stick: this.stickVec, arenaTap: this.pendingArena };
+    return { sim, layout, pointerSteer: this.pointerArena };
   }
 }
+
+export { quantizePointerDirection, createDoubleTapDetector };

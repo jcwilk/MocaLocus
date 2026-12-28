@@ -2,6 +2,8 @@ export type GamePhase = 'splash' | 'intro' | 'playing' | 'victory' | 'defeat';
 
 export type QueuedActionKind = 'interrupt' | 'shield' | 'dodge' | 'heal';
 
+export type Facing4 = 'left' | 'right' | 'up' | 'down';
+
 export type HeroState =
   | 'idle'
   | 'move'
@@ -9,7 +11,10 @@ export type HeroState =
   | 'dodge'
   | 'shield'
   | 'interrupt'
-  | 'hit';
+  | 'flinch'
+  | 'knockdown';
+
+export type HitReactionKind = 'none' | 'flinch' | 'knockdown';
 
 export type BossState =
   | 'idle'
@@ -26,6 +31,21 @@ export interface Vec2 {
   y: number;
 }
 
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Parabolic bouncing damage number (~62 bounce + ~36 rest frames at 60 Hz). */
+export interface DamageNumber {
+  text: string;
+  frame: number;
+  phase: 'bounce' | 'rest';
+  isCrit: boolean;
+}
+
 export interface EntityBase {
   id: string;
   x: number;
@@ -33,29 +53,44 @@ export interface EntityBase {
   hp: number;
   maxHp: number;
   alive: boolean;
+  bodyR: number;
+  damageNumber: DamageNumber | null;
+  hitReaction: HitReactionKind;
+  hitReactionTimer: number;
 }
 
 export interface Hero extends EntityBase {
   state: HeroState;
   stateTimer: number;
-  moveTarget: Vec2 | null;
   dodgeDir: Vec2;
   iFrames: number;
   shieldActive: number;
-  attackCooldown: number;
   healCharges: number;
-  facing: number;
+  facing: Facing4;
+  strength: number;
+  agility: number;
+  recharge: number;
+  rechargeMax: number;
+  rechargeReadyFlash: number;
+  swingFrame: number;
+  swingActive: boolean;
+  swingHitIds: Set<string>;
+  moveInputLock: boolean;
+  vx: number;
+  vy: number;
 }
 
 export interface Companion extends EntityBase {
   role: FormationRole;
   attackCooldown: number;
   animPhase: number;
+  facing: Facing4;
 }
 
 export interface Imp extends EntityBase {
   hopPhase: number;
   lungeCooldown: number;
+  facing: Facing4;
 }
 
 export interface Boss extends EntityBase {
@@ -67,6 +102,7 @@ export interface Boss extends EntityBase {
   vulnerable: boolean;
   stompPhase: number;
   interrupted: boolean;
+  facing: Facing4;
 }
 
 export interface Particle {
@@ -76,18 +112,9 @@ export interface Particle {
   vy: number;
   life: number;
   maxLife: number;
-  kind: 'spark' | 'dust' | 'heal' | 'magma' | 'slash';
+  kind: 'spark' | 'dust' | 'heal' | 'magma' | 'slash' | 'grass';
   hue: number;
   size: number;
-}
-
-export interface FloatText {
-  x: number;
-  y: number;
-  text: string;
-  life: number;
-  hue: number;
-  scale: number;
 }
 
 export interface RunStats {
@@ -117,35 +144,50 @@ export interface SimState {
   dodgeAim: Vec2 | null;
   stats: RunStats;
   particles: Particle[];
-  floatTexts: FloatText[];
-  hitstop: number;
-  screenShake: number;
+  obstacles: Rect[];
+  statsSeed: number;
+  pendingExecuteQueue: boolean;
   nextWindupAt: number;
   magmaBurstTimer: number;
-  pendingExecuteQueue: boolean;
+  screenShake: number;
   version: string;
 }
 
-export const VERSION = 'v0.1.0-rwu';
+export const VERSION = 'v0.2.0-rwu-som';
 
-/** Logical arena coordinates (16:9). */
-export const ARENA = { w: 960, h: 540, groundY: 380, pad: 48 };
+/** Logical arena coordinates (native 16:9, no canvas stretch in sim). */
+export const ARENA = { w: 960, h: 540, groundY: 400, pad: 40 };
+
+export const ARENA_OBSTACLES: Rect[] = [
+  { x: 180, y: 300, w: 52, h: 44 },
+  { x: 720, y: 280, w: 48, h: 50 },
+  { x: 420, y: 220, w: 36, h: 80 },
+  { x: 560, y: 320, w: 44, h: 40 },
+  { x: 90, y: 340, w: 40, h: 36 },
+  { x: 830, y: 330, w: 38, h: 42 },
+];
 
 export const COMBAT = {
   heroHp: 160,
   heroHealAmount: 55,
   heroHealCharges: 4,
+  heroStrength: 26,
+  heroAgility: 20,
   bossHp: 1350,
   impHp: 110,
+  bodyHero: 14,
+  bodyImp: 11,
+  bodyBoss: 26,
+  critChance: 0.12,
+  critMult: 2,
 };
 
 export const TIMING = {
   firstWindupAt: 3.5,
-  windupDuration: 2.4,
-  windupRepeatInterval: 7.5,
-  introBanner: 1.2,
+  windupDuration: 3.5,
+  windupRepeatInterval: 8,
+  introBanner: 0.8,
   staggerDuration: 2.5,
-  hitstopHeavyMs: 0.055,
 };
 
 export const MAGMA_SLAM_RADIUS = 118;
