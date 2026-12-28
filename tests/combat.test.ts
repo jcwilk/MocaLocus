@@ -4,7 +4,10 @@ import {
   DAMAGE_NUMBER_TOTAL,
   axisVelocity,
   classifyHitReaction,
-  createDoubleTapDetector,
+  heroIsMoving,
+  HERO_TAP_RADIUS,
+  isWithinHeroTapRadius,
+  pointerTapIntent,
   facingFromAxes,
   quantizePointerDirection,
   stepDamageNumber,
@@ -15,6 +18,7 @@ import {
 } from '../src/combat.ts';
 import { COMBAT } from '../src/types.ts';
 import {
+  clampWalkSpotToArena,
   createInitialState,
   emptyInput,
   queueAction,
@@ -175,11 +179,100 @@ describe('pointer input helpers', () => {
     expect(quantizePointerDirection(0, 0)).toEqual({ x: 0, y: 0 });
   });
 
-  it('detects double-tap within window', () => {
-    const det = createDoubleTapDetector();
-    expect(det.registerTap(1000)).toBe(false);
-    expect(det.registerTap(1200)).toBe(true);
-    expect(det.registerTap(1600)).toBe(false);
+  const heroAt = { x: 480, y: 360, vx: 0, vy: 0, walkSpotTarget: null };
+
+  it('uses a tight radius around the protagonist for tap-on-hero', () => {
+    expect(isWithinHeroTapRadius({ x: 480, y: 360 }, heroAt)).toBe(true);
+    expect(isWithinHeroTapRadius({ x: 480 + HERO_TAP_RADIUS, y: 360 }, heroAt)).toBe(true);
+    expect(isWithinHeroTapRadius({ x: 480 + HERO_TAP_RADIUS + 4, y: 360 }, heroAt)).toBe(false);
+  });
+
+  it('taps on stationary hero trigger attack intent', () => {
+    const intent = pointerTapIntent(heroAt, { x: 480, y: 360 }, clampWalkSpotToArena);
+    expect(intent).toEqual({ kind: 'attack' });
+  });
+
+  it('taps on moving hero stop without attack intent', () => {
+    const walking = {
+      ...heroAt,
+      walkSpotTarget: { x: 600, y: 360 },
+      vx: 2,
+      vy: 0,
+    };
+    expect(heroIsMoving(walking)).toBe(true);
+    expect(pointerTapIntent(walking, { x: 480, y: 360 }, clampWalkSpotToArena)).toEqual({
+      kind: 'stop',
+    });
+  });
+
+  it('taps outside hero radius set walk target', () => {
+    const intent = pointerTapIntent(heroAt, { x: 600, y: 300 }, clampWalkSpotToArena);
+    expect(intent.kind).toBe('walk');
+    if (intent.kind === 'walk') {
+      expect(intent.target.x).toBe(600);
+      expect(intent.target.y).toBe(300);
+    }
+  });
+});
+
+describe('walk-to-spot movement', () => {
+  it('walks toward a spot and stops on arrival', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    s.hero.x = 400;
+    s.hero.y = 360;
+    s.boss.x = 800;
+    for (const imp of s.imps) imp.alive = false;
+    const target = { x: 408, y: 360 };
+    stepSimulation(s, 1 / 60, { ...emptyInput(), walkSpotSet: target });
+    expect(s.hero.walkSpotTarget).not.toBeNull();
+    for (let i = 0; i < 8; i++) {
+      stepSimulation(s, 1 / 60, emptyInput());
+    }
+    expect(s.hero.walkSpotTarget).toBeNull();
+    expect(s.hero.vx).toBe(0);
+    expect(s.hero.vy).toBe(0);
+  });
+
+  it('cancels walk-to-spot when keyboard movement is held', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    s.hero.walkSpotTarget = { x: 600, y: 360 };
+    stepSimulation(s, 1 / 60, { ...emptyInput(), moveAxis: { x: 1, y: 0 } });
+    expect(s.hero.walkSpotTarget).toBeNull();
+  });
+
+  it('stops walk-to-spot when tapped on hero while moving', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    s.hero.walkSpotTarget = { x: 600, y: 360 };
+    s.hero.vx = 2;
+    s.hero.state = 'move';
+    stepSimulation(s, 1 / 60, { ...emptyInput(), clearWalkSpot: true });
+    expect(s.hero.walkSpotTarget).toBeNull();
+    expect(s.hero.swingActive).toBe(false);
+    expect(s.hero.vx).toBe(0);
+    expect(s.hero.state).toBe('idle');
+  });
+
+  it('tap-on-stationary-hero attack triggers singular quick-chop swing', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    stepSimulation(s, 1 / 60, { ...emptyInput(), attack: true });
+    expect(s.hero.swingActive).toBe(true);
+    expect(s.hero.walkSpotTarget).toBeNull();
+  });
+
+  it('clears walk target when blocked by an obstacle', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    s.hero.x = 206;
+    s.hero.y = 322;
+    s.boss.x = 800;
+    for (const imp of s.imps) imp.alive = false;
+    s.hero.walkSpotTarget = { x: 170, y: 322 };
+    stepSimulation(s, 1 / 60, emptyInput());
+    expect(s.hero.walkSpotTarget).toBeNull();
   });
 });
 

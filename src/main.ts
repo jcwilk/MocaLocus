@@ -80,7 +80,13 @@ function main(): void {
 
   function step(dt: number): void {
     accum += dt;
-    inputMgr.setHeroArenaRef({ x: state.hero.x, y: state.hero.y });
+    inputMgr.setHeroArenaRef({
+      x: state.hero.x,
+      y: state.hero.y,
+      vx: state.hero.vx,
+      vy: state.hero.vy,
+      walkSpotTarget: state.hero.walkSpotTarget,
+    });
     while (accum >= FIXED_DT) {
       const frame = inputMgr.consumeFrame();
       layout = frame.layout;

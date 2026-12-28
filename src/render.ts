@@ -411,7 +411,7 @@ export function renderFrame(
       ctx,
       layout,
       'Read the Wind-Up',
-      'Play — or Enter / Space · Attack: Space / J / Z · Pause: P / Esc',
+      'Play — Enter / Space · Move: WASD · Attack: Space / J / Z · Tap arena to walk · Tap hero to attack or stop · Pause: P / Esc',
       layout.splashPlay,
       'Play',
     );

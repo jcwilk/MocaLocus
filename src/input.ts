@@ -5,8 +5,12 @@ import {
   actionIdFromHit,
   type HudLayout,
 } from './ui.ts';
-import { createDoubleTapDetector, quantizePointerDirection } from './combat.ts';
-import { emptyInput, type SimInput } from './sim.ts';
+import {
+  isWithinHeroTapRadius,
+  pointerTapIntent,
+  type HeroTapMotionState,
+} from './combat.ts';
+import { clampWalkSpotToArena, emptyInput, type SimInput } from './sim.ts';
 import { computeArenaViewport, screenToWorld } from './viewport.ts';
 
 export interface InputFrame {
@@ -22,8 +26,15 @@ export class InputManager {
   private canvas: HTMLCanvasElement | null = null;
   private pointerActive = false;
   private pointerArena: { x: number; y: number } | null = null;
-  private heroArenaRef = { x: 480, y: 364 };
-  private doubleTap = createDoubleTapDetector();
+  private heroArenaRef: HeroTapMotionState = {
+    x: 480,
+    y: 364,
+    vx: 0,
+    vy: 0,
+    walkSpotTarget: null,
+  };
+  private pendingPointerAttack = false;
+  private pendingClearWalk = false;
   private getPaused = (): boolean => false;
   private getPhase = (): GamePhase => 'splash';
   private getViewportEntities = (): {
@@ -43,7 +54,6 @@ export class InputManager {
     canvas.addEventListener('pointermove', this.onPointerMove);
     canvas.addEventListener('pointerup', this.onPointerUp);
     canvas.addEventListener('pointercancel', this.onPointerUp);
-    canvas.addEventListener('dblclick', this.onDoubleClick);
   }
 
   detach(): void {
@@ -53,7 +63,6 @@ export class InputManager {
     this.canvas?.removeEventListener('pointermove', this.onPointerMove);
     this.canvas?.removeEventListener('pointerup', this.onPointerUp);
     this.canvas?.removeEventListener('pointercancel', this.onPointerUp);
-    this.canvas?.removeEventListener('dblclick', this.onDoubleClick);
   }
 
   setSize(w: number, h: number): void {
@@ -61,8 +70,8 @@ export class InputManager {
     this.height = h;
   }
 
-  setHeroArenaRef(pos: { x: number; y: number }): void {
-    this.heroArenaRef = pos;
+  setHeroArenaRef(hero: HeroTapMotionState): void {
+    this.heroArenaRef = hero;
   }
 
   setGameStateAccessors(
@@ -105,8 +114,24 @@ export class InputManager {
   }
 
   private layoutForPointer(): HudLayout {
-    const paused = this.getPaused();
-    return computeHudLayout(this.width, this.height, paused);
+    return computeHudLayout(this.width, this.height, this.getPaused());
+  }
+
+  private pendingWalkSpot: { x: number; y: number } | null = null;
+
+  private applyPointerTapIntent(world: { x: number; y: number }): void {
+    const intent = pointerTapIntent(this.heroArenaRef, world, clampWalkSpotToArena);
+    switch (intent.kind) {
+      case 'attack':
+        this.pendingPointerAttack = true;
+        break;
+      case 'stop':
+        this.pendingClearWalk = true;
+        break;
+      case 'walk':
+        this.pendingWalkSpot = intent.target;
+        break;
+    }
   }
 
   private onPointerDown = (e: PointerEvent): void => {
@@ -119,21 +144,21 @@ export class InputManager {
       return;
     }
     const arena = screenToWorld(p.x, p.y, this.arenaViewport(layout));
-    if (arena) {
-      this.pointerActive = true;
-      this.pointerArena = arena;
-      this.canvas?.setPointerCapture(e.pointerId);
-      if (this.doubleTap.registerTap(e.timeStamp)) {
-        this.uiHitQueue.push('__attack__');
-      }
-    }
+    if (!arena) return;
+
+    this.pointerActive = true;
+    this.pointerArena = arena;
+    this.canvas?.setPointerCapture(e.pointerId);
+    this.applyPointerTapIntent(arena);
   };
 
   private onPointerMove = (e: PointerEvent): void => {
     if (!this.pointerActive) return;
     const p = this.toCanvas(e.clientX, e.clientY);
     const layout = this.layoutForPointer();
-    this.pointerArena = screenToWorld(p.x, p.y, this.arenaViewport(layout));
+    const arena = screenToWorld(p.x, p.y, this.arenaViewport(layout));
+    if (!arena) return;
+    this.pointerArena = arena;
   };
 
   private onPointerUp = (e: PointerEvent): void => {
@@ -148,14 +173,6 @@ export class InputManager {
     this.pointerArena = null;
   };
 
-  private onDoubleClick = (e: MouseEvent): void => {
-    const p = this.toCanvas(e.clientX, e.clientY);
-    const layout = this.layoutForPointer();
-    const paused = this.getPaused();
-    if (hitTest(layout, p.x, p.y, paused)) return;
-    if (screenToWorld(p.x, p.y, this.arenaViewport(layout))) this.uiHitQueue.push('__attack__');
-  };
-
   consumeFrame(): InputFrame {
     const paused = this.getPaused();
     const phase = this.getPhase();
@@ -168,7 +185,6 @@ export class InputManager {
       if (hit === 'play-again') sim.restart = true;
       if (hit === 'pause') sim.togglePause = true;
       if (hit === 'mute') this.uiHitQueue.push('__mute__');
-      if (hit === '__attack__') sim.attack = true;
       const action = actionIdFromHit(hit);
       if (action === 'interrupt') sim.interrupt = true;
       if (action === 'dodge') sim.dodge = true;
@@ -180,7 +196,7 @@ export class InputManager {
     if (edge('r')) sim.restart = true;
     if (edge('p') || edge('escape')) sim.togglePause = true;
     if (edge('enter')) sim.startPlay = true;
-    if (edge('j') || edge('z') || edge('enter')) sim.attack = true;
+    if (edge('j') || edge('z')) sim.attack = true;
     if (edge(' ')) {
       if (phase === 'splash' || phase === 'intro') sim.startPlay = true;
       else if (phase === 'playing') sim.attack = true;
@@ -200,10 +216,25 @@ export class InputManager {
     if (this.keys.has('d') || this.keys.has('arrowright')) move.x = 1;
     sim.moveAxis = move;
 
-    if (this.pointerActive && this.pointerArena) {
-      const dx = this.pointerArena.x - this.heroArenaRef.x;
-      const dy = this.pointerArena.y - this.heroArenaRef.y;
-      sim.moveAxis = quantizePointerDirection(dx, dy);
+    if (this.pendingPointerAttack) {
+      sim.attack = true;
+      this.pendingPointerAttack = false;
+    }
+    if (this.pendingClearWalk) {
+      sim.clearWalkSpot = true;
+      this.pendingClearWalk = false;
+    }
+    if (this.pendingWalkSpot) {
+      sim.walkSpotSet = this.pendingWalkSpot;
+      this.pendingWalkSpot = null;
+    }
+
+    if (
+      this.pointerActive &&
+      this.pointerArena &&
+      !isWithinHeroTapRadius(this.pointerArena, this.heroArenaRef)
+    ) {
+      sim.walkSpotSet = clampWalkSpotToArena(this.pointerArena);
     }
 
     if (paused && this.pointerArena) {
@@ -217,4 +248,8 @@ export class InputManager {
   }
 }
 
-export { quantizePointerDirection, createDoubleTapDetector };
+export {
+  pointerTapIntent,
+  isWithinHeroTapRadius,
+  heroIsMoving,
+} from './combat.ts';

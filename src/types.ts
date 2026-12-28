@@ -79,6 +79,7 @@ export interface Hero extends EntityBase {
   moveInputLock: boolean;
   vx: number;
   vy: number;
+  walkSpotTarget: Vec2 | null;
 }
 
 export interface Companion extends EntityBase {

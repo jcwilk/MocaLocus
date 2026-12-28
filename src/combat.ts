@@ -1,8 +1,14 @@
-import type { DamageNumber, Facing4, HitReactionKind, Rect } from './types.ts';
+import type { DamageNumber, Facing4, HitReactionKind, Rect, Vec2 } from './types.ts';
 
 export const WALK_SPEED = 2;
 export const FIXED_HZ = 60;
 export const FIXED_DT = 1 / FIXED_HZ;
+
+/** Screen/world tap on the hero — tight to body footprint (not full swing range). */
+export const HERO_TAP_RADIUS = 22;
+
+/** Stop walk-to-spot once the hero center is within this distance of the target. */
+export const WALK_SPOT_ARRIVAL_RADIUS = 6;
 
 /** Secret-of-Mana-style deed strike phases (frames at 60 Hz). */
 export const DEED_STRIKES = {
@@ -206,23 +212,34 @@ export function quantizePointerDirection(dx: number, dy: number): AxisInput {
   return map[oct] ?? { x: 0, y: 0 };
 }
 
-const DOUBLE_TAP_MS = 320;
+export interface HeroTapMotionState {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  walkSpotTarget: Vec2 | null;
+}
 
-export function createDoubleTapDetector(): {
-  registerTap(nowMs: number): boolean;
-  reset(): void;
-} {
-  let lastTap = -Infinity;
-  return {
-    registerTap(nowMs: number): boolean {
-      const isDouble = nowMs - lastTap <= DOUBLE_TAP_MS;
-      lastTap = nowMs;
-      return isDouble;
-    },
-    reset() {
-      lastTap = -Infinity;
-    },
-  };
+export function isWithinHeroTapRadius(world: Vec2, hero: Pick<HeroTapMotionState, 'x' | 'y'>): boolean {
+  return Math.hypot(world.x - hero.x, world.y - hero.y) <= HERO_TAP_RADIUS;
+}
+
+export function heroIsMoving(hero: HeroTapMotionState): boolean {
+  if (hero.walkSpotTarget !== null) return true;
+  return hero.vx !== 0 || hero.vy !== 0;
+}
+
+export type PointerTapIntent =
+  | { kind: 'walk'; target: Vec2 }
+  | { kind: 'stop' }
+  | { kind: 'attack' };
+
+export function pointerTapIntent(hero: HeroTapMotionState, worldTap: Vec2, clamp: (p: Vec2) => Vec2): PointerTapIntent {
+  if (!isWithinHeroTapRadius(worldTap, hero)) {
+    return { kind: 'walk', target: clamp(worldTap) };
+  }
+  if (heroIsMoving(hero)) return { kind: 'stop' };
+  return { kind: 'attack' };
 }
 
 /** Deterministic 0..1 roll from integer seed (tests). */
