@@ -1,5 +1,5 @@
-import { MAGMA_SLAM_RADIUS, type SimState } from './types.ts';
-import { DEED_STRIKES, damageNumberOffset } from './combat.ts';
+import { BOSS_ENCOUNTER, MAGMA_SLAM_RADIUS, type SimState } from './types.ts';
+import { bossInterruptWindowOpen, DEED_STRIKES, damageNumberOffset } from './combat.ts';
 import {
   PAUSED_ACTION_IDS,
   PAUSED_ACTION_LABELS,
@@ -123,9 +123,12 @@ function drawEntityDamage(
   ctx.save();
   ctx.font = `bold ${Math.round(15 + (dn.isCrit ? 5 : 0))}px "Source Serif 4", serif`;
   ctx.textAlign = 'center';
-  ctx.fillStyle = dn.isCrit
-    ? `rgba(255, 210, 80, ${alpha})`
-    : `rgba(255, 248, 230, ${alpha})`;
+  const baseColor = dn.armorBreakTint
+    ? `rgba(255, 225, 40, ${alpha})`
+    : dn.isCrit
+      ? `rgba(255, 210, 80, ${alpha})`
+      : `rgba(255, 248, 230, ${alpha})`;
+  ctx.fillStyle = baseColor;
   ctx.strokeStyle = `rgba(40, 20, 10, ${alpha * 0.85})`;
   ctx.lineWidth = 3;
   ctx.strokeText(dn.text, p.x, p.y);
@@ -193,6 +196,20 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
   const hop = Math.sin(imp.hopPhase) * s(m, 3);
   ctx.save();
   if (imp.hitFlash > 0) ctx.globalAlpha = 0.35 + 0.65 * Math.abs(Math.sin(t * 40));
+  if (imp.charging) {
+    ctx.strokeStyle = `rgba(255, 120, 60, ${0.55 + 0.25 * Math.sin(t * 10)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y + hop, s(m, 16), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  if (imp.armorBreakFlash > 0) {
+    ctx.strokeStyle = `rgba(255, 240, 120, ${imp.armorBreakFlash * 2.2})`;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y + hop, s(m, 18), 0, Math.PI * 2);
+    ctx.stroke();
+  }
   ctx.fillStyle = '#7a4a9a';
   ctx.beginPath();
   ctx.ellipse(p.x, p.y + hop, s(m, 11), s(m, 14), 0, 0, Math.PI * 2);
@@ -217,6 +234,11 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   ctx.fillStyle = '#7a3530';
   ctx.fillRect(p.x - s(m, 12), p.y - s(m, 28), s(m, 24), s(m, 22));
   ctx.restore();
+  if (b.armorBreakFlash > 0) {
+    ctx.strokeStyle = `rgba(255, 235, 100, ${b.armorBreakFlash * 2})`;
+    ctx.lineWidth = 5;
+    ctx.strokeRect(p.x - s(m, 38), p.y - s(m, 34), s(m, 76), s(m, 62));
+  }
   if (b.state === 'windup') {
     const ringP = worldToScreen(b.x, b.y + 20, m);
     const rad = s(m, MAGMA_SLAM_RADIUS * (0.35 + b.ringProgress * 0.65));
@@ -229,6 +251,26 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
     ctx.beginPath();
     ctx.ellipse(ringP.x, ringP.y, rad, rad * 0.55, 0, 0, Math.PI * 2);
     ctx.fill();
+    if (b.sweepVisible) {
+      const heroP = worldToScreen(b.sweepHeroX, b.sweepHeroY, m);
+      const bossBase = worldToScreen(b.x, b.y + 20, m);
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 200, 80, ${0.45 + b.ringProgress * 0.4})`;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(bossBase.x, bossBase.y);
+      ctx.lineTo(heroP.x, heroP.y);
+      ctx.stroke();
+      const angle = Math.atan2(heroP.y - bossBase.y, heroP.x - bossBase.x);
+      const cone = s(m, 56);
+      ctx.fillStyle = `rgba(255, 140, 40, ${0.12 + b.ringProgress * 0.1})`;
+      ctx.beginPath();
+      ctx.moveTo(bossBase.x, bossBase.y);
+      ctx.arc(bossBase.x, bossBase.y, cone, angle - 0.35, angle + 0.35);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
   }
   if (b.vulnerable) {
     ctx.strokeStyle = 'rgba(255, 220, 100, 0.7)';
@@ -279,15 +321,21 @@ function drawHud(
     ctx.fillStyle = '#aa4028';
     ctx.fillRect(layout.bossHp.x, layout.bossHp.y, layout.bossHp.w * bh, layout.bossHp.h);
     if (state.boss.state === 'windup') {
+      const wb = layout.windupBar;
       ctx.fillStyle = '#3a2018';
-      ctx.fillRect(layout.windupBar.x, layout.windupBar.y, layout.windupBar.w, layout.windupBar.h);
+      ctx.fillRect(wb.x, wb.y, wb.w, wb.h);
+      const interruptStart = 1 - BOSS_ENCOUNTER.interruptWindowFrac;
+      const ix = wb.x + wb.w * interruptStart;
+      const iw = wb.w * BOSS_ENCOUNTER.interruptWindowFrac;
+      ctx.fillStyle = 'rgba(120, 255, 180, 0.35)';
+      ctx.fillRect(ix, wb.y, iw, wb.h);
       ctx.fillStyle = `hsl(18, 95%, ${45 + state.boss.ringProgress * 20}%)`;
-      ctx.fillRect(
-        layout.windupBar.x,
-        layout.windupBar.y,
-        layout.windupBar.w * state.boss.ringProgress,
-        layout.windupBar.h,
-      );
+      ctx.fillRect(wb.x, wb.y, wb.w * state.boss.ringProgress, wb.h);
+      if (bossInterruptWindowOpen(state.boss.ringProgress)) {
+        ctx.strokeStyle = 'rgba(160, 255, 200, 0.85)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(ix, wb.y, iw, wb.h);
+      }
     }
   }
 

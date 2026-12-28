@@ -1,6 +1,7 @@
 import {
   ARENA,
   ARENA_OBSTACLES,
+  BOSS_ENCOUNTER,
   COMBAT,
   MAGMA_SLAM_RADIUS,
   TIMING,
@@ -16,19 +17,29 @@ import {
   type Vec2,
 } from './types.ts';
 import {
+  bossChaseInterval,
+  bossInterruptWindowOpen,
+  bossWindupDuration,
+  chopMoveSpeedMultiplier,
   DEED_STRIKES,
+  damageNumberOffset,
+  damageWithArmorBreak,
   axisVelocity,
   classifyHitReaction,
-  damageNumberOffset,
   facingFromAxes,
   hitboxForFacing,
+  heroSwingMoveInputLocked,
   isDamageNumberSettling,
+  isFullRechargeSwing,
   rectContainsPoint,
   seededUnit,
   stepDamageNumber,
   swingAllowsCrit,
   swingDamage,
   swingHitChance,
+  swingHitReaction,
+  swingHitReactionTimer,
+  swingPushPower,
   trySlideMove,
   WALK_SPEED,
   WALK_SPOT_ARRIVAL_RADIUS,
@@ -113,21 +124,30 @@ function entitySettling(entity: { damageNumber: DamageNumber | null }): boolean 
 }
 
 function spawnDamageNumber(
-  entity: { damageNumber: DamageNumber | null },
+  entity: { damageNumber: DamageNumber | null; armorBreakTimer?: number },
   text: string,
   isCrit: boolean,
 ): void {
-  entity.damageNumber = { text, frame: 0, phase: 'bounce', isCrit };
+  const armorBreakTint = (entity.armorBreakTimer ?? 0) > 0;
+  entity.damageNumber = { text, frame: 0, phase: 'bounce', isCrit, armorBreakTint };
 }
 
 function tickDamageNumbers(entity: {
   damageNumber: DamageNumber | null;
   hitReaction: Hero['hitReaction'];
   hitReactionTimer: number;
+  armorBreakTimer: number;
+  armorBreakFlash: number;
 }): void {
   if (entity.hitReactionTimer > 0) {
     entity.hitReactionTimer -= 1 / 60;
     if (entity.hitReactionTimer <= 0) entity.hitReaction = 'none';
+  }
+  if (entity.armorBreakTimer > 0) {
+    entity.armorBreakTimer = Math.max(0, entity.armorBreakTimer - 1 / 60);
+  }
+  if (entity.armorBreakFlash > 0) {
+    entity.armorBreakFlash = Math.max(0, entity.armorBreakFlash - 1 / 60);
   }
   if (!entity.damageNumber) return;
   const next = stepDamageNumber(entity.damageNumber);
@@ -192,6 +212,8 @@ export function createInitialState(): SimState {
     hitReaction: 'none',
     hitReactionTimer: 0,
     hitFlash: 0,
+    armorBreakTimer: 0,
+    armorBreakFlash: 0,
     state: 'idle',
     stateTimer: 0,
     dodgeDir: vec(1, 0),
@@ -227,6 +249,8 @@ export function createInitialState(): SimState {
       hitReaction: 'none',
       hitReactionTimer: 0,
       hitFlash: 0,
+      armorBreakTimer: 0,
+      armorBreakFlash: 0,
       attackCooldown: 0.6,
       animPhase: 0,
       facing: 'down',
@@ -244,6 +268,8 @@ export function createInitialState(): SimState {
       hitReaction: 'none',
       hitReactionTimer: 0,
       hitFlash: 0,
+      armorBreakTimer: 0,
+      armorBreakFlash: 0,
       attackCooldown: 0.8,
       animPhase: 0.3,
       facing: 'left',
@@ -261,6 +287,8 @@ export function createInitialState(): SimState {
       hitReaction: 'none',
       hitReactionTimer: 0,
       hitFlash: 0,
+      armorBreakTimer: 0,
+      armorBreakFlash: 0,
       attackCooldown: 1.1,
       animPhase: 0.6,
       facing: 'down',
@@ -279,6 +307,8 @@ export function createInitialState(): SimState {
     hitReaction: 'none',
     hitReactionTimer: 0,
     hitFlash: 0,
+    armorBreakTimer: 0,
+    armorBreakFlash: 0,
     state: 'chase',
     windupTimer: 0,
     windupTotal: TIMING.windupDuration,
@@ -288,6 +318,10 @@ export function createInitialState(): SimState {
     stompPhase: 0,
     interrupted: false,
     facing: 'down',
+    windupIndex: 0,
+    sweepHeroX: hero.x,
+    sweepHeroY: hero.y,
+    sweepVisible: false,
   };
 
   const imps: Imp[] = IMP_IDS.map((id, i) => ({
@@ -302,9 +336,14 @@ export function createInitialState(): SimState {
     hitReaction: 'none',
     hitReactionTimer: 0,
     hitFlash: 0,
+    armorBreakTimer: 0,
+    armorBreakFlash: 0,
     hopPhase: i * 0.7,
     lungeCooldown: 0.8 + i * 0.2,
     facing: 'down',
+    charging: false,
+    chargeTimer: 0,
+    chargeTotal: COMBAT.impChargeDuration,
   }));
 
   return {
@@ -360,7 +399,7 @@ function tryStartHeroSwing(hero: Hero): void {
   hero.swingFrame = 0;
   hero.swingActive = true;
   hero.swingHitIds = new Set();
-  hero.moveInputLock = true;
+  hero.moveInputLock = heroSwingMoveInputLocked(0, true);
   hero.state = 'attack';
 }
 
@@ -384,6 +423,44 @@ function tickHeroRecharge(hero: Hero): void {
   }
 }
 
+function cancelImpCharge(state: SimState, imp: Imp, fromJab: boolean): void {
+  if (!imp.charging) return;
+  imp.charging = false;
+  imp.chargeTimer = 0;
+  imp.lungeCooldown = 0.85;
+  imp.hitFlash = 0.25;
+  spawnDamageNumber(imp, fromJab ? 'STOP!' : 'BREAK', false);
+  spawnParticle(state, imp.x, imp.y - 10, 'spark', 210, 10);
+}
+
+function staggerBossFromInterrupt(state: SimState, label: string): void {
+  const boss = state.boss;
+  if (boss.state !== 'windup') return;
+  boss.state = 'stagger';
+  boss.staggerTimer = TIMING.staggerDuration;
+  boss.vulnerable = true;
+  boss.windupTimer = 0;
+  boss.interrupted = true;
+  boss.ringProgress = 0;
+  boss.sweepVisible = false;
+  state.stats.interrupts += 1;
+  spawnDamageNumber(boss, label, false);
+  spawnParticle(state, boss.x, boss.y - 20, 'spark', 45, 20);
+  state.screenShake = 0.25;
+}
+
+function applyArmorBreakFromFullChop(state: SimState, target: Imp | Boss): void {
+  target.armorBreakTimer = COMBAT.armorBreakDuration;
+  target.armorBreakFlash = 0.35;
+  spawnParticle(state, target.x, target.y - 18, 'shatter', 48, 14);
+}
+
+function resetHeroRechargeFromEnemyHit(hero: Hero): void {
+  if (hero.swingActive) return;
+  hero.recharge = 0;
+  hero.rechargeReadyFlash = 0;
+}
+
 function applyMeleeToTarget(
   state: SimState,
   attackerFacing: Hero['facing'],
@@ -404,25 +481,48 @@ function applyMeleeToTarget(
   );
   if (!rectContainsPoint(box, target.x, target.y)) return false;
 
+  const full = isFullRechargeSwing(recharge, rechargeMax);
+  if (!full && target === state.boss) {
+    if (state.boss.state !== 'windup' || !bossInterruptWindowOpen(state.boss.ringProgress)) {
+      return false;
+    }
+    swingHits.add(hitId);
+    staggerBossFromInterrupt(state, 'JAB!');
+    return true;
+  }
+
   swingHits.add(hitId);
   const hitChance = swingHitChance(recharge, rechargeMax);
   const roll = seededUnit(state.statsSeed++);
   if (roll > hitChance) return true;
 
+  if (!full && 'charging' in target && target.charging) {
+    cancelImpCharge(state, target, true);
+  }
+
   let dmg = swingDamage(attackerStrength, recharge, rechargeMax);
+  dmg = damageWithArmorBreak(dmg, target.armorBreakTimer);
   if (target === state.boss && state.boss.vulnerable) dmg *= COMBAT.vulnerableMult;
   target.hitFlash = 0.2;
-  if (swingAllowsCrit(recharge, rechargeMax) && seededUnit(state.statsSeed++) < COMBAT.critChance) {
-    dmg *= COMBAT.critMult;
-    spawnDamageNumber(target, String(Math.round(dmg)), true);
-  } else {
-    spawnDamageNumber(target, String(Math.round(dmg)), false);
+  const willApplyDamage = full || !('charging' in target) || !target.charging;
+  if (willApplyDamage) {
+    if (swingAllowsCrit(recharge, rechargeMax) && seededUnit(state.statsSeed++) < COMBAT.critChance) {
+      dmg *= COMBAT.critMult;
+      spawnDamageNumber(target, String(Math.round(dmg)), true);
+    } else {
+      spawnDamageNumber(target, String(Math.round(dmg)), false);
+    }
+    target.hp = Math.max(0, target.hp - dmg);
   }
-  target.hp = Math.max(0, target.hp - dmg);
-  const reaction = classifyHitReaction(dmg, target.maxHp);
+  if (full && willApplyDamage) {
+    if (target === state.boss || 'hopPhase' in target) {
+      applyArmorBreakFromFullChop(state, target as Imp | Boss);
+    }
+  }
+  const reaction = swingHitReaction(recharge, rechargeMax);
   target.hitReaction = reaction;
-  target.hitReactionTimer = reaction === 'knockdown' ? 0.65 : 0.22;
-  pushFromFacing(target, attackerFacing, reaction === 'knockdown' ? 14 : 6);
+  target.hitReactionTimer = swingHitReactionTimer(reaction);
+  pushFromFacing(target, attackerFacing, swingPushPower(recharge, rechargeMax));
   spawnParticle(state, target.x, target.y - 16, 'spark', 42, 5);
   if (target.hp <= 0) {
     target.hp = 0;
@@ -459,15 +559,21 @@ function heroMeleeHitFrame(state: SimState, hero: Hero): void {
 }
 
 function scheduleNextWindup(state: SimState): void {
-  state.nextWindupAt = state.elapsed + TIMING.windupRepeatInterval;
+  const idx = Math.max(0, state.boss.windupIndex - 1);
+  state.nextWindupAt = state.elapsed + bossChaseInterval(idx);
 }
 
 function startBossWindup(state: SimState): void {
+  const dur = bossWindupDuration(state.boss.windupIndex);
   state.boss.state = 'windup';
-  state.boss.windupTimer = TIMING.windupDuration;
-  state.boss.windupTotal = TIMING.windupDuration;
+  state.boss.windupTimer = dur;
+  state.boss.windupTotal = dur;
   state.boss.ringProgress = 0;
   state.boss.interrupted = false;
+  state.boss.sweepVisible = false;
+  state.boss.sweepHeroX = state.hero.x;
+  state.boss.sweepHeroY = state.hero.y;
+  state.boss.windupIndex += 1;
   state.stats.windUpsRead += 1;
 }
 
@@ -698,18 +804,26 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   }
 
   if (hero.swingActive) {
+    hero.moveInputLock = heroSwingMoveInputLocked(hero.swingFrame, true);
     heroMeleeHitFrame(state, hero);
     hero.swingFrame += 1;
     if (hero.swingFrame >= DEED_STRIKES.total) finishHeroSwing(hero);
   } else {
     tickHeroRecharge(hero);
-    if (!hero.moveInputLock) {
+  }
+
+  const chopMoveMult = hero.swingActive ? chopMoveSpeedMultiplier(hero.swingFrame) : 0;
+  const canMove =
+  !hero.moveInputLock && (chopMoveMult > 0 || !hero.swingActive);
+
+  if (canMove) {
       let stepVx = 0;
       let stepVy = 0;
+      const speedScale = chopMoveMult > 0 ? chopMoveMult : 1;
       if (keyboardMoving) {
         const vel = axisVelocity(input.moveAxis);
-        stepVx = vel.vx;
-        stepVy = vel.vy;
+        stepVx = vel.vx * speedScale;
+        stepVy = vel.vy * speedScale;
       } else if (hero.walkSpotTarget) {
         const dx = hero.walkSpotTarget.x - hero.x;
         const dy = hero.walkSpotTarget.y - hero.y;
@@ -717,8 +831,8 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         if (d <= WALK_SPOT_ARRIVAL_RADIUS) {
           hero.walkSpotTarget = null;
         } else {
-          stepVx = Math.sign(dx) * Math.min(WALK_SPEED, Math.abs(dx));
-          stepVy = Math.sign(dy) * Math.min(WALK_SPEED, Math.abs(dy));
+          stepVx = Math.sign(dx) * Math.min(WALK_SPEED * speedScale, Math.abs(dx));
+          stepVy = Math.sign(dy) * Math.min(WALK_SPEED * speedScale, Math.abs(dy));
         }
       }
 
@@ -754,10 +868,9 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         hero.vy = 0;
         if (hero.state === 'move') hero.state = 'idle';
       }
-    } else {
+  } else if (!hero.swingActive || hero.moveInputLock) {
       hero.vx = 0;
       hero.vy = 0;
-    }
   }
 
   if (input.heal && hero.healCharges > 0) {
@@ -797,10 +910,11 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       comp.attackCooldown = comp.role === 'front' ? 1.35 : comp.role === 'flank' ? 0.95 : 1.55;
       const tgt = state.boss.alive ? state.boss : state.imps.find((i) => i.alive);
       if (tgt && dist(comp, tgt) < 52) {
-        const dmg = comp.role === 'front' ? 4 : comp.role === 'flank' ? 3 : 2;
+        let dmg = comp.role === 'front' ? 4 : comp.role === 'flank' ? 3 : 2;
+        dmg = damageWithArmorBreak(dmg, tgt.armorBreakTimer);
         if (!entitySettling(tgt)) {
           tgt.hp -= dmg;
-          spawnDamageNumber(tgt, String(dmg), false);
+          spawnDamageNumber(tgt, String(Math.round(dmg)), false);
           if (tgt.hp <= 0) {
             tgt.hp = 0;
             tgt.alive = false;
@@ -835,19 +949,34 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       imp.x = moved.x;
       imp.y = moved.y;
       imp.facing = facingFromAxes(toHero.x, toHero.y, imp.facing);
-      if (imp.lungeCooldown <= 0 && dist(imp, hero) < 30) {
-        imp.lungeCooldown = 1.15;
-        if (!entitySettling(hero)) {
-          const dmg = 6;
-          hero.hp = Math.max(0, hero.hp - dmg);
-          state.stats.damageTaken += dmg;
-          spawnDamageNumber(hero, `-${dmg}`, false);
-          hero.hitReaction = classifyHitReaction(dmg, hero.maxHp);
-          hero.hitReactionTimer = 0.2;
-          hero.hitFlash = 0.35;
-          if (hero.hp <= 0) {
-            hero.alive = false;
-            state.phase = 'defeat';
+      if (
+        !imp.charging &&
+        imp.lungeCooldown <= 0 &&
+        dist(imp, hero) < 38 &&
+        dist(imp, hero) > 18
+      ) {
+        imp.charging = true;
+        imp.chargeTimer = imp.chargeTotal;
+        imp.lungeCooldown = 0.4;
+      }
+      if (imp.charging) {
+        imp.chargeTimer -= dt;
+        if (imp.chargeTimer <= 0) {
+          imp.charging = false;
+          imp.lungeCooldown = 1.15;
+          if (!entitySettling(hero) && dist(imp, hero) < 34) {
+            const dmg = 6;
+            hero.hp = Math.max(0, hero.hp - dmg);
+            state.stats.damageTaken += dmg;
+            spawnDamageNumber(hero, `-${dmg}`, false);
+            hero.hitReaction = classifyHitReaction(dmg, hero.maxHp);
+            hero.hitReactionTimer = 0.2;
+            hero.hitFlash = 0.35;
+            resetHeroRechargeFromEnemyHit(hero);
+            if (hero.hp <= 0) {
+              hero.alive = false;
+              state.phase = 'defeat';
+            }
           }
         }
       }
@@ -889,6 +1018,11 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     } else if (boss.state === 'windup') {
       boss.windupTimer -= dt;
       boss.ringProgress = 1 - boss.windupTimer / boss.windupTotal;
+      if (boss.ringProgress >= BOSS_ENCOUNTER.sweepTelegraphFrom) {
+        boss.sweepVisible = true;
+        boss.sweepHeroX = hero.x;
+        boss.sweepHeroY = hero.y;
+      }
       if (boss.windupTimer <= 0) {
         boss.state = 'detonate';
         state.magmaBurstTimer = 0.12;

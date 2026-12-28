@@ -14,7 +14,7 @@ export type HeroState =
   | 'flinch'
   | 'knockdown';
 
-export type HitReactionKind = 'none' | 'flinch' | 'knockdown';
+export type HitReactionKind = 'none' | 'flinch' | 'knockdown' | 'knockback';
 
 export type BossState =
   | 'idle'
@@ -44,6 +44,8 @@ export interface DamageNumber {
   frame: number;
   phase: 'bounce' | 'rest';
   isCrit: boolean;
+  /** Brighter gold pop while Armor Break is active on the target. */
+  armorBreakTint: boolean;
 }
 
 export interface EntityBase {
@@ -58,6 +60,8 @@ export interface EntityBase {
   hitReaction: HitReactionKind;
   hitReactionTimer: number;
   hitFlash: number;
+  armorBreakTimer: number;
+  armorBreakFlash: number;
 }
 
 export interface Hero extends EntityBase {
@@ -93,6 +97,9 @@ export interface Imp extends EntityBase {
   hopPhase: number;
   lungeCooldown: number;
   facing: Facing4;
+  charging: boolean;
+  chargeTimer: number;
+  chargeTotal: number;
 }
 
 export interface Boss extends EntityBase {
@@ -105,6 +112,10 @@ export interface Boss extends EntityBase {
   stompPhase: number;
   interrupted: boolean;
   facing: Facing4;
+  windupIndex: number;
+  sweepHeroX: number;
+  sweepHeroY: number;
+  sweepVisible: boolean;
 }
 
 export interface Particle {
@@ -114,7 +125,7 @@ export interface Particle {
   vy: number;
   life: number;
   maxLife: number;
-  kind: 'spark' | 'dust' | 'heal' | 'magma' | 'slash' | 'grass';
+  kind: 'spark' | 'dust' | 'heal' | 'magma' | 'slash' | 'grass' | 'shatter';
   hue: number;
   size: number;
 }
@@ -155,7 +166,7 @@ export interface SimState {
   version: string;
 }
 
-export const VERSION = 'v0.2.1-rwu-qa';
+export const VERSION = 'v0.2.2-combat-tuning';
 
 /** Logical arena coordinates (native 16:9, no canvas stretch in sim). */
 export const ARENA = { w: 960, h: 540, groundY: 400, pad: 40 };
@@ -174,9 +185,15 @@ export const COMBAT = {
   heroHealAmount: 55,
   heroHealCharges: 4,
   heroStrength: 32,
-  /** ~1.05 s full recharge at 60 Hz (*Secret of Mana* melee pacing). */
-  heroRechargeFrames: 63,
-  bossHp: 280,
+  /** 2.0 s weapon recharge bar at 60 Hz (DR-191). */
+  heroRechargeFrames: 120,
+  unchargedJabDamageRatio: 0.25,
+  armorBreakDuration: 4.0,
+  armorBreakDamageMult: 1.35,
+  chopMoveSpeedRatio: 0.5,
+  heavyKnockbackPx: 18,
+  lightFlinchPx: 3,
+  bossHp: 440,
   impHp: 55,
   bodyHero: 14,
   bodyImp: 9,
@@ -184,6 +201,7 @@ export const COMBAT = {
   critChance: 0.14,
   critMult: 2,
   vulnerableMult: 2.1,
+  impChargeDuration: 1.35,
 };
 
 export const TIMING = {
@@ -192,6 +210,16 @@ export const TIMING = {
   windupRepeatInterval: 8,
   introBanner: 0.8,
   staggerDuration: 2.5,
+};
+
+/** Escalating Magma Slam cadence for a ~50–60 s boss showcase (DR-184, DR-187, DR-193). */
+export const BOSS_ENCOUNTER = {
+  windupDurations: [3.5, 2.75, 2.1, 1.65] as const,
+  chaseBeforeNext: [11.5, 9.5, 8.25, 7.5] as const,
+  /** Last fraction of the wind-up bar where uncharged jabs can interrupt (DR-188). */
+  interruptWindowFrac: 0.2,
+  /** Radial telegraph begins; sweep line aims at hero from this progress onward. */
+  sweepTelegraphFrom: 0.32,
 };
 
 export const MAGMA_SLAM_RADIUS = 118;
