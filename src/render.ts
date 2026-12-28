@@ -292,7 +292,6 @@ function drawCompanion(
   ctx: CanvasRenderingContext2D,
   m: RenderMetrics,
   c: SimState['companions'][0],
-  t: number,
 ): void {
   const p = worldToScreen(c.x, c.y - 14, m);
   if (c.ko) {
@@ -318,30 +317,66 @@ function drawCompanion(
     ctx.lineWidth = 2;
     ctx.strokeRect(p.x - s(m, 11), p.y - s(m, 14), s(m, 22), s(m, 26));
   }
+}
 
-  const iconY = p.y - s(m, 22);
-  const showStance = c.stance;
-  const queued = c.queuedStance;
-  const glyph = STANCE_ICON[showStance];
-  ctx.font = `${s(m, 10)}px sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = 'rgba(12, 8, 6, 0.72)';
-  ctx.beginPath();
-  ctx.arc(p.x, iconY, s(m, 9), 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#f0e8d8';
-  ctx.fillText(glyph, p.x, iconY);
-  if (queued) {
-    const pulse = 0.55 + 0.45 * Math.sin(t * 12);
-    ctx.strokeStyle = `rgba(120, 220, 255, ${pulse})`;
-    ctx.lineWidth = 2;
+function drawCompanionStanceOverlays(
+  ctx: CanvasRenderingContext2D,
+  m: RenderMetrics,
+  state: SimState,
+  t: number,
+): void {
+  for (const c of state.companions) {
+    if (c.ko || !c.alive) continue;
+    const p = worldToScreen(c.x, c.y - 14, m);
+    const iconR = Math.max(11, s(m, 11));
+    const iconY = p.y - iconR - 4;
+    const activeStance = c.stance;
+    const queued = c.queuedStance;
+    const glyph = STANCE_ICON[activeStance];
+
+    ctx.save();
+    ctx.font = `bold ${Math.max(11, s(m, 11))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    ctx.fillStyle = 'rgba(6, 4, 2, 0.92)';
     ctx.beginPath();
-    ctx.arc(p.x + s(m, 7), iconY - s(m, 7), s(m, 5), 0, Math.PI * 2);
+    ctx.arc(p.x, iconY, iconR + 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 248, 220, 0.75)';
+    ctx.lineWidth = Math.max(1.5, s(m, 1.8));
     ctx.stroke();
-    ctx.fillStyle = `rgba(180, 240, 255, ${pulse})`;
-    ctx.font = `bold ${s(m, 7)}px sans-serif`;
-    ctx.fillText('›', p.x + s(m, 7), iconY - s(m, 7) + 1);
+
+    ctx.fillStyle = '#fff4d8';
+    ctx.fillText(glyph, p.x, iconY + 1);
+
+    if (queued) {
+      const pulse = 0.72 + 0.28 * Math.sin(t * 10);
+      ctx.strokeStyle = `rgba(255, 196, 48, ${pulse})`;
+      ctx.lineWidth = Math.max(2.5, s(m, 3));
+      ctx.beginPath();
+      ctx.arc(p.x, iconY, iconR + 4, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const pipX = p.x + iconR + 5;
+      const pipY = iconY - iconR + 2;
+      const pipR = Math.max(8, s(m, 8));
+      ctx.fillStyle = 'rgba(20, 12, 4, 0.95)';
+      ctx.beginPath();
+      ctx.arc(pipX, pipY, pipR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = `rgba(255, 210, 60, ${pulse})`;
+      ctx.lineWidth = Math.max(2, s(m, 2.2));
+      ctx.stroke();
+      const queuedGlyph = STANCE_ICON[queued];
+      ctx.fillStyle = '#ffe8a0';
+      ctx.font = `bold ${Math.max(9, s(m, 9))}px sans-serif`;
+      ctx.fillText(queuedGlyph, pipX, pipY + 1);
+      ctx.font = `bold ${Math.max(8, s(m, 8))}px sans-serif`;
+      ctx.fillStyle = '#ffc840';
+      ctx.fillText('…', pipX + pipR + 4, pipY);
+    }
+    ctx.restore();
   }
 }
 
@@ -422,10 +457,12 @@ function drawHud(
     ctx.fillText('Tactical Pause — queue 1 action', tb.x + tb.w / 2, tb.y + tb.h / 2);
   }
 
+  const vr = layout.versionLabel;
   ctx.font = '10px "Source Serif 4", serif';
   ctx.fillStyle = 'rgba(200,180,160,0.65)';
   ctx.textAlign = 'right';
-  ctx.fillText(state.version, layout.versionLabel.x + layout.versionLabel.w, layout.versionLabel.y + 10);
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(state.version, vr.x + vr.w - 2, vr.y + 10);
 
   if (layout.touchControls.visible && state.phase === 'playing') {
     drawTouchControls(ctx, layout.touchControls, touchStickVisual);
@@ -635,10 +672,11 @@ export function renderFrame(
     ctx.fillRect(tl.x, tl.y, s(m, ob.w), s(m, ob.h * 0.3));
   }
 
-  for (const c of state.companions) drawCompanion(ctx, m, c, t);
+  for (const c of state.companions) drawCompanion(ctx, m, c);
   for (const imp of state.imps) drawImp(ctx, m, imp, t);
   drawBoss(ctx, m, state, t);
   drawHero(ctx, m, state, t);
+  drawCompanionStanceOverlays(ctx, m, state, t);
 
   for (const p of state.particles) {
     const pt = worldToScreen(p.x, p.y, m);

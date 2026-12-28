@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeHudLayout,
+  estimateVersionLabelWidth,
   hudBarsHaveOverlaps,
   layoutHasOverlaps,
   playingInteractiveRegions,
   TACTICAL_PAUSE_TEXT,
   resolveTacticalBannerRect,
+  resolveVersionLabelRect,
 } from '../src/ui.ts';
+import { VERSION } from '../src/types.ts';
 
 const VIEWPORTS = [
   { w: 412, h: 915, name: 'mobile portrait' },
@@ -29,6 +32,17 @@ describe('HUD layout', () => {
       const result = layoutHasOverlaps(layout);
       expect(result.pairs).toEqual([]);
       expect(result.ok).toBe(true);
+    });
+
+    it(`keeps full version label inside viewport on ${vp.name}`, () => {
+      const layout = computeHudLayout(vp.w, vp.h, false);
+      const vl = layout.versionLabel;
+      expect(vl.x).toBeGreaterThanOrEqual(0);
+      expect(vl.x + vl.w).toBeLessThanOrEqual(vp.w + 1);
+      expect(vl.w).toBeGreaterThanOrEqual(estimateVersionLabelWidth(VERSION));
+      const resolved = resolveVersionLabelRect(vp.w, 10, vl.y);
+      expect(resolved.x).toBeGreaterThanOrEqual(0);
+      expect(resolved.x + resolved.w).toBeLessThanOrEqual(vp.w + 1);
     });
 
     it(`keeps controls on-screen for ${vp.name}`, () => {

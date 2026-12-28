@@ -4,6 +4,7 @@ import {
   type TouchControlsLayout,
   type TouchUiSignals,
 } from './touchControls.ts';
+import { VERSION } from './types.ts';
 
 export interface Rect {
   id: string;
@@ -76,6 +77,21 @@ export function estimateTacticalTextWidth(text: string, _canvasW: number): numbe
   return text.length * 6.8;
 }
 
+/** Conservative width for 10px HUD version string (right-aligned in `versionLabel`). */
+export function estimateVersionLabelWidth(version: string = VERSION): number {
+  return Math.ceil(version.length * 5.6 + 10);
+}
+
+export function resolveVersionLabelRect(
+  canvasW: number,
+  pad: number,
+  y: number,
+  version: string = VERSION,
+): Rect {
+  const w = Math.min(canvasW - pad * 2, estimateVersionLabelWidth(version));
+  return r('version', canvasW - pad - w, y, w, 12);
+}
+
 export function resolveTacticalBannerRect(base: Rect, canvasW: number, measuredTextW?: number): Rect {
   const textW = measuredTextW ?? estimateTacticalTextWidth(TACTICAL_PAUSE_TEXT, canvasW);
   const w = Math.min(canvasW - 20, Math.max(base.w, textW + 20));
@@ -136,7 +152,11 @@ export function computeHudLayout(
       r('tactical-banner', pad, windupBar.y + windupBar.h + 4, width - pad * 2, 28),
       width,
     );
-    versionLabel = r('version', pad, tacticalBanner.y + tacticalBanner.h + 2, 90, 10);
+    versionLabel = resolveVersionLabelRect(
+      width,
+      pad,
+      tacticalBanner.y + tacticalBanner.h + 2,
+    );
     topHudBottom = versionLabel.y + versionLabel.h + pad;
   } else {
     const yTop = pad;
@@ -159,7 +179,7 @@ export function computeHudLayout(
       width,
     );
     topHudBottom = Math.max(pauseBtn.y + pauseBtn.h, tacticalBanner.y + tacticalBanner.h) + pad;
-    versionLabel = r('version', width - pad - 88, yTop + row1H + 2, 88, 10);
+    versionLabel = resolveVersionLabelRect(width, pad, yTop + row1H + 2);
   }
 
   const arena = r('arena', pad, topHudBottom, width - pad * 2, dockY - topHudBottom - pad);
