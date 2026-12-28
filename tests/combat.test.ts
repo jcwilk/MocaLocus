@@ -222,7 +222,9 @@ describe('uncharged interrupts & armor break simulation', () => {
     s.boss.damageNumber = null;
     s.companions[0]!.attackCooldown = 0;
     const hp0 = s.boss.hp;
-    stepSimulation(s, 1 / 60, emptyInput());
+    for (let i = 0; i < 30 && s.boss.hp === hp0; i++) {
+      stepSimulation(s, 1 / 60, emptyInput());
+    }
     const dealt = hp0 - s.boss.hp;
     expect(dealt).toBeCloseTo(4 * COMBAT.armorBreakDamageMult, 2);
   });

@@ -4,6 +4,7 @@ import {
   type TouchControlsLayout,
   type TouchUiSignals,
 } from './touchControls.ts';
+import { VERSION } from './types.ts';
 
 export interface Rect {
   id: string;
@@ -28,6 +29,7 @@ export interface HudLayout {
   topHudBottom: number;
   dock: Rect;
   pausedActions: Rect[];
+  pausedStances: Rect[];
   arena: Rect;
   splashPlay: Rect | null;
   summaryPlayAgain: Rect | null;
@@ -41,6 +43,13 @@ export const PAUSED_ACTION_LABELS: Record<(typeof PAUSED_ACTION_IDS)[number], st
   shield: 'Shield',
   dodge: 'Dodge',
   heal: 'Heal',
+};
+
+export const PAUSED_STANCE_IDS = ['aggressive', 'spread', 'hold'] as const;
+export const PAUSED_STANCE_LABELS: Record<(typeof PAUSED_STANCE_IDS)[number], string> = {
+  aggressive: 'Aggro',
+  spread: 'Spread',
+  hold: 'Hold',
 };
 
 function r(id: string, x: number, y: number, w: number, h: number): Rect {
@@ -68,6 +77,21 @@ export function estimateTacticalTextWidth(text: string, _canvasW: number): numbe
   return text.length * 6.8;
 }
 
+/** Conservative width for 10px HUD version string (right-aligned in `versionLabel`). */
+export function estimateVersionLabelWidth(version: string = VERSION): number {
+  return Math.ceil(version.length * 5.6 + 10);
+}
+
+export function resolveVersionLabelRect(
+  canvasW: number,
+  pad: number,
+  y: number,
+  version: string = VERSION,
+): Rect {
+  const w = Math.min(canvasW - pad * 2, estimateVersionLabelWidth(version));
+  return r('version', canvasW - pad - w, y, w, 12);
+}
+
 export function resolveTacticalBannerRect(base: Rect, canvasW: number, measuredTextW?: number): Rect {
   const textW = measuredTextW ?? estimateTacticalTextWidth(TACTICAL_PAUSE_TEXT, canvasW);
   const w = Math.min(canvasW - 20, Math.max(base.w, textW + 20));
@@ -84,7 +108,14 @@ export function computeHudLayout(
   const pad = Math.max(8, Math.min(width, height) * 0.018);
   const gap = 10;
   const isPortrait = height > width;
-  const dockH = Math.max(48, Math.min(68, height * (isPortrait ? 0.085 : 0.1)));
+  const btnSize = Math.max(44, Math.min(56, (width - pad * 2) / 5.2));
+  const stanceBtnW = Math.max(64, Math.min(88, (width - pad * 2 - gap * 2) / 3.25));
+  const stanceBtnH = Math.max(40, Math.min(46, btnSize * 0.86));
+  const pausedDockH =
+    stanceBtnH + gap + btnSize + Math.max(12, pad * 0.6);
+  const dockH = showPausedActions
+    ? Math.max(pausedDockH, Math.min(128, height * (isPortrait ? 0.15 : 0.17)))
+    : Math.max(48, Math.min(68, height * (isPortrait ? 0.085 : 0.1)));
   const dockY = height - dockH - pad;
   const pauseW = Math.max(72, Math.min(110, width * 0.18));
   const muteSize = Math.max(44, isPortrait ? 44 : 48);
@@ -121,7 +152,11 @@ export function computeHudLayout(
       r('tactical-banner', pad, windupBar.y + windupBar.h + 4, width - pad * 2, 28),
       width,
     );
-    versionLabel = r('version', pad, tacticalBanner.y + tacticalBanner.h + 2, 90, 10);
+    versionLabel = resolveVersionLabelRect(
+      width,
+      pad,
+      tacticalBanner.y + tacticalBanner.h + 2,
+    );
     topHudBottom = versionLabel.y + versionLabel.h + pad;
   } else {
     const yTop = pad;
@@ -144,19 +179,27 @@ export function computeHudLayout(
       width,
     );
     topHudBottom = Math.max(pauseBtn.y + pauseBtn.h, tacticalBanner.y + tacticalBanner.h) + pad;
-    versionLabel = r('version', width - pad - 88, yTop + row1H + 2, 88, 10);
+    versionLabel = resolveVersionLabelRect(width, pad, yTop + row1H + 2);
   }
 
   const arena = r('arena', pad, topHudBottom, width - pad * 2, dockY - topHudBottom - pad);
   const dock = r('dock', pad, dockY, width - pad * 2, dockH);
 
-  const btnSize = Math.max(44, Math.min(56, (width - pad * 2) / 5.2));
   const pausedActions: Rect[] = [];
+  const pausedStances: Rect[] = [];
   if (showPausedActions) {
+    const stanceTotalW = stanceBtnW * 3 + gap * 0.55 * 2;
+    let sx = (width - stanceTotalW) / 2;
+    const stanceY = dockY + Math.max(6, (dockH - (stanceBtnH + gap + btnSize)) / 2);
+    for (const id of PAUSED_STANCE_IDS) {
+      pausedStances.push(r(`stance-${id}`, sx, stanceY, stanceBtnW, stanceBtnH));
+      sx += stanceBtnW + gap * 0.55;
+    }
     const totalW = btnSize * 4 + gap * 0.6 * 3;
     let bx = (width - totalW) / 2;
+    const actionY = stanceY + stanceBtnH + gap;
     for (const id of PAUSED_ACTION_IDS) {
-      pausedActions.push(r(`action-${id}`, bx, dockY + (dockH - btnSize) / 2, btnSize, btnSize));
+      pausedActions.push(r(`action-${id}`, bx, actionY, btnSize, btnSize));
       bx += btnSize + gap * 0.6;
     }
   }
@@ -182,6 +225,7 @@ export function computeHudLayout(
     pauseBtn,
     muteBtn,
     ...pausedActions,
+    ...pausedStances,
     splashPlay,
     summaryPlayAgain,
     ...(touchControls.visible ? [touchControls.attackBtn] : []),
@@ -202,6 +246,7 @@ export function computeHudLayout(
     topHudBottom,
     dock,
     pausedActions,
+    pausedStances,
     arena,
     splashPlay,
     summaryPlayAgain,
@@ -212,7 +257,9 @@ export function computeHudLayout(
 
 export function playingInteractiveRegions(layout: HudLayout): Rect[] {
   const base = [layout.pauseBtn, layout.muteBtn];
-  if (layout.showPausedActions) return [...base, ...layout.pausedActions];
+  if (layout.showPausedActions) {
+    return [...base, ...layout.pausedStances, ...layout.pausedActions];
+  }
   return base;
 }
 
@@ -278,4 +325,27 @@ export function hitTest(
 export function actionIdFromHit(hit: string | null): string | null {
   if (!hit?.startsWith('action-')) return null;
   return hit.slice('action-'.length);
+}
+
+export function stanceIdFromHit(hit: string | null): (typeof PAUSED_STANCE_IDS)[number] | null {
+  if (!hit?.startsWith('stance-')) return null;
+  const id = hit.slice('stance-'.length);
+  if ((PAUSED_STANCE_IDS as readonly string[]).includes(id)) {
+    return id as (typeof PAUSED_STANCE_IDS)[number];
+  }
+  return null;
+}
+
+/** Highlight when every living companion uses this stance (or queued). */
+export function partyStanceHighlight(
+  companions: { stance: string; queuedStance: string | null; ko: boolean }[],
+  stance: (typeof PAUSED_STANCE_IDS)[number],
+): 'active' | 'queued' | null {
+  const live = companions.filter((c) => !c.ko);
+  if (live.length === 0) return null;
+  const allActive = live.every((c) => c.stance === stance);
+  if (allActive) return 'active';
+  const anyQueued = live.some((c) => c.queuedStance === stance);
+  if (anyQueued) return 'queued';
+  return null;
 }

@@ -2,6 +2,7 @@ import {
   createInitialState,
   emptyInput,
   queueAction,
+  setPartyCompanionStance,
   stepSimulation,
   type SimInput,
 } from './sim.ts';
@@ -15,7 +16,7 @@ import {
   type ArenaCamera,
 } from './viewport.ts';
 import * as audio from './audio.ts';
-import type { QueuedActionKind, SimState } from './types.ts';
+import type { CompanionStance, QueuedActionKind, SimState } from './types.ts';
 
 const FIXED_DT = 1 / 60;
 
@@ -126,6 +127,22 @@ function main(): void {
     get companions() {
       return state.companions;
     },
+    get companionTelemetry() {
+      return state.companions.map((c) => ({
+        id: c.id,
+        stance: c.stance,
+        queuedStance: c.queuedStance,
+        actionBusy: c.actionBusy,
+        hp: c.hp,
+        maxHp: c.maxHp,
+        alive: c.alive,
+        ko: c.ko,
+        targetId: c.targetId,
+      }));
+    },
+    get pauseStanceRegions() {
+      return layout.pausedStances;
+    },
     get boss() {
       return state.boss;
     },
@@ -151,6 +168,9 @@ function main(): void {
     togglePause,
     queue(kind: QueuedActionKind) {
       queueAction(state, kind);
+    },
+    setCompanionStance(stance: CompanionStance) {
+      setPartyCompanionStance(state, stance);
     },
     restart() {
       state = createInitialState();

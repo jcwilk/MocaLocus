@@ -3,9 +3,13 @@ import { bossInterruptWindowOpen, DEED_STRIKES, damageNumberOffset } from './com
 import {
   PAUSED_ACTION_IDS,
   PAUSED_ACTION_LABELS,
+  PAUSED_STANCE_IDS,
+  PAUSED_STANCE_LABELS,
+  partyStanceHighlight,
   resolveTacticalBannerRect,
   type HudLayout,
 } from './ui.ts';
+import type { CompanionStance } from './types.ts';
 import {
   computeArenaViewport,
   worldToScreen,
@@ -278,13 +282,102 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   }
 }
 
-function drawCompanion(ctx: CanvasRenderingContext2D, m: RenderMetrics, c: SimState['companions'][0]): void {
+const STANCE_ICON: Record<CompanionStance, string> = {
+  aggressive: '⚔',
+  spread: '↔',
+  hold: '🛡',
+};
+
+function drawCompanion(
+  ctx: CanvasRenderingContext2D,
+  m: RenderMetrics,
+  c: SimState['companions'][0],
+): void {
+  const p = worldToScreen(c.x, c.y - 14, m);
+  if (c.ko) {
+    ctx.save();
+    ctx.globalAlpha = 0.55;
+    drawOvalShadow(ctx, m, c.x, c.y, 8);
+    ctx.fillStyle = '#3a3a3a';
+    ctx.fillRect(p.x - s(m, 11), p.y - s(m, 4), s(m, 22), s(m, 10));
+    ctx.fillStyle = '#888';
+    ctx.font = `bold ${Math.max(8, s(m, 9))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('KO', p.x, p.y);
+    ctx.restore();
+    return;
+  }
   if (!c.alive) return;
   drawOvalShadow(ctx, m, c.x, c.y, 10);
-  const p = worldToScreen(c.x, c.y - 14, m);
   const colors = { front: '#3a8a5a', flank: '#8a6a3a', back: '#4a6a8a' };
   ctx.fillStyle = colors[c.role];
   ctx.fillRect(p.x - s(m, 9), p.y - s(m, 12), s(m, 18), s(m, 22));
+  if (c.swingActive) {
+    ctx.strokeStyle = 'rgba(255, 240, 180, 0.75)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(p.x - s(m, 11), p.y - s(m, 14), s(m, 22), s(m, 26));
+  }
+}
+
+function drawCompanionStanceOverlays(
+  ctx: CanvasRenderingContext2D,
+  m: RenderMetrics,
+  state: SimState,
+  t: number,
+): void {
+  for (const c of state.companions) {
+    if (c.ko || !c.alive) continue;
+    const p = worldToScreen(c.x, c.y - 14, m);
+    const iconR = Math.max(11, s(m, 11));
+    const iconY = p.y - iconR - 4;
+    const activeStance = c.stance;
+    const queued = c.queuedStance;
+    const glyph = STANCE_ICON[activeStance];
+
+    ctx.save();
+    ctx.font = `bold ${Math.max(11, s(m, 11))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    ctx.fillStyle = 'rgba(6, 4, 2, 0.92)';
+    ctx.beginPath();
+    ctx.arc(p.x, iconY, iconR + 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 248, 220, 0.75)';
+    ctx.lineWidth = Math.max(1.5, s(m, 1.8));
+    ctx.stroke();
+
+    ctx.fillStyle = '#fff4d8';
+    ctx.fillText(glyph, p.x, iconY + 1);
+
+    if (queued) {
+      const pulse = 0.72 + 0.28 * Math.sin(t * 10);
+      ctx.strokeStyle = `rgba(255, 196, 48, ${pulse})`;
+      ctx.lineWidth = Math.max(2.5, s(m, 3));
+      ctx.beginPath();
+      ctx.arc(p.x, iconY, iconR + 4, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const pipX = p.x + iconR + 5;
+      const pipY = iconY - iconR + 2;
+      const pipR = Math.max(8, s(m, 8));
+      ctx.fillStyle = 'rgba(20, 12, 4, 0.95)';
+      ctx.beginPath();
+      ctx.arc(pipX, pipY, pipR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = `rgba(255, 210, 60, ${pulse})`;
+      ctx.lineWidth = Math.max(2, s(m, 2.2));
+      ctx.stroke();
+      const queuedGlyph = STANCE_ICON[queued];
+      ctx.fillStyle = '#ffe8a0';
+      ctx.font = `bold ${Math.max(9, s(m, 9))}px sans-serif`;
+      ctx.fillText(queuedGlyph, pipX, pipY + 1);
+      ctx.font = `bold ${Math.max(8, s(m, 8))}px sans-serif`;
+      ctx.fillStyle = '#ffc840';
+      ctx.fillText('…', pipX + pipR + 4, pipY);
+    }
+    ctx.restore();
+  }
 }
 
 function drawHud(
@@ -343,6 +436,12 @@ function drawHud(
   drawBtn(ctx, layout.muteBtn, '♪');
 
   if (layout.showPausedActions) {
+    for (const id of PAUSED_STANCE_IDS) {
+      const rect = layout.pausedStances.find((r) => r.id === `stance-${id}`);
+      if (!rect) continue;
+      const hl = partyStanceHighlight(state.companions, id);
+      drawStanceBtn(ctx, rect, PAUSED_STANCE_LABELS[id], hl);
+    }
     for (const id of PAUSED_ACTION_IDS) {
       const rect = layout.pausedActions.find((r) => r.id === `action-${id}`);
       if (rect) drawBtn(ctx, rect, PAUSED_ACTION_LABELS[id]);
@@ -358,20 +457,36 @@ function drawHud(
     ctx.fillText('Tactical Pause — queue 1 action', tb.x + tb.w / 2, tb.y + tb.h / 2);
   }
 
+  const vr = layout.versionLabel;
   ctx.font = '10px "Source Serif 4", serif';
   ctx.fillStyle = 'rgba(200,180,160,0.65)';
   ctx.textAlign = 'right';
-  ctx.fillText(state.version, layout.versionLabel.x + layout.versionLabel.w, layout.versionLabel.y + 10);
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(state.version, vr.x + vr.w - 2, vr.y + 10);
 
   if (layout.touchControls.visible && state.phase === 'playing') {
     drawTouchControls(ctx, layout.touchControls, touchStickVisual);
   }
 
   for (let i = 0; i < state.companions.length; i++) {
+    const comp = state.companions[i]!;
     const pip = layout.companionPips[i];
     if (!pip) continue;
-    ctx.fillStyle = state.companions[i]!.alive ? '#58a848' : '#444';
+    ctx.fillStyle = '#2a1810';
     ctx.fillRect(pip.x, pip.y, pip.w, pip.h);
+    if (comp.ko) {
+      ctx.fillStyle = '#333';
+      ctx.fillRect(pip.x, pip.y, pip.w, pip.h);
+      ctx.fillStyle = '#c44';
+      ctx.font = 'bold 8px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('KO', pip.x + pip.w / 2, pip.y + pip.h / 2);
+    } else {
+      const ratio = comp.hp / comp.maxHp;
+      ctx.fillStyle = ratio > 0.35 ? '#58a848' : '#c84838';
+      ctx.fillRect(pip.x, pip.y, pip.w * ratio, pip.h);
+    }
   }
 }
 
@@ -441,6 +556,40 @@ function drawBtn(ctx: CanvasRenderingContext2D, rect: { x: number; y: number; w:
   const fs = label.length > 6 ? 9 : 11;
   ctx.font = `600 ${fs}px "Cinzel", serif`;
   ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
+}
+
+function drawStanceBtn(
+  ctx: CanvasRenderingContext2D,
+  rect: { x: number; y: number; w: number; h: number },
+  label: string,
+  highlight: 'active' | 'queued' | null,
+): void {
+  ctx.fillStyle =
+    highlight === 'active'
+      ? 'rgba(58, 88, 120, 0.95)'
+      : highlight === 'queued'
+        ? 'rgba(42, 62, 78, 0.92)'
+        : 'rgba(50, 38, 28, 0.92)';
+  roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 8);
+  ctx.fill();
+  ctx.strokeStyle =
+    highlight === 'active'
+      ? 'rgba(160, 220, 255, 0.85)'
+      : highlight === 'queued'
+        ? 'rgba(120, 200, 255, 0.65)'
+        : 'rgba(200, 170, 120, 0.45)';
+  ctx.lineWidth = highlight ? 2.5 : 1;
+  ctx.stroke();
+  ctx.fillStyle = '#f0e4d0';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '600 10px "Cinzel", serif';
+  ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
+  if (highlight === 'queued') {
+    ctx.fillStyle = 'rgba(180, 235, 255, 0.9)';
+    ctx.font = 'bold 9px sans-serif';
+    ctx.fillText('›', rect.x + rect.w - 10, rect.y + 10);
+  }
 }
 
 function drawSubtitleLines(
@@ -527,6 +676,7 @@ export function renderFrame(
   for (const imp of state.imps) drawImp(ctx, m, imp, t);
   drawBoss(ctx, m, state, t);
   drawHero(ctx, m, state, t);
+  drawCompanionStanceOverlays(ctx, m, state, t);
 
   for (const p of state.particles) {
     const pt = worldToScreen(p.x, p.y, m);
