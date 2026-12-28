@@ -8,6 +8,12 @@ import {
 import { InputManager } from './input.ts';
 import { renderFrame } from './render.ts';
 import { computeHudLayout, playingInteractiveRegions } from './ui.ts';
+import {
+  arenaCameraFromHero,
+  createArenaCamera,
+  stepArenaCamera,
+  type ArenaCamera,
+} from './viewport.ts';
 import * as audio from './audio.ts';
 import type { QueuedActionKind, SimState } from './types.ts';
 
@@ -42,11 +48,9 @@ function main(): void {
   inputMgr.attach(canvas);
 
   let state: SimState = createInitialState();
-  inputMgr.setGameStateAccessors(
-    () => state.paused,
-    () => state.phase,
-    () => ({ hero: state.hero, boss: state.boss }),
-  );
+  let arenaCamera: ArenaCamera = arenaCameraFromHero(state.hero);
+  inputMgr.setGameStateAccessors(() => state.paused, () => state.phase);
+  inputMgr.setArenaCamera(arenaCamera);
   let accum = 0;
   let last = performance.now();
   let layout = computeHudLayout(window.innerWidth, window.innerHeight, state.paused);
@@ -80,13 +84,7 @@ function main(): void {
 
   function step(dt: number): void {
     accum += dt;
-    inputMgr.setHeroArenaRef({
-      x: state.hero.x,
-      y: state.hero.y,
-      vx: state.hero.vx,
-      vy: state.hero.vy,
-      walkSpotTarget: state.hero.walkSpotTarget,
-    });
+    inputMgr.setHeroPosition(state.hero.x, state.hero.y);
     while (accum >= FIXED_DT) {
       const frame = inputMgr.consumeFrame();
       layout = frame.layout;
@@ -103,10 +101,12 @@ function main(): void {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     layout = computeHudLayout(window.innerWidth, window.innerHeight, state.paused);
+    arenaCamera = stepArenaCamera(arenaCamera, state.hero.x, state.hero.y, layout, dt);
+    inputMgr.setArenaCamera(arenaCamera);
     step(dt);
     const g = ctx!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    renderFrame(g, state, layout, now / 1000);
+    renderFrame(g, state, layout, arenaCamera, now / 1000, inputMgr.getStickVisual());
     requestAnimationFrame(loop);
   }
 
@@ -155,6 +155,8 @@ function main(): void {
     restart() {
       state = createInitialState();
       state.phase = 'playing';
+      arenaCamera = createArenaCamera(state.hero.x, state.hero.y);
+      inputMgr.setArenaCamera(arenaCamera);
     },
   };
 

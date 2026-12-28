@@ -1,8 +1,18 @@
 import { ARENA, type Boss, type Hero } from './types.ts';
 import type { HudLayout } from './ui.ts';
 
+/** Visible world window is ARENA / zoom (uniform DR-144 scaling). */
+export const CAMERA_ZOOM_DESKTOP = 1.85;
+export const CAMERA_ZOOM_PORTRAIT_NARROW = 2.05;
+export const CAMERA_FOLLOW_LAMBDA = 14;
+
+export interface ArenaCamera {
+  cx: number;
+  cy: number;
+}
+
 export interface ArenaViewport {
-  /** Screen pixels of the letterboxed 16:9 world draw area. */
+  /** Screen pixels of the letterboxed world draw area. */
   drawX: number;
   drawY: number;
   drawW: number;
@@ -13,29 +23,84 @@ export interface ArenaViewport {
   viewTop: number;
   viewW: number;
   viewH: number;
+  zoom: number;
+}
+
+export function createArenaCamera(cx: number, cy: number): ArenaCamera {
+  return { cx, cy };
+}
+
+export function arenaZoomForLayout(layout: HudLayout): number {
+  const { w, h } = layout.canvas;
+  const isPortrait = h > w;
+  if (isPortrait && w <= 480) return CAMERA_ZOOM_PORTRAIT_NARROW;
+  return CAMERA_ZOOM_DESKTOP;
+}
+
+export function cameraViewDimensions(zoom: number): { viewW: number; viewH: number } {
+  return { viewW: ARENA.w / zoom, viewH: ARENA.h / zoom };
+}
+
+export function clampViewOrigin(
+  viewLeft: number,
+  viewTop: number,
+  viewW: number,
+  viewH: number,
+): { viewLeft: number; viewTop: number } {
+  const maxLeft = Math.max(0, ARENA.w - viewW);
+  const maxTop = Math.max(0, ARENA.h - viewH);
+  return {
+    viewLeft: Math.min(maxLeft, Math.max(0, viewLeft)),
+    viewTop: Math.min(maxTop, Math.max(0, viewTop)),
+  };
+}
+
+export function stepArenaCamera(
+  cam: ArenaCamera,
+  targetX: number,
+  targetY: number,
+  layout: HudLayout,
+  dt: number,
+): ArenaCamera {
+  const zoom = arenaZoomForLayout(layout);
+  const { viewW, viewH } = cameraViewDimensions(zoom);
+  const alpha = 1 - Math.exp(-CAMERA_FOLLOW_LAMBDA * dt);
+  const desiredCx = cam.cx + (targetX - cam.cx) * alpha;
+  const desiredCy = cam.cy + (targetY - cam.cy) * alpha;
+  let viewLeft = desiredCx - viewW / 2;
+  let viewTop = desiredCy - viewH / 2;
+  ({ viewLeft, viewTop } = clampViewOrigin(viewLeft, viewTop, viewW, viewH));
+  return {
+    cx: viewLeft + viewW / 2,
+    cy: viewTop + viewH / 2,
+  };
+}
+
+/** Legacy helper for tests/bootstrap — instant snap to protagonist. */
+export function arenaCameraFromHero(
+  hero: Pick<Hero, 'x' | 'y'>,
+  _boss?: Pick<Boss, 'x' | 'y'>,
+): ArenaCamera {
+  return createArenaCamera(hero.x, hero.y);
 }
 
 export function computeArenaViewport(
   layout: HudLayout,
-  state: { hero: Pick<Hero, 'x' | 'y'>; boss: Pick<Boss, 'x' | 'y'> },
+  camera: ArenaCamera,
 ): ArenaViewport {
   const a = layout.arena;
-  const viewW = ARENA.w;
-  const viewH = ARENA.h;
+  const zoom = arenaZoomForLayout(layout);
+  const viewW = ARENA.w / zoom;
+  const viewH = ARENA.h / zoom;
   const scale = Math.min(a.w / viewW, a.h / viewH);
   const drawW = viewW * scale;
   const drawH = viewH * scale;
   const drawX = a.x + (a.w - drawW) / 2;
   const drawY = a.y + (a.h - drawH) / 2;
 
-  const focalX = state.hero.x * 0.52 + state.boss.x * 0.48;
-  const focalY = state.hero.y * 0.55 + state.boss.y * 0.45;
-  const maxPanX = Math.max(0, viewW - viewW);
-  const maxPanY = Math.max(0, viewH - viewH);
-  let viewLeft = focalX - viewW / 2;
-  let viewTop = focalY - viewH / 2;
-  viewLeft = Math.min(maxPanX, Math.max(0, viewLeft));
-  viewTop = Math.min(maxPanY, Math.max(0, viewTop));
+  let viewLeft = camera.cx - viewW / 2;
+  let viewTop = camera.cy - viewH / 2;
+  ({ viewLeft, viewTop } = clampViewOrigin(viewLeft, viewTop, viewW, viewH));
 
   return {
     drawX,
@@ -47,6 +112,7 @@ export function computeArenaViewport(
     viewTop,
     viewW,
     viewH,
+    zoom,
   };
 }
 
@@ -78,4 +144,17 @@ export function screenToWorld(
     x: viewLeft + nx * viewW,
     y: viewTop + ny * viewH,
   };
+}
+
+export function heroVisibleInViewport(
+  hero: Pick<Hero, 'x' | 'y' | 'bodyR'>,
+  vp: ArenaViewport,
+): boolean {
+  const pad = hero.bodyR ?? 0;
+  return (
+    hero.x >= vp.viewLeft + pad &&
+    hero.x <= vp.viewLeft + vp.viewW - pad &&
+    hero.y >= vp.viewTop + pad &&
+    hero.y <= vp.viewTop + vp.viewH - pad
+  );
 }

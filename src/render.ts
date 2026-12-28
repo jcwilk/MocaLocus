@@ -6,12 +6,18 @@ import {
   resolveTacticalBannerRect,
   type HudLayout,
 } from './ui.ts';
-import { computeArenaViewport, worldToScreen, type ArenaViewport } from './viewport.ts';
+import {
+  computeArenaViewport,
+  worldToScreen,
+  type ArenaCamera,
+  type ArenaViewport,
+} from './viewport.ts';
+import { splashControlHint, type TouchControlsLayout } from './touchControls.ts';
 
 export type RenderMetrics = ArenaViewport;
 
-export function computeRenderMetrics(layout: HudLayout, state: SimState): RenderMetrics {
-  return computeArenaViewport(layout, state);
+export function computeRenderMetrics(layout: HudLayout, camera: ArenaCamera): RenderMetrics {
+  return computeArenaViewport(layout, camera);
 }
 
 export { worldToScreen };
@@ -233,7 +239,13 @@ function drawCompanion(ctx: CanvasRenderingContext2D, m: RenderMetrics, c: SimSt
   ctx.fillRect(p.x - s(m, 9), p.y - s(m, 12), s(m, 18), s(m, 22));
 }
 
-function drawHud(ctx: CanvasRenderingContext2D, state: SimState, layout: HudLayout, t: number): void {
+function drawHud(
+  ctx: CanvasRenderingContext2D,
+  state: SimState,
+  layout: HudLayout,
+  t: number,
+  touchStickVisual: { dx: number; dy: number } | null,
+): void {
   const { w: cw } = layout.canvas;
   ctx.fillStyle = 'rgba(12, 8, 6, 0.55)';
   ctx.fillRect(layout.dock.x, layout.dock.y, layout.dock.w, layout.dock.h);
@@ -297,12 +309,53 @@ function drawHud(ctx: CanvasRenderingContext2D, state: SimState, layout: HudLayo
   ctx.textAlign = 'right';
   ctx.fillText(state.version, layout.versionLabel.x + layout.versionLabel.w, layout.versionLabel.y + 10);
 
+  if (layout.touchControls.visible && state.phase === 'playing') {
+    drawTouchControls(ctx, layout.touchControls, touchStickVisual);
+  }
+
   for (let i = 0; i < state.companions.length; i++) {
     const pip = layout.companionPips[i];
     if (!pip) continue;
     ctx.fillStyle = state.companions[i]!.alive ? '#58a848' : '#444';
     ctx.fillRect(pip.x, pip.y, pip.w, pip.h);
   }
+}
+
+function drawTouchControls(
+  ctx: CanvasRenderingContext2D,
+  tc: TouchControlsLayout,
+  stickVisual: { dx: number; dy: number } | null,
+): void {
+  const { stickCenterX: cx, stickCenterY: cy, stickOuterRadius: or, stickKnobRadius: kr } = tc;
+  ctx.save();
+  ctx.globalAlpha = 0.88;
+  ctx.fillStyle = 'rgba(16, 22, 34, 0.42)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, or, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(160, 190, 235, 0.4)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const maxKnob = or - kr * 0.4;
+  let nx = stickVisual?.dx ?? 0;
+  let ny = stickVisual?.dy ?? 0;
+  const len = Math.hypot(nx, ny);
+  if (len > maxKnob && len > 0) {
+    nx = (nx / len) * maxKnob;
+    ny = (ny / len) * maxKnob;
+  }
+  ctx.fillStyle = 'rgba(230, 238, 255, 0.62)';
+  ctx.beginPath();
+  ctx.arc(cx + nx, cy + ny, kr, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const ab = tc.attackBtn;
+  drawBtn(ctx, ab, 'Attack');
+  ctx.restore();
 }
 
 function roundRect(
@@ -369,11 +422,13 @@ export function renderFrame(
   ctx: CanvasRenderingContext2D,
   state: SimState,
   layout: HudLayout,
+  camera: ArenaCamera,
   t: number,
+  touchStickVisual: { dx: number; dy: number } | null = null,
 ): void {
   const { w: cw, h: ch } = layout.canvas;
   ctx.clearRect(0, 0, cw, ch);
-  const m = computeRenderMetrics(layout, state);
+  const m = computeRenderMetrics(layout, camera);
 
   ctx.save();
   if (state.screenShake > 0) {
@@ -404,14 +459,14 @@ export function renderFrame(
   drawAllFloatingText(ctx, m, state);
 
   ctx.restore();
-  drawHud(ctx, state, layout, t);
+  drawHud(ctx, state, layout, t, touchStickVisual);
 
   if (state.phase === 'splash') {
     drawOverlay(
       ctx,
       layout,
       'Read the Wind-Up',
-      'Play — Enter / Space · Move: WASD · Attack: Space / J / Z · Tap arena to walk · Tap hero to attack or stop · Pause: P / Esc',
+      splashControlHint(layout.canvas.w, layout.canvas.h),
       layout.splashPlay,
       'Play',
     );

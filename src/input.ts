@@ -1,22 +1,30 @@
-import type { Boss, GamePhase, Hero } from './types.ts';
+import type { GamePhase } from './types.ts';
 import {
   computeHudLayout,
   hitTest,
   actionIdFromHit,
   type HudLayout,
 } from './ui.ts';
+import { emptyInput, type SimInput } from './sim.ts';
 import {
-  isWithinHeroTapRadius,
-  pointerTapIntent,
-  type HeroTapMotionState,
-} from './combat.ts';
-import { clampWalkSpotToArena, emptyInput, type SimInput } from './sim.ts';
-import { computeArenaViewport, screenToWorld } from './viewport.ts';
+  arenaCameraFromHero,
+  computeArenaViewport,
+  screenToWorld,
+  type ArenaCamera,
+} from './viewport.ts';
+import {
+  pointInRect,
+  thumbstickDeflection,
+  thumbstickToMoveAxis,
+  type TouchControlsLayout,
+} from './touchControls.ts';
 
 export interface InputFrame {
   sim: SimInput;
   layout: HudLayout;
 }
+
+type PointerRole = 'stick' | 'attack' | 'dodge';
 
 export class InputManager {
   private width = 1280;
@@ -24,26 +32,14 @@ export class InputManager {
   private keys = new Set<string>();
   private edges = new Set<string>();
   private canvas: HTMLCanvasElement | null = null;
-  private pointerActive = false;
-  private pointerArena: { x: number; y: number } | null = null;
-  private heroArenaRef: HeroTapMotionState = {
-    x: 480,
-    y: 364,
-    vx: 0,
-    vy: 0,
-    walkSpotTarget: null,
-  };
-  private pendingPointerAttack = false;
-  private pendingClearWalk = false;
+  private arenaCamera: ArenaCamera = arenaCameraFromHero({ x: 480, y: 364 });
+  private heroXY = { x: 480, y: 364 };
+  private pointerRoles = new Map<number, PointerRole>();
+  private stickVector = { dx: 0, dy: 0, active: false };
+  private pendingTouchAttack = false;
+  private dodgeArena: { x: number; y: number } | null = null;
   private getPaused = (): boolean => false;
   private getPhase = (): GamePhase => 'splash';
-  private getViewportEntities = (): {
-    hero: Pick<Hero, 'x' | 'y'>;
-    boss: Pick<Boss, 'x' | 'y'>;
-  } => ({
-    hero: { x: 480, y: 364 },
-    boss: { x: 480, y: 280 },
-  });
   uiHitQueue: string[] = [];
 
   attach(canvas: HTMLCanvasElement): void {
@@ -70,25 +66,25 @@ export class InputManager {
     this.height = h;
   }
 
-  setHeroArenaRef(hero: HeroTapMotionState): void {
-    this.heroArenaRef = hero;
+  setHeroPosition(x: number, y: number): void {
+    this.heroXY = { x, y };
   }
 
-  setGameStateAccessors(
-    getPaused: () => boolean,
-    getPhase: () => GamePhase,
-    getViewportEntities: () => {
-      hero: Pick<Hero, 'x' | 'y'>;
-      boss: Pick<Boss, 'x' | 'y'>;
-    },
-  ): void {
+  setGameStateAccessors(getPaused: () => boolean, getPhase: () => GamePhase): void {
     this.getPaused = getPaused;
     this.getPhase = getPhase;
-    this.getViewportEntities = getViewportEntities;
+  }
+
+  setArenaCamera(camera: ArenaCamera): void {
+    this.arenaCamera = camera;
+  }
+
+  private layoutForPointer(): HudLayout {
+    return computeHudLayout(this.width, this.height, this.getPaused());
   }
 
   private arenaViewport(layout: HudLayout) {
-    return computeArenaViewport(layout, this.getViewportEntities());
+    return computeArenaViewport(layout, this.arenaCamera);
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -113,25 +109,44 @@ export class InputManager {
     };
   }
 
-  private layoutForPointer(): HudLayout {
-    return computeHudLayout(this.width, this.height, this.getPaused());
+  private updateStickFromPointer(p: { x: number; y: number }, tc: TouchControlsLayout): void {
+    this.stickVector = thumbstickDeflection(
+      p.x,
+      p.y,
+      tc.stickCenterX,
+      tc.stickCenterY,
+      tc.stickOuterRadius,
+    );
   }
 
-  private pendingWalkSpot: { x: number; y: number } | null = null;
+  private clearStick(): void {
+    this.stickVector = { dx: 0, dy: 0, active: false };
+  }
 
-  private applyPointerTapIntent(world: { x: number; y: number }): void {
-    const intent = pointerTapIntent(this.heroArenaRef, world, clampWalkSpotToArena);
-    switch (intent.kind) {
-      case 'attack':
-        this.pendingPointerAttack = true;
-        break;
-      case 'stop':
-        this.pendingClearWalk = true;
-        break;
-      case 'walk':
-        this.pendingWalkSpot = intent.target;
-        break;
+  private tryBeginTouchControl(
+    e: PointerEvent,
+    p: { x: number; y: number },
+    layout: HudLayout,
+  ): boolean {
+    const tc = layout.touchControls;
+    if (!tc.visible || this.getPhase() !== 'playing') return false;
+
+    if (pointInRect(p.x, p.y, tc.attackBtn)) {
+      this.pendingTouchAttack = true;
+      this.pointerRoles.set(e.pointerId, 'attack');
+      return true;
     }
+    if (pointInRect(p.x, p.y, tc.stickHit)) {
+      this.pointerRoles.set(e.pointerId, 'stick');
+      this.updateStickFromPointer(p, tc);
+      try {
+        this.canvas?.setPointerCapture(e.pointerId);
+      } catch {
+        /* jsdom / test env */
+      }
+      return true;
+    }
+    return false;
   }
 
   private onPointerDown = (e: PointerEvent): void => {
@@ -143,34 +158,55 @@ export class InputManager {
       this.uiHitQueue.push(hit);
       return;
     }
-    const arena = screenToWorld(p.x, p.y, this.arenaViewport(layout));
-    if (!arena) return;
 
-    this.pointerActive = true;
-    this.pointerArena = arena;
-    this.canvas?.setPointerCapture(e.pointerId);
-    this.applyPointerTapIntent(arena);
+    if (this.tryBeginTouchControl(e, p, layout)) return;
+
+    if (paused && this.getPhase() === 'playing') {
+      const arena = screenToWorld(p.x, p.y, this.arenaViewport(layout));
+      if (arena) {
+        this.pointerRoles.set(e.pointerId, 'dodge');
+        this.dodgeArena = arena;
+        try {
+          this.canvas?.setPointerCapture(e.pointerId);
+        } catch {
+          /* jsdom / test env */
+        }
+      }
+    }
   };
 
   private onPointerMove = (e: PointerEvent): void => {
-    if (!this.pointerActive) return;
+    const role = this.pointerRoles.get(e.pointerId);
+    if (!role) return;
     const p = this.toCanvas(e.clientX, e.clientY);
     const layout = this.layoutForPointer();
-    const arena = screenToWorld(p.x, p.y, this.arenaViewport(layout));
-    if (!arena) return;
-    this.pointerArena = arena;
+
+    if (role === 'stick') {
+      this.updateStickFromPointer(p, layout.touchControls);
+      return;
+    }
+    if (role === 'dodge') {
+      const arena = screenToWorld(p.x, p.y, this.arenaViewport(layout));
+      if (arena) this.dodgeArena = arena;
+    }
   };
 
   private onPointerUp = (e: PointerEvent): void => {
-    if (this.pointerActive) {
+    const role = this.pointerRoles.get(e.pointerId);
+    if (role) {
       try {
         this.canvas?.releasePointerCapture(e.pointerId);
       } catch {
         /* ignore */
       }
+      this.pointerRoles.delete(e.pointerId);
+      if (role === 'stick' && ![...this.pointerRoles.values()].includes('stick')) {
+        this.clearStick();
+      }
+      if (role === 'dodge' && ![...this.pointerRoles.values()].includes('dodge')) {
+        this.dodgeArena = null;
+      }
     }
-    this.pointerActive = false;
-    this.pointerArena = null;
   };
 
   consumeFrame(): InputFrame {
@@ -185,6 +221,7 @@ export class InputManager {
       if (hit === 'play-again') sim.restart = true;
       if (hit === 'pause') sim.togglePause = true;
       if (hit === 'mute') this.uiHitQueue.push('__mute__');
+      if (hit === 'touch-attack' && phase === 'playing') this.pendingTouchAttack = true;
       const action = actionIdFromHit(hit);
       if (action === 'interrupt') sim.interrupt = true;
       if (action === 'dodge') sim.dodge = true;
@@ -214,42 +251,33 @@ export class InputManager {
     if (this.keys.has('s') || this.keys.has('arrowdown')) move.y = 1;
     if (this.keys.has('a') || this.keys.has('arrowleft')) move.x = -1;
     if (this.keys.has('d') || this.keys.has('arrowright')) move.x = 1;
-    sim.moveAxis = move;
 
-    if (this.pendingPointerAttack) {
+    const keyboardMoving = move.x !== 0 || move.y !== 0;
+    if (!keyboardMoving && this.stickVector.active && layout.touchControls.visible) {
+      const stickAxis = thumbstickToMoveAxis(this.stickVector.dx, this.stickVector.dy);
+      sim.moveAxis = stickAxis;
+    } else {
+      sim.moveAxis = move;
+    }
+
+    if (this.pendingTouchAttack) {
       sim.attack = true;
-      this.pendingPointerAttack = false;
-    }
-    if (this.pendingClearWalk) {
-      sim.clearWalkSpot = true;
-      this.pendingClearWalk = false;
-    }
-    if (this.pendingWalkSpot) {
-      sim.walkSpotSet = this.pendingWalkSpot;
-      this.pendingWalkSpot = null;
+      this.pendingTouchAttack = false;
     }
 
-    if (
-      this.pointerActive &&
-      this.pointerArena &&
-      !isWithinHeroTapRadius(this.pointerArena, this.heroArenaRef)
-    ) {
-      sim.walkSpotSet = clampWalkSpotToArena(this.pointerArena);
-    }
-
-    if (paused && this.pointerArena) {
+    if (paused && this.dodgeArena) {
       sim.dodgeAim = {
-        x: this.pointerArena.x - this.heroArenaRef.x,
-        y: this.pointerArena.y - this.heroArenaRef.y,
+        x: this.dodgeArena.x - this.heroXY.x,
+        y: this.dodgeArena.y - this.heroXY.y,
       };
     }
 
     return { sim, layout };
   }
-}
 
-export {
-  pointerTapIntent,
-  isWithinHeroTapRadius,
-  heroIsMoving,
-} from './combat.ts';
+  /** Knob offset for rendering (CSS px); null when stick inactive. */
+  getStickVisual(): { dx: number; dy: number } | null {
+    if (!this.stickVector.active) return null;
+    return { dx: this.stickVector.dx, dy: this.stickVector.dy };
+  }
+}

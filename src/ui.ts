@@ -1,3 +1,5 @@
+import { computeTouchControlsLayout, type TouchControlsLayout } from './touchControls.ts';
+
 export interface Rect {
   id: string;
   x: number;
@@ -8,6 +10,7 @@ export interface Rect {
 
 export interface HudLayout {
   canvas: { w: number; h: number };
+  touchControls: TouchControlsLayout;
   heroHp: Rect;
   rechargeGauge: Rect;
   companionPips: Rect[];
@@ -155,7 +158,7 @@ export function computeHudLayout(
   const splashPlay = r(
     'splash-play',
     width * 0.2,
-    height * 0.38,
+    isPortrait ? height * 0.5 : height * 0.44,
     width * 0.6,
     Math.max(50, height * 0.075),
   );
@@ -167,16 +170,20 @@ export function computeHudLayout(
     Math.max(46, height * 0.065),
   );
 
+  const touchControls = computeTouchControlsLayout(arena, width, height);
+
   const allInteractive = [
     pauseBtn,
     muteBtn,
     ...pausedActions,
     splashPlay,
     summaryPlayAgain,
+    ...(touchControls.visible ? [touchControls.attackBtn] : []),
   ];
 
   return {
     canvas: { w: width, h: height },
+    touchControls,
     heroHp,
     rechargeGauge,
     companionPips,
