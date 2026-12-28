@@ -57,6 +57,7 @@ export interface EntityBase {
   damageNumber: DamageNumber | null;
   hitReaction: HitReactionKind;
   hitReactionTimer: number;
+  hitFlash: number;
 }
 
 export interface Hero extends EntityBase {
@@ -153,7 +154,7 @@ export interface SimState {
   version: string;
 }
 
-export const VERSION = 'v0.2.0-rwu-som';
+export const VERSION = 'v0.2.1-rwu-qa';
 
 /** Logical arena coordinates (native 16:9, no canvas stretch in sim). */
 export const ARENA = { w: 960, h: 540, groundY: 400, pad: 40 };
@@ -171,15 +172,17 @@ export const COMBAT = {
   heroHp: 160,
   heroHealAmount: 55,
   heroHealCharges: 4,
-  heroStrength: 26,
-  heroAgility: 20,
-  bossHp: 1350,
-  impHp: 110,
+  heroStrength: 32,
+  /** ~1.05 s full recharge at 60 Hz (*Secret of Mana* melee pacing). */
+  heroRechargeFrames: 63,
+  bossHp: 280,
+  impHp: 55,
   bodyHero: 14,
-  bodyImp: 11,
-  bodyBoss: 26,
-  critChance: 0.12,
+  bodyImp: 9,
+  bodyBoss: 22,
+  critChance: 0.14,
   critMult: 2,
+  vulnerableMult: 2.1,
 };
 
 export const TIMING = {

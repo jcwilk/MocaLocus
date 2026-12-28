@@ -24,7 +24,6 @@ import {
   hitboxForFacing,
   isDamageNumberSettling,
   rectContainsPoint,
-  rechargeDurationFrames,
   seededUnit,
   stepDamageNumber,
   swingAllowsCrit,
@@ -149,19 +148,18 @@ function pushFromFacing(
   }
 }
 
-function allActorBodies(state: SimState): ActorBody[] {
+/** Collision actors for a mover; hero passes through allies and enemies cleanly. */
+function actorsBlockingMover(state: SimState, selfId: string): ActorBody[] {
+  if (selfId === state.hero.id) return [];
   const out: ActorBody[] = [];
-  if (state.hero.alive) {
-    out.push({ id: state.hero.id, x: state.hero.x, y: state.hero.y, r: state.hero.bodyR });
+  if (state.boss.alive && state.boss.id !== selfId) {
+    out.push({ id: state.boss.id, x: state.boss.x, y: state.boss.y, r: state.boss.bodyR });
   }
   for (const c of state.companions) {
-    if (c.alive) out.push({ id: c.id, x: c.x, y: c.y, r: c.bodyR });
+    if (c.alive && c.id !== selfId) out.push({ id: c.id, x: c.x, y: c.y, r: c.bodyR });
   }
   for (const imp of state.imps) {
-    if (imp.alive) out.push({ id: imp.id, x: imp.x, y: imp.y, r: imp.bodyR });
-  }
-  if (state.boss.alive) {
-    out.push({ id: state.boss.id, x: state.boss.x, y: state.boss.y, r: state.boss.bodyR });
+    if (imp.alive && imp.id !== selfId) out.push({ id: imp.id, x: imp.x, y: imp.y, r: imp.bodyR });
   }
   return out;
 }
@@ -174,7 +172,7 @@ const moveBounds = {
 };
 
 export function createInitialState(): SimState {
-  const rechargeMax = rechargeDurationFrames(COMBAT.heroAgility);
+  const rechargeMax = COMBAT.heroRechargeFrames;
   const hero: Hero = {
     id: 'hero',
     x: ARENA.w * 0.5,
@@ -186,6 +184,7 @@ export function createInitialState(): SimState {
     damageNumber: null,
     hitReaction: 'none',
     hitReactionTimer: 0,
+    hitFlash: 0,
     state: 'idle',
     stateTimer: 0,
     dodgeDir: vec(1, 0),
@@ -194,7 +193,7 @@ export function createInitialState(): SimState {
     healCharges: COMBAT.heroHealCharges,
     facing: 'down',
     strength: COMBAT.heroStrength,
-    agility: COMBAT.heroAgility,
+    agility: 50,
     recharge: rechargeMax,
     rechargeMax,
     rechargeReadyFlash: 0,
@@ -219,6 +218,7 @@ export function createInitialState(): SimState {
       damageNumber: null,
       hitReaction: 'none',
       hitReactionTimer: 0,
+      hitFlash: 0,
       attackCooldown: 0.6,
       animPhase: 0,
       facing: 'down',
@@ -235,6 +235,7 @@ export function createInitialState(): SimState {
       damageNumber: null,
       hitReaction: 'none',
       hitReactionTimer: 0,
+      hitFlash: 0,
       attackCooldown: 0.8,
       animPhase: 0.3,
       facing: 'left',
@@ -251,6 +252,7 @@ export function createInitialState(): SimState {
       damageNumber: null,
       hitReaction: 'none',
       hitReactionTimer: 0,
+      hitFlash: 0,
       attackCooldown: 1.1,
       animPhase: 0.6,
       facing: 'down',
@@ -268,6 +270,7 @@ export function createInitialState(): SimState {
     damageNumber: null,
     hitReaction: 'none',
     hitReactionTimer: 0,
+    hitFlash: 0,
     state: 'chase',
     windupTimer: 0,
     windupTotal: TIMING.windupDuration,
@@ -290,6 +293,7 @@ export function createInitialState(): SimState {
     damageNumber: null,
     hitReaction: 'none',
     hitReactionTimer: 0,
+    hitFlash: 0,
     hopPhase: i * 0.7,
     lungeCooldown: 0.8 + i * 0.2,
     facing: 'down',
@@ -397,7 +401,8 @@ function applyMeleeToTarget(
   if (roll > hitChance) return true;
 
   let dmg = swingDamage(attackerStrength, recharge, rechargeMax);
-  if (target === state.boss && state.boss.vulnerable) dmg *= 1.55;
+  if (target === state.boss && state.boss.vulnerable) dmg *= COMBAT.vulnerableMult;
+  target.hitFlash = 0.2;
   if (swingAllowsCrit(recharge, rechargeMax) && seededUnit(state.statsSeed++) < COMBAT.critChance) {
     dmg *= COMBAT.critMult;
     spawnDamageNumber(target, String(Math.round(dmg)), true);
@@ -491,6 +496,7 @@ function resolveMagmaBurst(state: SimState): void {
     spawnDamageNumber(state.hero, `-${dmg}`, false);
     state.hero.hitReaction = classifyHitReaction(dmg, state.hero.maxHp);
     state.hero.hitReactionTimer = 0.35;
+    state.hero.hitFlash = 0.35;
     if (state.hero.hp <= 0) {
       state.hero.alive = false;
       state.phase = 'defeat';
@@ -541,12 +547,12 @@ function executeQueued(state: SimState): void {
       hero.stateTimer = 0.38;
       hero.iFrames = 0.55;
       hero.moveInputLock = true;
-      const bodies = allActorBodies(state);
+      const bodies = actorsBlockingMover(state, hero.id);
       const moved = trySlideMove(
         hero.x,
         hero.y,
-        dir.x * 72,
-        dir.y * 48,
+        dir.x * 96,
+        dir.y * 72,
         hero.bodyR,
         state.obstacles,
         bodies,
@@ -649,9 +655,17 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     }
   }
 
+  const tickFlash = (e: { hitFlash: number }) => {
+    if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+  };
+
   tickDamageNumbers(hero);
   tickDamageNumbers(state.boss);
   for (const imp of state.imps) tickDamageNumbers(imp);
+  tickFlash(hero);
+  tickFlash(state.boss);
+  for (const imp of state.imps) tickFlash(imp);
+  for (const comp of state.companions) tickFlash(comp);
 
   if (input.attack && !hero.swingActive) {
     tryStartHeroSwing(hero);
@@ -670,7 +684,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       if (vel.vx !== 0 || vel.vy !== 0) {
         hero.facing = facingFromAxes(vel.vx, vel.vy, hero.facing);
         hero.state = 'move';
-        const bodies = allActorBodies(state);
+        const bodies = actorsBlockingMover(state, hero.id);
         const moved = trySlideMove(
           hero.x,
           hero.y,
@@ -708,7 +722,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (!comp.alive) continue;
     tickDamageNumbers(comp);
     const off = formationOffset(comp.role);
-    const bodies = allActorBodies(state);
+    const bodies = actorsBlockingMover(state, comp.id);
     const targetX = hero.x + off.x;
     const targetY = hero.y + off.y;
     const dx = Math.sign(targetX - comp.x) * Math.min(WALK_SPEED, Math.abs(targetX - comp.x));
@@ -755,11 +769,11 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     imp.lungeCooldown -= dt;
     if (!entitySettling(hero)) {
       const toHero = norm({ x: hero.x - imp.x, y: hero.y - imp.y });
-      const bodies = allActorBodies(state);
+      const bodies = actorsBlockingMover(state, imp.id);
       const moved = trySlideMove(
         imp.x,
         imp.y,
-        toHero.x * WALK_SPEED * 0.85,
+        toHero.x * WALK_SPEED * 0.65,
         toHero.y * WALK_SPEED * 0.85,
         imp.bodyR,
         state.obstacles,
@@ -779,6 +793,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
           spawnDamageNumber(hero, `-${dmg}`, false);
           hero.hitReaction = classifyHitReaction(dmg, hero.maxHp);
           hero.hitReactionTimer = 0.2;
+          hero.hitFlash = 0.35;
           if (hero.hp <= 0) {
             hero.alive = false;
             state.phase = 'defeat';
@@ -806,7 +821,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     }
     if (boss.state === 'chase') {
       const toHero = norm({ x: hero.x - boss.x, y: hero.y + 16 - boss.y });
-      const bodies = allActorBodies(state);
+      const bodies = actorsBlockingMover(state, boss.id);
       const moved = trySlideMove(
         boss.x,
         boss.y,
@@ -893,7 +908,7 @@ export function simTryHeroMove(
     dy,
     state.hero.bodyR,
     state.obstacles,
-    allActorBodies(state),
+    actorsBlockingMover(state, state.hero.id),
     moveBounds,
     state.hero.id,
   );

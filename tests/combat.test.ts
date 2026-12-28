@@ -7,13 +7,13 @@ import {
   createDoubleTapDetector,
   facingFromAxes,
   quantizePointerDirection,
-  rechargeDurationFrames,
   stepDamageNumber,
   swingDamage,
   swingHitChance,
   swingAllowsCrit,
   trySlideMove,
 } from '../src/combat.ts';
+import { COMBAT } from '../src/types.ts';
 import {
   createInitialState,
   emptyInput,
@@ -114,23 +114,23 @@ describe('attack movement lock & recharge', () => {
   });
 
   it('refills recharge at 1 per frame over agility-based duration', () => {
-    const full = rechargeDurationFrames(20);
-    expect(full).toBe(90);
+    expect(COMBAT.heroRechargeFrames).toBe(63);
     const s = createInitialState();
     s.phase = 'playing';
     s.hero.recharge = 0;
-    for (let i = 0; i < full; i++) {
+    for (let i = 0; i < COMBAT.heroRechargeFrames; i++) {
       stepSimulation(s, 1 / 60, emptyInput());
     }
     expect(s.hero.recharge).toBe(s.hero.rechargeMax);
   });
 
   it('penalizes early swings on damage and crit eligibility', () => {
-    expect(swingDamage(26, 0, 90)).toBe(0);
-    expect(swingDamage(26, 45, 90)).toBeCloseTo(6.5, 1);
-    expect(swingHitChance(45, 90)).toBe(0.5);
-    expect(swingAllowsCrit(45, 90)).toBe(false);
-    expect(swingAllowsCrit(90, 90)).toBe(true);
+    const max = 63;
+    expect(swingDamage(32, 0, max)).toBe(0);
+    expect(swingDamage(32, 31, max)).toBeCloseTo(7.87, 1);
+    expect(swingHitChance(31, max)).toBe(0.5);
+    expect(swingAllowsCrit(31, max)).toBe(false);
+    expect(swingAllowsCrit(63, max)).toBe(true);
   });
 });
 

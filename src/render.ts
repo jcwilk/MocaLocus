@@ -1,43 +1,20 @@
-import { ARENA, MAGMA_SLAM_RADIUS, type SimState } from './types.ts';
-import { damageNumberOffset } from './combat.ts';
+import { MAGMA_SLAM_RADIUS, type SimState } from './types.ts';
+import { DEED_STRIKES, damageNumberOffset } from './combat.ts';
 import {
   PAUSED_ACTION_IDS,
   PAUSED_ACTION_LABELS,
   resolveTacticalBannerRect,
   type HudLayout,
 } from './ui.ts';
+import { computeArenaViewport, worldToScreen, type ArenaViewport } from './viewport.ts';
 
-export interface RenderMetrics {
-  scale: number;
-  arena: { x: number; y: number; w: number; h: number };
-  viewLeft: number;
-  viewTop: number;
-  viewW: number;
-  viewH: number;
+export type RenderMetrics = ArenaViewport;
+
+export function computeRenderMetrics(layout: HudLayout, state: SimState): RenderMetrics {
+  return computeArenaViewport(layout, state);
 }
 
-export function computeRenderMetrics(layout: HudLayout, _state: SimState): RenderMetrics {
-  const a = layout.arena;
-  const viewW = ARENA.w;
-  const viewH = ARENA.h;
-  return {
-    scale: a.w / viewW,
-    arena: a,
-    viewLeft: 0,
-    viewTop: 0,
-    viewW,
-    viewH,
-  };
-}
-
-export function worldToScreen(wx: number, wy: number, m: RenderMetrics): { x: number; y: number } {
-  const nx = (wx - m.viewLeft) / m.viewW;
-  const ny = (wy - m.viewTop) / m.viewH;
-  return {
-    x: m.arena.x + nx * m.arena.w,
-    y: m.arena.y + ny * m.arena.h,
-  };
-}
+export { worldToScreen };
 
 function s(m: RenderMetrics, v: number): number {
   return v * m.scale;
@@ -60,10 +37,13 @@ function drawOvalShadow(
 }
 
 function drawMeadow(ctx: CanvasRenderingContext2D, m: RenderMetrics): void {
-  const { x, y, w, h } = m.arena;
+  const { drawX: x, drawY: y, drawW: w, drawH: h } = m;
+  const a = m;
   const sky = ctx.createLinearGradient(x, y, x, y + h * 0.45);
   sky.addColorStop(0, '#87b8e8');
   sky.addColorStop(1, '#c8e8f8');
+  ctx.fillStyle = '#1a2818';
+  ctx.fillRect(m.drawX - (m.drawW / 12), m.drawY, m.drawW + m.drawW / 6, m.drawH);
   ctx.fillStyle = sky;
   ctx.fillRect(x, y, w, h);
 
@@ -75,16 +55,45 @@ function drawMeadow(ctx: CanvasRenderingContext2D, m: RenderMetrics): void {
   ctx.fillRect(x, y + h * 0.28, w, h * 0.72);
 
   ctx.strokeStyle = 'rgba(90, 60, 30, 0.55)';
-  ctx.lineWidth = Math.max(2, s(m, 6));
+  ctx.lineWidth = Math.max(2, s(a, 6));
   ctx.strokeRect(x + 2, y + 2, w - 4, h - 4);
+}
 
-  for (let i = 0; i < 18; i++) {
-    const gx = x + ((i * 53) % (w - 20)) + 10;
-    const gy = y + h * 0.35 + ((i * 29) % (h * 0.55));
-    ctx.fillStyle = `rgba(70, 120, 50, ${0.15 + (i % 3) * 0.05})`;
-    ctx.fillRect(gx, gy, 3, 8);
-  }
-
+function drawCrescentSlash(
+  ctx: CanvasRenderingContext2D,
+  m: RenderMetrics,
+  facing: SimState['hero']['facing'],
+  wx: number,
+  wy: number,
+  swingFrame: number,
+): void {
+  if (swingFrame < DEED_STRIKES.windupEnd || swingFrame >= DEED_STRIKES.activeEnd) return;
+  const t = (swingFrame - DEED_STRIKES.windupEnd) / (DEED_STRIKES.activeEnd - DEED_STRIKES.windupEnd);
+  const p = worldToScreen(wx, wy - 14, m);
+  const reach = s(m, 28 + t * 10);
+  const thick = s(m, 5);
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  let start = -0.2;
+  let end = 1.15;
+  let rot = 0;
+  if (facing === 'left') rot = Math.PI;
+  if (facing === 'up') rot = -Math.PI / 2;
+  if (facing === 'down') rot = Math.PI / 2;
+  ctx.rotate(rot);
+  const g = ctx.createLinearGradient(0, -reach, reach, reach);
+  g.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+  g.addColorStop(0.45, 'rgba(255, 230, 120, 0.92)');
+  g.addColorStop(1, 'rgba(255, 180, 60, 0.35)');
+  ctx.strokeStyle = g;
+  ctx.lineWidth = thick;
+  ctx.lineCap = 'round';
+  ctx.shadowColor = 'rgba(255, 240, 180, 0.9)';
+  ctx.shadowBlur = 10;
+  ctx.beginPath();
+  ctx.arc(0, 0, reach, start + t * 0.15, end - (1 - t) * 0.2);
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawEntityDamage(
@@ -96,22 +105,34 @@ function drawEntityDamage(
 ): void {
   if (!dn) return;
   const offY = damageNumberOffset(dn.frame);
-  const p = worldToScreen(wx, wy + offY - 36, m);
+  const p = worldToScreen(wx, wy + offY - 40, m);
   const alpha =
-    dn.phase === 'rest'
-      ? Math.max(0, 1 - (dn.frame - 62) / 36)
-      : 1;
+    dn.phase === 'rest' ? Math.max(0, 1 - (dn.frame - 62) / 36) : 1;
   ctx.save();
-  ctx.font = `bold ${Math.round(14 + (dn.isCrit ? 4 : 0))}px "Source Serif 4", serif`;
+  ctx.font = `bold ${Math.round(15 + (dn.isCrit ? 5 : 0))}px "Source Serif 4", serif`;
   ctx.textAlign = 'center';
   ctx.fillStyle = dn.isCrit
     ? `rgba(255, 210, 80, ${alpha})`
     : `rgba(255, 248, 230, ${alpha})`;
-  ctx.strokeStyle = `rgba(40, 20, 10, ${alpha * 0.8})`;
+  ctx.strokeStyle = `rgba(40, 20, 10, ${alpha * 0.85})`;
   ctx.lineWidth = 3;
   ctx.strokeText(dn.text, p.x, p.y);
   ctx.fillText(dn.text, p.x, p.y);
   ctx.restore();
+}
+
+function drawAllFloatingText(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimState): void {
+  const list: { x: number; y: number; dn: NonNullable<SimState['hero']['damageNumber']> }[] = [];
+  if (state.hero.damageNumber) list.push({ x: state.hero.x, y: state.hero.y, dn: state.hero.damageNumber });
+  if (state.boss.damageNumber) list.push({ x: state.boss.x, y: state.boss.y, dn: state.boss.damageNumber });
+  for (const imp of state.imps) {
+    if (imp.damageNumber) list.push({ x: imp.x, y: imp.y, dn: imp.damageNumber });
+  }
+  for (const c of state.companions) {
+    if (c.damageNumber) list.push({ x: c.x, y: c.y, dn: c.damageNumber });
+  }
+  list.sort((a, b) => a.y - b.y);
+  for (const item of list) drawEntityDamage(ctx, m, item.x, item.y, item.dn);
 }
 
 function drawHero(
@@ -123,10 +144,10 @@ function drawHero(
   const h = state.hero;
   drawOvalShadow(ctx, m, h.x, h.y, 16);
   const p = worldToScreen(h.x, h.y - 18, m);
-  const swing = h.swingActive ? h.swingFrame / 22 : 0;
+  const hurtBlink = h.iFrames > 0 || h.hitReactionTimer > 0;
   ctx.save();
+  if (hurtBlink && Math.floor(t * 28) % 2 === 0) ctx.globalAlpha = 0.38;
   ctx.translate(p.x, p.y);
-  if (h.facing === 'left') ctx.scale(-1, 1);
   const bodyW = s(m, 20);
   const bodyH = s(m, 28);
   ctx.fillStyle = '#3d6bb5';
@@ -135,14 +156,6 @@ function drawHero(
   ctx.beginPath();
   ctx.arc(0, -bodyH / 2 - s(m, 8), s(m, 9), 0, Math.PI * 2);
   ctx.fill();
-  if (h.swingActive) {
-    ctx.strokeStyle = '#d0d8e8';
-    ctx.lineWidth = s(m, 4);
-    ctx.beginPath();
-    ctx.moveTo(bodyW / 2, -4);
-    ctx.lineTo(bodyW / 2 + s(m, 22 + swing * 12), -s(m, 8 + swing * 10));
-    ctx.stroke();
-  }
   if (h.shieldActive > 0) {
     ctx.strokeStyle = 'rgba(120, 200, 255, 0.75)';
     ctx.lineWidth = 3;
@@ -156,14 +169,18 @@ function drawHero(
     ctx.strokeRect(-bodyW / 2 - 3, -bodyH / 2 - 3, bodyW + 6, bodyH + 6);
   }
   ctx.restore();
-  drawEntityDamage(ctx, m, h.x, h.y, h.damageNumber);
+  if (h.swingActive) {
+    drawCrescentSlash(ctx, m, h.facing, h.x, h.y, h.swingFrame);
+  }
 }
 
-function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState['imps'][0]): void {
+function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState['imps'][0], t: number): void {
   if (!imp.alive) return;
   drawOvalShadow(ctx, m, imp.x, imp.y, 11);
   const p = worldToScreen(imp.x, imp.y - 12, m);
   const hop = Math.sin(imp.hopPhase) * s(m, 3);
+  ctx.save();
+  if (imp.hitFlash > 0) ctx.globalAlpha = 0.35 + 0.65 * Math.abs(Math.sin(t * 40));
   ctx.fillStyle = '#7a4a9a';
   ctx.beginPath();
   ctx.ellipse(p.x, p.y + hop, s(m, 11), s(m, 14), 0, 0, Math.PI * 2);
@@ -172,7 +189,7 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
   ctx.beginPath();
   ctx.arc(p.x, p.y + hop - s(m, 12), s(m, 7), 0, Math.PI * 2);
   ctx.fill();
-  drawEntityDamage(ctx, m, imp.x, imp.y, imp.damageNumber);
+  ctx.restore();
 }
 
 function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimState, t: number): void {
@@ -181,10 +198,13 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   drawOvalShadow(ctx, m, b.x, b.y, 28);
   const p = worldToScreen(b.x, b.y - 38, m);
   const pulse = b.state === 'windup' ? 0.08 * Math.sin(t * 14) : 0;
+  ctx.save();
+  if (b.hitFlash > 0) ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(t * 36));
   ctx.fillStyle = '#5a5a62';
   ctx.fillRect(p.x - s(m, 34 + pulse * 20), p.y, s(m, 68), s(m, 52));
   ctx.fillStyle = '#7a3530';
   ctx.fillRect(p.x - s(m, 12), p.y - s(m, 28), s(m, 24), s(m, 22));
+  ctx.restore();
   if (b.state === 'windup') {
     const ringP = worldToScreen(b.x, b.y + 20, m);
     const rad = s(m, MAGMA_SLAM_RADIUS * (0.35 + b.ringProgress * 0.65));
@@ -194,13 +214,14 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
     ctx.ellipse(ringP.x, ringP.y, rad, rad * 0.55, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.fillStyle = `rgba(255, 60, 20, ${0.08 + b.ringProgress * 0.15})`;
+    ctx.beginPath();
+    ctx.ellipse(ringP.x, ringP.y, rad, rad * 0.55, 0, 0, Math.PI * 2);
     ctx.fill();
   }
   if (b.vulnerable) {
     ctx.strokeStyle = 'rgba(255, 220, 100, 0.7)';
     ctx.strokeRect(p.x - s(m, 36), p.y - s(m, 32), s(m, 72), s(m, 58));
   }
-  drawEntityDamage(ctx, m, b.x, b.y, b.damageNumber);
 }
 
 function drawCompanion(ctx: CanvasRenderingContext2D, m: RenderMetrics, c: SimState['companions'][0]): void {
@@ -308,12 +329,21 @@ function drawBtn(ctx: CanvasRenderingContext2D, rect: { x: number; y: number; w:
   ctx.strokeStyle = 'rgba(200, 170, 120, 0.45)';
   ctx.stroke();
   ctx.fillStyle = '#f0e4d0';
-  ctx.font = '600 11px "Cinzel", serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const fs = label.length > 6 ? 9 : 11;
   ctx.font = `600 ${fs}px "Cinzel", serif`;
   ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
+}
+
+function drawSubtitle(ctx: CanvasRenderingContext2D, w: number, y: number, text: string): void {
+  ctx.font = '600 15px "Source Serif 4", serif';
+  ctx.textAlign = 'center';
+  ctx.strokeStyle = 'rgba(8, 4, 2, 0.92)';
+  ctx.lineWidth = 4;
+  ctx.strokeText(text, w / 2, y);
+  ctx.fillStyle = '#f8efe0';
+  ctx.fillText(text, w / 2, y);
 }
 
 function drawOverlay(
@@ -325,18 +355,14 @@ function drawOverlay(
   btnLabel: string,
 ): void {
   const { w, h } = layout.canvas;
-  ctx.fillStyle = 'rgba(8, 6, 4, 0.72)';
+  ctx.fillStyle = 'rgba(8, 6, 4, 0.76)';
   ctx.fillRect(0, 0, w, h);
   ctx.fillStyle = '#f4e8d4';
   ctx.font = '700 28px "Cinzel", serif';
   ctx.textAlign = 'center';
-  ctx.fillText(title, w / 2, h * 0.32);
-  ctx.font = '400 15px "Source Serif 4", serif';
-  ctx.fillStyle = '#c8b8a0';
-  ctx.fillText(subtitle, w / 2, h * 0.4);
-  if (btn) {
-    drawBtn(ctx, btn, btnLabel);
-  }
+  ctx.fillText(title, w / 2, h * 0.3);
+  drawSubtitle(ctx, w, h * 0.39, subtitle);
+  if (btn) drawBtn(ctx, btn, btnLabel);
 }
 
 export function renderFrame(
@@ -365,7 +391,7 @@ export function renderFrame(
   }
 
   for (const c of state.companions) drawCompanion(ctx, m, c);
-  for (const imp of state.imps) drawImp(ctx, m, imp);
+  for (const imp of state.imps) drawImp(ctx, m, imp, t);
   drawBoss(ctx, m, state, t);
   drawHero(ctx, m, state, t);
 
@@ -375,6 +401,8 @@ export function renderFrame(
     ctx.fillRect(pt.x, pt.y, p.size, p.size);
   }
 
+  drawAllFloatingText(ctx, m, state);
+
   ctx.restore();
   drawHud(ctx, state, layout, t);
 
@@ -383,7 +411,7 @@ export function renderFrame(
       ctx,
       layout,
       'Read the Wind-Up',
-      'Play or press Enter / Space',
+      'Play — or Enter / Space · Attack: Space / J / Z · Pause: P / Esc',
       layout.splashPlay,
       'Play',
     );

@@ -42,6 +42,11 @@ function main(): void {
   inputMgr.attach(canvas);
 
   let state: SimState = createInitialState();
+  inputMgr.setGameStateAccessors(
+    () => state.paused,
+    () => state.phase,
+    () => ({ hero: state.hero, boss: state.boss }),
+  );
   let accum = 0;
   let last = performance.now();
   let layout = computeHudLayout(window.innerWidth, window.innerHeight, state.paused);
@@ -77,7 +82,7 @@ function main(): void {
     accum += dt;
     inputMgr.setHeroArenaRef({ x: state.hero.x, y: state.hero.y });
     while (accum >= FIXED_DT) {
-      const frame = inputMgr.consumeFrame(state.paused);
+      const frame = inputMgr.consumeFrame();
       layout = frame.layout;
       const sim = frame.sim;
       const prevSwing = state.hero.swingActive;

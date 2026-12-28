@@ -78,7 +78,7 @@ export function computeHudLayout(
   const dockH = Math.max(48, Math.min(68, height * (isPortrait ? 0.085 : 0.1)));
   const dockY = height - dockH - pad;
   const pauseW = Math.max(72, Math.min(110, width * 0.18));
-  const muteSize = Math.max(40, isPortrait ? 40 : 44);
+  const muteSize = Math.max(44, isPortrait ? 44 : 48);
   const row1H = Math.max(40, isPortrait ? 42 : 44);
 
   let heroHp: Rect;

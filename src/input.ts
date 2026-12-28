@@ -1,4 +1,4 @@
-import { ARENA, type Vec2 } from './types.ts';
+import type { Boss, GamePhase, Hero } from './types.ts';
 import {
   computeHudLayout,
   hitTest,
@@ -7,11 +7,11 @@ import {
 } from './ui.ts';
 import { createDoubleTapDetector, quantizePointerDirection } from './combat.ts';
 import { emptyInput, type SimInput } from './sim.ts';
+import { computeArenaViewport, screenToWorld } from './viewport.ts';
 
 export interface InputFrame {
   sim: SimInput;
   layout: HudLayout;
-  pointerSteer: Vec2 | null;
 }
 
 export class InputManager {
@@ -21,9 +21,18 @@ export class InputManager {
   private edges = new Set<string>();
   private canvas: HTMLCanvasElement | null = null;
   private pointerActive = false;
-  private pointerArena: Vec2 | null = null;
-  private heroArenaRef: Vec2 = { x: ARENA.w / 2, y: ARENA.groundY - 36 };
+  private pointerArena: { x: number; y: number } | null = null;
+  private heroArenaRef = { x: 480, y: 364 };
   private doubleTap = createDoubleTapDetector();
+  private getPaused = (): boolean => false;
+  private getPhase = (): GamePhase => 'splash';
+  private getViewportEntities = (): {
+    hero: Pick<Hero, 'x' | 'y'>;
+    boss: Pick<Boss, 'x' | 'y'>;
+  } => ({
+    hero: { x: 480, y: 364 },
+    boss: { x: 480, y: 280 },
+  });
   uiHitQueue: string[] = [];
 
   attach(canvas: HTMLCanvasElement): void {
@@ -52,15 +61,32 @@ export class InputManager {
     this.height = h;
   }
 
-  setHeroArenaRef(pos: Vec2): void {
+  setHeroArenaRef(pos: { x: number; y: number }): void {
     this.heroArenaRef = pos;
+  }
+
+  setGameStateAccessors(
+    getPaused: () => boolean,
+    getPhase: () => GamePhase,
+    getViewportEntities: () => {
+      hero: Pick<Hero, 'x' | 'y'>;
+      boss: Pick<Boss, 'x' | 'y'>;
+    },
+  ): void {
+    this.getPaused = getPaused;
+    this.getPhase = getPhase;
+    this.getViewportEntities = getViewportEntities;
+  }
+
+  private arenaViewport(layout: HudLayout) {
+    return computeArenaViewport(layout, this.getViewportEntities());
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
     const k = e.key.toLowerCase();
     if (!this.keys.has(k)) this.edges.add(k);
     this.keys.add(k);
-    if ([' ', 'p', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+    if ([' ', 'p', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'escape'].includes(k)) {
       e.preventDefault();
     }
   };
@@ -69,7 +95,7 @@ export class InputManager {
     this.keys.delete(e.key.toLowerCase());
   };
 
-  private toCanvas(clientX: number, clientY: number): Vec2 {
+  private toCanvas(clientX: number, clientY: number): { x: number; y: number } {
     const canvas = this.canvas!;
     const rect = canvas.getBoundingClientRect();
     return {
@@ -78,23 +104,21 @@ export class InputManager {
     };
   }
 
-  private arenaFromScreen(p: Vec2, layout: HudLayout): Vec2 | null {
-    const a = layout.arena;
-    if (p.x < a.x || p.y < a.y || p.x > a.x + a.w || p.y > a.y + a.h) return null;
-    const nx = ((p.x - a.x) / a.w) * ARENA.w;
-    const ny = ARENA.pad + ((p.y - a.y) / a.h) * (ARENA.groundY - ARENA.pad);
-    return { x: nx, y: ny };
+  private layoutForPointer(): HudLayout {
+    const paused = this.getPaused();
+    return computeHudLayout(this.width, this.height, paused);
   }
 
   private onPointerDown = (e: PointerEvent): void => {
     const p = this.toCanvas(e.clientX, e.clientY);
-    const layout = computeHudLayout(this.width, this.height);
-    const hit = hitTest(layout, p.x, p.y, false);
+    const layout = this.layoutForPointer();
+    const paused = this.getPaused();
+    const hit = hitTest(layout, p.x, p.y, paused);
     if (hit) {
-      this.handleUiHit(hit);
+      this.uiHitQueue.push(hit);
       return;
     }
-    const arena = this.arenaFromScreen(p, layout);
+    const arena = screenToWorld(p.x, p.y, this.arenaViewport(layout));
     if (arena) {
       this.pointerActive = true;
       this.pointerArena = arena;
@@ -108,8 +132,8 @@ export class InputManager {
   private onPointerMove = (e: PointerEvent): void => {
     if (!this.pointerActive) return;
     const p = this.toCanvas(e.clientX, e.clientY);
-    const layout = computeHudLayout(this.width, this.height);
-    this.pointerArena = this.arenaFromScreen(p, layout);
+    const layout = this.layoutForPointer();
+    this.pointerArena = screenToWorld(p.x, p.y, this.arenaViewport(layout));
   };
 
   private onPointerUp = (e: PointerEvent): void => {
@@ -126,17 +150,15 @@ export class InputManager {
 
   private onDoubleClick = (e: MouseEvent): void => {
     const p = this.toCanvas(e.clientX, e.clientY);
-    const layout = computeHudLayout(this.width, this.height);
-    if (hitTest(layout, p.x, p.y, false)) return;
-    const arena = this.arenaFromScreen(p, layout);
-    if (arena) this.uiHitQueue.push('__attack__');
+    const layout = this.layoutForPointer();
+    const paused = this.getPaused();
+    if (hitTest(layout, p.x, p.y, paused)) return;
+    if (screenToWorld(p.x, p.y, this.arenaViewport(layout))) this.uiHitQueue.push('__attack__');
   };
 
-  private handleUiHit(hit: string): void {
-    this.uiHitQueue.push(hit);
-  }
-
-  consumeFrame(paused: boolean): InputFrame {
+  consumeFrame(): InputFrame {
+    const paused = this.getPaused();
+    const phase = this.getPhase();
     const layout = computeHudLayout(this.width, this.height, paused);
     const sim = emptyInput();
     const uiHits = this.uiHitQueue.splice(0);
@@ -156,9 +178,13 @@ export class InputManager {
 
     const edge = (k: string) => this.edges.has(k);
     if (edge('r')) sim.restart = true;
-    if (edge(' ') || edge('p')) sim.togglePause = true;
+    if (edge('p') || edge('escape')) sim.togglePause = true;
     if (edge('enter')) sim.startPlay = true;
     if (edge('j') || edge('z') || edge('enter')) sim.attack = true;
+    if (edge(' ')) {
+      if (phase === 'splash' || phase === 'intro') sim.startPlay = true;
+      else if (phase === 'playing') sim.attack = true;
+    }
     if (paused) {
       if (edge('1')) sim.interrupt = true;
       if (edge('2')) sim.shield = true;
@@ -187,7 +213,7 @@ export class InputManager {
       };
     }
 
-    return { sim, layout, pointerSteer: this.pointerArena };
+    return { sim, layout };
   }
 }
 
