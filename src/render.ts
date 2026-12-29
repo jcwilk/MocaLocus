@@ -656,8 +656,6 @@ function drawHud(
   touchStickVisual: { dx: number; dy: number } | null,
 ): void {
   const { w: cw } = layout.canvas;
-  ctx.fillStyle = 'rgba(12, 8, 6, 0.55)';
-  ctx.fillRect(layout.dock.x, layout.dock.y, layout.dock.w, layout.dock.h);
 
   const hp = state.hero.hp / state.hero.maxHp;
   ctx.fillStyle = '#2a1810';
