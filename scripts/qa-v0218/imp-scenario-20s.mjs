@@ -56,15 +56,19 @@ try {
           c.holdAnchorY = p[1];
         });
       }
+      const pin = sc.imps[0];
       s.imps.forEach((imp, i) => {
-        const p = sc.imps[i] || sc.imps[0];
+        if (i > 0) {
+          imp.alive = false;
+          imp.hp = 0;
+          return;
+        }
         imp.alive = true;
         imp.hp = imp.maxHp;
-        imp.x = p[0];
-        imp.y = p[1];
+        imp.x = pin[0];
+        imp.y = pin[1];
         imp.aiPhase = 'approach';
         imp.approachStuckFrames = 0;
-        imp.reversals = 0;
       });
       window.__C0 = s.imps.map((i) => i.aiPhase);
       window.__CC = s.imps.map(() => 0);
