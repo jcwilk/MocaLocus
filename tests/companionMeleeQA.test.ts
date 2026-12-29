@@ -4,7 +4,7 @@ import {
   SPREAD_MIN_HERO_DIST,
   SPREAD_MIN_PEER_DIST,
 } from '../src/companions.ts';
-import { ARENA_INSET, companionStrikeHitsTarget } from '../src/companionMelee.ts';
+import { ARENA_INSET, companionStrikeHitsTarget, PARTY_SOFT_MIN_DIST } from '../src/companionMelee.ts';
 import {
   createInitialState,
   emptyInput,
@@ -105,10 +105,10 @@ function runMeleeQa(stance: CompanionStance, scenario: Scenario, seed: number) {
     }
 
     if (stance === 'spread') {
-      const live = s.companions.filter((c) => !c.ko && c.alive && !c.swingActive && c.meleePhase === 'wait');
+      const live = s.companions.filter((c) => !c.ko && c.alive);
       for (const c of live) {
         spacingChecks++;
-        if (Math.hypot(c.x - s.hero.x, c.y - s.hero.y) < SPREAD_MIN_HERO_DIST - 4) {
+        if (Math.hypot(c.x - s.hero.x, c.y - s.hero.y) < PARTY_SOFT_MIN_DIST - 4) {
           spacingViolations++;
         }
       }
@@ -116,7 +116,7 @@ function runMeleeQa(stance: CompanionStance, scenario: Scenario, seed: number) {
         for (let b = a + 1; b < live.length; b++) {
           spacingChecks++;
           const d = Math.hypot(live[a]!.x - live[b]!.x, live[a]!.y - live[b]!.y);
-          if (d < SPREAD_MIN_PEER_DIST - 4) spacingViolations++;
+          if (d < PARTY_SOFT_MIN_DIST - 4) spacingViolations++;
         }
       }
     }
@@ -143,7 +143,7 @@ describe('companion melee QA (stepSimulation, real spawn)', () => {
             const row = perComp.get(c.id)!;
             totalSwings += row.swings;
             totalHits += row.damagingHits;
-            const minHits = scenario === 'near' ? (stance === 'spread' ? 1 : 2) : 1;
+            const minHits = scenario === 'near' ? 3 : 1;
             if (row.swings > 0) {
               expect(row.damagingHits).toBeGreaterThanOrEqual(minHits);
               expect(row.damagingHits / row.swings).toBeGreaterThanOrEqual(0.8);
@@ -179,6 +179,6 @@ describe('companion melee QA (stepSimulation, real spawn)', () => {
       for (const row of agg.perComp.values()) aggD += row.damage;
       for (const row of spr.perComp.values()) sprD += row.damage;
     }
-    expect(sprD).toBeGreaterThanOrEqual(aggD * 0.2);
+    expect(sprD).toBeGreaterThanOrEqual(aggD * 0.6);
   });
 });

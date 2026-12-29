@@ -49,6 +49,29 @@ export function cameraViewDimensions(zoom: number): { viewW: number; viewH: numb
   return { viewW: ARENA.w / zoom, viewH: ARENA.h / zoom };
 }
 
+/** World units actually visible inside the arena rect (cover mode crops the logical view). */
+export function visibleWorldView(layout: HudLayout): {
+  viewW: number;
+  viewH: number;
+  viewWFull: number;
+  viewHFull: number;
+} {
+  const zoom = arenaZoomForLayout(layout);
+  const viewWFull = ARENA.w / zoom;
+  const viewHFull = ARENA.h / zoom;
+  const a = layout.arena;
+  const fit = arenaViewportFitMode(layout);
+  const scale =
+    fit === 'cover'
+      ? Math.max(a.w / viewWFull, a.h / viewHFull)
+      : Math.min(a.w / viewWFull, a.h / viewHFull);
+  const drawW = viewWFull * scale;
+  const drawH = viewHFull * scale;
+  const viewW = Math.min(a.w, drawW) / scale;
+  const viewH = Math.min(a.h, drawH) / scale;
+  return { viewW, viewH, viewWFull, viewHFull };
+}
+
 export function clampViewOrigin(
   viewLeft: number,
   viewTop: number,
@@ -70,13 +93,13 @@ export function stepArenaCamera(
   layout: HudLayout,
   dt: number,
 ): ArenaCamera {
-  const zoom = arenaZoomForLayout(layout);
-  const { viewW, viewH } = cameraViewDimensions(zoom);
+  const { viewW, viewH } = visibleWorldView(layout);
   const alpha = 1 - Math.exp(-CAMERA_FOLLOW_LAMBDA * dt);
-  const desiredCx = cam.cx + (targetX - cam.cx) * alpha;
-  const desiredCy = cam.cy + (targetY - cam.cy) * alpha;
-  let viewLeft = desiredCx - viewW / 2;
-  let viewTop = desiredCy - viewH / 2;
+  let cx = cam.cx + (targetX - cam.cx) * alpha;
+  let cy = cam.cy + (targetY - cam.cy) * alpha;
+
+  let viewLeft = cx - viewW / 2;
+  let viewTop = cy - viewH / 2;
   ({ viewLeft, viewTop } = clampViewOrigin(viewLeft, viewTop, viewW, viewH));
   ({ viewLeft, viewTop } = viewOriginKeepingHeroInView(
     targetX,
@@ -86,10 +109,10 @@ export function stepArenaCamera(
     viewW,
     viewH,
   ));
-  return {
-    cx: viewLeft + viewW / 2,
-    cy: viewTop + viewH / 2,
-  };
+  cx = viewLeft + viewW / 2;
+  cy = viewTop + viewH / 2;
+
+  return { cx, cy };
 }
 
 export function viewOriginKeepingHeroInView(
@@ -124,28 +147,45 @@ export function computeArenaViewport(
 ): ArenaViewport {
   const a = layout.arena;
   const zoom = arenaZoomForLayout(layout);
-  const viewW = ARENA.w / zoom;
-  const viewH = ARENA.h / zoom;
+  const viewWFull = ARENA.w / zoom;
+  const viewHFull = ARENA.h / zoom;
+  const { viewW, viewH } = visibleWorldView(layout);
   const fit = arenaViewportFitMode(layout);
-  const scale =
+  const scaleFull =
     fit === 'cover'
-      ? Math.max(a.w / viewW, a.h / viewH)
-      : Math.min(a.w / viewW, a.h / viewH);
-  const drawW = viewW * scale;
-  const drawH = viewH * scale;
-  const drawX = a.x + (a.w - drawW) / 2;
-  const drawY = a.y + (a.h - drawH) / 2;
+      ? Math.max(a.w / viewWFull, a.h / viewHFull)
+      : Math.min(a.w / viewWFull, a.h / viewHFull);
+  const drawWFull = viewWFull * scaleFull;
+  const drawHFull = viewHFull * scaleFull;
 
   let viewLeft = camera.cx - viewW / 2;
   let viewTop = camera.cy - viewH / 2;
   ({ viewLeft, viewTop } = clampViewOrigin(viewLeft, viewTop, viewW, viewH));
 
+  if (fit === 'cover') {
+    const scale = a.w / viewW;
+    return {
+      drawX: a.x,
+      drawY: a.y,
+      drawW: a.w,
+      drawH: a.h,
+      scale,
+      viewLeft,
+      viewTop,
+      viewW,
+      viewH,
+      zoom,
+    };
+  }
+
+  const drawX = a.x + (a.w - drawWFull) / 2;
+  const drawY = a.y + (a.h - drawHFull) / 2;
   return {
     drawX,
     drawY,
-    drawW,
-    drawH,
-    scale,
+    drawW: drawWFull,
+    drawH: drawHFull,
+    scale: scaleFull,
     viewLeft,
     viewTop,
     viewW,
@@ -184,15 +224,43 @@ export function screenToWorld(
   };
 }
 
+export interface ArenaScreenRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export function heroVisibleInViewport(
   hero: Pick<Hero, 'x' | 'y' | 'bodyR'>,
   vp: ArenaViewport,
+  arenaOnScreen?: ArenaScreenRect,
+  layout?: HudLayout,
 ): boolean {
-  const pad = Math.max(hero.bodyR ?? 0, HERO_VIEW_MARGIN);
+  const bodyPad = hero.bodyR ?? 12;
+  const padWorld = Math.max(bodyPad, Math.min(HERO_VIEW_MARGIN, bodyPad + 8));
+  if (layout) {
+    return (
+      hero.x - padWorld >= vp.viewLeft &&
+      hero.x + padWorld <= vp.viewLeft + vp.viewW &&
+      hero.y - padWorld >= vp.viewTop &&
+      hero.y + padWorld <= vp.viewTop + vp.viewH
+    );
+  }
+  const screenPad = padWorld * vp.scale;
+  const s = worldToScreen(hero.x, hero.y, vp);
+  const ax = arenaOnScreen?.x ?? vp.drawX;
+  const ay = arenaOnScreen?.y ?? vp.drawY;
+  const aw = arenaOnScreen?.w ?? vp.drawW;
+  const ah = arenaOnScreen?.h ?? vp.drawH;
+  const clipLeft = Math.max(ax, vp.drawX);
+  const clipTop = Math.max(ay, vp.drawY);
+  const clipRight = Math.min(ax + aw, vp.drawX + vp.drawW);
+  const clipBottom = Math.min(ay + ah, vp.drawY + vp.drawH);
   return (
-    hero.x >= vp.viewLeft + pad &&
-    hero.x <= vp.viewLeft + vp.viewW - pad &&
-    hero.y >= vp.viewTop + pad &&
-    hero.y <= vp.viewTop + vp.viewH - pad
+    s.x - screenPad >= clipLeft &&
+    s.x + screenPad <= clipRight &&
+    s.y - screenPad >= clipTop &&
+    s.y + screenPad <= clipBottom
   );
 }

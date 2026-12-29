@@ -115,6 +115,8 @@ export interface Companion extends EntityBase {
   reachWaitTime: number;
   recoverTime: number;
   approachSide: number;
+  /** Reserved spread slot (0..2) around current target; -1 = unassigned. */
+  spreadSlot: number;
 }
 
 export interface Imp extends EntityBase {
@@ -194,7 +196,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.13-som-motion-fixes';
+export const VERSION = 'v0.2.14-spread-slots-camera';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PARTY_SOFT_MIN_DIST } from '../src/companionMelee.ts';
 import {
   companionOverlapsBossBody,
   SPREAD_MIN_HERO_DIST,
@@ -60,19 +61,15 @@ describe('spread companions vs boss body', () => {
       stepSimulation(s, 1 / 60, emptyInput());
       if (i % 12 !== 0) continue;
       const live = s.companions.filter((c) => !c.ko && c.alive);
-      const spaced = (c: (typeof live)[0]) =>
-        !c.swingActive && c.meleePhase === 'wait' && c.recoverTime <= 0;
       for (const c of live) {
-        if (!spaced(c)) continue;
         spacingChecks++;
-        if (Math.hypot(c.x - s.hero.x, c.y - s.hero.y) < SPREAD_MIN_HERO_DIST - 6) violations++;
+        if (Math.hypot(c.x - s.hero.x, c.y - s.hero.y) < PARTY_SOFT_MIN_DIST - 3) violations++;
       }
       for (let a = 0; a < live.length; a++) {
         for (let b = a + 1; b < live.length; b++) {
-          if (!spaced(live[a]!) || !spaced(live[b]!)) continue;
           spacingChecks++;
           const d = Math.hypot(live[a]!.x - live[b]!.x, live[a]!.y - live[b]!.y);
-          if (d < SPREAD_MIN_PEER_DIST - 6) violations++;
+          if (d < PARTY_SOFT_MIN_DIST - 3) violations++;
         }
       }
     }

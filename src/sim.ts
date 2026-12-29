@@ -12,6 +12,7 @@ import {
   clampCompanionFeet,
   companionStrikeHitsTarget,
   onCompanionSwingEnded,
+  enforcePartySoftSeparation,
   planCompanionMelee,
 } from './companionMelee.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
@@ -131,6 +132,7 @@ function companionDefaults(
     | 'reachWaitTime'
     | 'recoverTime'
     | 'approachSide'
+    | 'spreadSlot'
   >,
 ): Companion {
   return {
@@ -151,6 +153,7 @@ function companionDefaults(
     reachWaitTime: 0,
     recoverTime: 0,
     approachSide: partial.role === 'front' ? 0 : partial.role === 'flank' ? 2 : 4,
+    spreadSlot: -1,
   };
 }
 
@@ -1105,6 +1108,10 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     }
     comp.actionBusy = isCompanionActionBusy(comp);
     if (comp.hp <= 0) koCompanion(comp);
+  }
+  enforcePartySoftSeparation(state);
+  for (const comp of state.companions) {
+    if (!comp.ko && comp.alive) pushCompanionOutOfBossBody(state, comp);
   }
 
   for (const imp of state.imps) {
