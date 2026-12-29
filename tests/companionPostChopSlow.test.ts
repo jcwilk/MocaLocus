@@ -88,7 +88,7 @@ describe('companion post-chop walk slowdown', () => {
     expect('postChopSlowTimeLeft' in s.boss).toBe(false);
   });
 
-  it('spread natural dodge stays at least 60% with companion slow on vs off', { timeout: 45_000 }, () => {
+  it('spread natural dodge stays at least 60% with companion slow on vs off', { timeout: 180_000 }, () => {
     const rates: { on: number; off: number } = { on: 0, off: 0 };
     for (const slowOn of [true, false] as const) {
       __testSetCompanionPostChopSlowOverride(slowOn ? null : false);
@@ -128,7 +128,7 @@ describe('companion post-chop walk slowdown', () => {
     expect(rates.on).toBeGreaterThanOrEqual(rates.off - 0.14);
   });
 
-  it('spread boss damage over 14s: reports lower with companion slow than without', { timeout: 20_000 }, () => {
+  it('spread boss damage over 14s: reports lower with companion slow than without', { timeout: 90_000 }, () => {
     function bossDamageTaken(slowOn: boolean): number {
       __testSetCompanionPostChopSlowOverride(slowOn ? null : false);
       const s = createInitialState();

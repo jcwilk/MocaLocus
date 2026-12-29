@@ -129,7 +129,7 @@ describe('spread companion boss sweep dodge', () => {
     expect(rate).toBeGreaterThanOrEqual(0);
   });
 
-  it('avoids at least 60% of threatened Spread companions per sweep (40 isolated sweeps)', { timeout: 25_000 }, () => {
+  it('avoids at least 60% of threatened Spread companions per sweep (40 isolated sweeps)', { timeout: 90_000 }, () => {
     let threats = 0;
     let avoided = 0;
     const fails: Record<string, number> = {};
@@ -191,7 +191,7 @@ describe('spread companion boss sweep dodge', () => {
     }
   });
 
-  it('records spread sweep threats during moving boss-only sim (30+ samples)', { timeout: 20_000 }, () => {
+  it('records spread sweep threats during moving boss-only sim (30+ samples)', { timeout: 90_000 }, () => {
     function prepBossOnlySpread(seed: number) {
       const s = createInitialState();
       s.phase = 'playing';

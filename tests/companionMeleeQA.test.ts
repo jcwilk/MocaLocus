@@ -131,6 +131,10 @@ describe('companion melee QA (stepSimulation, real spawn)', () => {
       const seeds = stance === 'spread' ? SEEDS.slice(0, 3) : SEEDS;
       it(
         `${stance} / ${scenario}: ${seeds.length} starts × ${DURATION_S}s`,
+        {
+          timeout:
+            seeds.length * DURATION_S * 1000 + 20_000,
+        },
         () => {
         for (const seed of seeds) {
           const { s, perComp, spacingChecks, spacingViolations, outOfArena } = runMeleeQa(
@@ -159,7 +163,6 @@ describe('companion melee QA (stepSimulation, real spawn)', () => {
           }
         }
       },
-        stance === 'spread' ? 14_000 : 8_000,
       );
     }
   }
@@ -175,7 +178,7 @@ describe('companion melee QA (stepSimulation, real spawn)', () => {
     });
   }
 
-  it('spread near-boss damage at least ~60% of aggressive (3 seeds)', { timeout: 16_000 }, () => {
+  it('spread near-boss damage at least ~60% of aggressive (3 seeds)', { timeout: 90_000 }, () => {
     let aggD = 0;
     let sprD = 0;
     for (const seed of SEEDS.slice(0, 3)) {

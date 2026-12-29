@@ -1,6 +1,7 @@
 import {
   COMPANION_STRIKE,
-  companionOverlapsBossBody,
+  companionFeetInsideBossDrawnBody,
+  nudgeMeleeStandOutsideBossOutline,
   enemyById,
   isInBossDanger,
   type EnemyRef,
@@ -201,15 +202,20 @@ function standAtSlotAngle(
   );
 
   for (let ring = minRing; ring <= maxRing; ring += 3) {
-    const px = target.x + Math.cos(angle) * ring;
-    const py = target.y + Math.sin(angle) * ring;
+    let px = target.x + Math.cos(angle) * ring;
+    let py = target.y + Math.sin(angle) * ring;
+    if (kind === 'boss' && state.boss.alive) {
+      const adj = nudgeMeleeStandOutsideBossOutline(px, py, comp, state.boss);
+      px = adj.x;
+      py = adj.y;
+    }
     if (!inArena(px, py)) continue;
     if (pointBlockedByObstacle(state.obstacles, px, py, comp.bodyR)) continue;
     const face = facingFromAxes(target.x - px, target.y - py, comp.facing);
     if (!companionDrawnBladeHitsTarget(px, py, face, target, state)) continue;
     if (
       kind === 'boss' &&
-      companionOverlapsBossBody({ ...comp, x: px, y: py }, state.boss)
+      companionFeetInsideBossDrawnBody({ ...comp, x: px, y: py }, state.boss)
     ) {
       continue;
     }
@@ -357,15 +363,20 @@ export function findCompanionStandPoint(
   for (let k = 0; k < 8; k++) {
     const angle = comp.approachSide * (Math.PI / 4) + k * (Math.PI / 4);
     for (let ring = minRing; ring <= maxRing; ring += 3) {
-      const px = target.x + Math.cos(angle) * ring;
-      const py = target.y + Math.sin(angle) * ring;
+      let px = target.x + Math.cos(angle) * ring;
+      let py = target.y + Math.sin(angle) * ring;
+      if (kind === 'boss' && state.boss.alive) {
+        const adj = nudgeMeleeStandOutsideBossOutline(px, py, comp, state.boss);
+        px = adj.x;
+        py = adj.y;
+      }
       if (!inArena(px, py)) continue;
       if (pointBlockedByObstacle(state.obstacles, px, py, comp.bodyR)) continue;
       const face = facingFromAxes(target.x - px, target.y - py, comp.facing);
       if (!companionDrawnBladeHitsTarget(px, py, face, target, state)) continue;
       if (
         kind === 'boss' &&
-        companionOverlapsBossBody({ ...comp, x: px, y: py }, state.boss)
+        companionFeetInsideBossDrawnBody({ ...comp, x: px, y: py }, state.boss)
       ) {
         continue;
       }
@@ -513,12 +524,7 @@ function planAggressiveMeleeLoop(
   if (atStand && comp.attackCooldown <= 0) {
     if (
       !isInBossDanger(state.boss, comp.x, comp.y) &&
-      companionDrawnBladeHitsTarget(comp.x, comp.y, face, target, state) &&
-      !(
-        state.boss.alive &&
-        target.id === state.boss.id &&
-        companionOverlapsBossBody(comp, state.boss)
-      )
+      companionDrawnBladeHitsTarget(comp.x, comp.y, face, target, state)
     ) {
       comp.meleePhase = 'seek';
       comp.stuckTime = 0;

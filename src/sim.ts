@@ -1,6 +1,5 @@
 import {
   applyCompanionStrikeDamage,
-  companionOverlapsBossBody,
   easeCompanionsOutOfBossIfBossStationary,
   COMPANION_DAMAGE,
   COMPANION_STRIKE,
@@ -1225,8 +1224,6 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (comp.sweepDodgePhase === 'moving' && dodgeStep) {
       applySpreadSweepDodgeSlide(comp, step, state.obstacles, bodies, moveBounds);
     } else {
-      const prevCx = comp.x;
-      const prevCy = comp.y;
       const moved = trySlideMove(
         comp.x,
         comp.y,
@@ -1240,16 +1237,6 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       );
       comp.x = moved.x;
       comp.y = moved.y;
-      if (state.boss.alive) {
-        const wasClear = !companionOverlapsBossBody(
-          { ...comp, x: prevCx, y: prevCy },
-          state.boss,
-        );
-        if (wasClear && companionOverlapsBossBody(comp, state.boss)) {
-          comp.x = prevCx;
-          comp.y = prevCy;
-        }
-      }
     }
     clampCompanionFeet(comp);
     comp.animPhase += dt * 3;

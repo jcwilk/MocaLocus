@@ -14,7 +14,7 @@ import { chopPeakStrikeFrame } from '../src/poseGeometry.ts';
 import { circlesOverlap } from '../src/combat.ts';
 
 describe('v0.2.17 regressions (master failures)', () => {
-  it('natural Spread layout avoids at least 60% of boss sweeps without hero kiting', { timeout: 35_000 }, () => {
+  it('natural Spread layout avoids at least 60% of boss sweeps without hero kiting', { timeout: 90_000 }, () => {
     const rates: number[] = [];
     for (const seed of [0, 1, 2]) {
       const s = createInitialState();

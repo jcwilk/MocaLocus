@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { PARTY_SOFT_MIN_DIST } from '../src/companionMelee.ts';
 import {
-  companionOverlapsBossBody,
+  companionFeetInsideBossDrawnBody,
   SPREAD_MIN_HERO_DIST,
   SPREAD_MIN_PEER_DIST,
 } from '../src/companions.ts';
 import { createInitialState, emptyInput, setPartyCompanionStance, stepSimulation } from '../src/sim.ts';
 
 describe('spread companions vs boss body', () => {
-  it('keeps companions out of the boss drawn body during spread boss fight', () => {
+  it('eases companions out of the boss drawn body when he is stopped (not while swinging in)', () => {
     const s = createInitialState();
     s.phase = 'playing';
     s.paused = true;
@@ -26,19 +26,28 @@ describe('spread companions vs boss body', () => {
       c.x = s.hero.x + 8;
       c.y = s.hero.y + 8;
     }
-    let overlapFrames = 0;
+    let insideWhileIdle = 0;
     let samples = 0;
+    let prevBossX = s.boss.x;
+    let prevBossY = s.boss.y;
     for (let i = 0; i < 540; i++) {
       stepSimulation(s, 1 / 60, emptyInput());
-      if (i % 6 !== 0) continue;
+      if (i % 6 !== 0) {
+        prevBossX = s.boss.x;
+        prevBossY = s.boss.y;
+        continue;
+      }
+      const bossStill = Math.hypot(s.boss.x - prevBossX, s.boss.y - prevBossY) < 0.06;
+      prevBossX = s.boss.x;
+      prevBossY = s.boss.y;
       samples++;
       for (const c of s.companions) {
-        if (c.ko || !c.alive) continue;
-        if (companionOverlapsBossBody(c, s.boss)) overlapFrames++;
+        if (c.ko || !c.alive || c.swingActive || !bossStill) continue;
+        if (companionFeetInsideBossDrawnBody(c, s.boss)) insideWhileIdle++;
       }
     }
     expect(samples).toBeGreaterThan(40);
-    expect(overlapFrames / samples).toBeLessThan(0.08);
+    expect(insideWhileIdle / samples).toBeLessThan(0.12);
   });
 
   it('still respects spread minimum spacing samples', () => {

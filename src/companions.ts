@@ -167,6 +167,45 @@ export function companionOverlapsBossBody(comp: Companion, boss: Boss): boolean 
   return bossDrawnBodyRects(boss).some((r) => geomRectsOverlap(feet, r));
 }
 
+/** Feet circle inside drawn boss body (no companion padding). */
+export function companionFeetInsideBossDrawnBody(comp: Companion, boss: Boss): boolean {
+  if (!boss.alive) return false;
+  const r = comp.bodyR;
+  for (const rect of bossDrawnBodyRects(boss)) {
+    const nx = Math.max(rect.x, Math.min(comp.x, rect.x + rect.w));
+    const ny = Math.max(rect.y, Math.min(comp.y, rect.y + rect.h));
+    const dx = comp.x - nx;
+    const dy = comp.y - ny;
+    if (dx * dx + dy * dy < r * r) return true;
+  }
+  return false;
+}
+
+/** Push a melee stand point just outside the boss outline while staying on the same bearing. */
+export function nudgeMeleeStandOutsideBossOutline(
+  px: number,
+  py: number,
+  comp: Companion,
+  boss: Boss,
+): { x: number; y: number } {
+  if (!boss.alive) return { x: px, y: py };
+  const probe = { ...comp, x: px, y: py };
+  if (!companionFeetInsideBossDrawnBody(probe, boss)) return { x: px, y: py };
+  const cx = boss.x;
+  const cy = boss.y + 28;
+  let x = px;
+  let y = py;
+  for (let i = 0; i < 24; i++) {
+    const dx = x - cx;
+    const dy = y - cy;
+    const d = Math.hypot(dx, dy) || 1;
+    x += (dx / d) * 1.15;
+    y += (dy / d) * 1.15;
+    if (!companionFeetInsideBossDrawnBody({ ...comp, x, y }, boss)) return { x, y };
+  }
+  return { x: px, y: py };
+}
+
 const EASE_OUT_OF_BOSS_MAX = 1.5;
 
 /**
@@ -179,7 +218,15 @@ export function easeCompanionOutOfBossBodyWhenBossIdle(
   obstacles: Rect[],
   bounds: MoveBounds,
 ): void {
-  if (!boss.alive || comp.ko || !companionOverlapsBossBody(comp, boss)) return;
+  if (
+    !boss.alive ||
+    comp.ko ||
+    comp.stance === 'hold' ||
+    comp.swingActive ||
+    !companionFeetInsideBossDrawnBody(comp, boss)
+  ) {
+    return;
+  }
 
   let bestPushX = 0;
   let bestPushY = 0;
@@ -242,7 +289,7 @@ export function easeCompanionsOutOfBossIfBossStationary(
   const bossMoved = Math.hypot(boss.x - bossPrevX, boss.y - bossPrevY) > 0.06;
   if (bossMoved) return;
   for (const comp of state.companions) {
-    if (comp.ko || !comp.alive) continue;
+    if (comp.ko || !comp.alive || comp.stance === 'hold' || comp.swingActive) continue;
     easeCompanionOutOfBossBodyWhenBossIdle(comp, boss, state.obstacles, bounds);
   }
 }

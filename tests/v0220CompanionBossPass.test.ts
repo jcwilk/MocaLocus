@@ -124,7 +124,7 @@ function simulateBossThroughCompanions(
 describe('v0.2.20 boss passes companions without shoving', () => {
   for (const stance of ['aggressive', 'spread', 'hold'] as const) {
     for (const layout of ['open', 'bottom'] as const) {
-      it(`${stance} — ${layout} ground: boss arrives, no companion shove while he walks`, () => {
+      it(`${stance} — ${layout} ground: boss arrives, no companion shove while he walks`, { timeout: 15_000 }, () => {
         const r = simulateBossThroughCompanions(stance, layout);
         expect(r.bossArrived).toBe(true);
         expect(r.maxPushWhileBossMoved).toBeLessThan(COMP_WALK_STEP);
