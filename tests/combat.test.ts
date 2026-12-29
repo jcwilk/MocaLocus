@@ -4,6 +4,7 @@ import {
   bossInterruptWindowOpen,
   bossWindupDuration,
   chopMoveSpeedMultiplier,
+  CHOP_STRIKE_FRAME,
   DEED_STRIKES,
   DAMAGE_NUMBER_TOTAL,
   axisVelocity,
@@ -78,13 +79,13 @@ describe('body hurtboxes', () => {
     s.hero.facing = 'right';
     s.hero.recharge = s.hero.rechargeMax;
     const imp = s.imps[0]!;
-    imp.x = s.hero.x + 40;
+    imp.x = s.hero.x + 34;
     imp.y = s.hero.y;
     imp.damageNumber = null;
     const hp0 = imp.hp;
     s.hero.swingActive = true;
     s.hero.swingHitIds = new Set();
-    s.hero.swingFrame = DEED_STRIKES.windupEnd;
+    s.hero.swingFrame = CHOP_STRIKE_FRAME;
     stepSimulation(s, 1 / 60, emptyInput());
     expect(imp.hp).toBeLessThan(hp0);
   });
@@ -94,13 +95,13 @@ describe('body hurtboxes', () => {
     s.phase = 'playing';
     s.hero.facing = 'right';
     s.hero.recharge = s.hero.rechargeMax;
-    s.hero.x = s.boss.x - 48;
+    s.hero.x = s.boss.x - 40;
     s.hero.y = s.boss.y - 8;
     s.boss.damageNumber = null;
     const hp0 = s.boss.hp;
     s.hero.swingActive = true;
     s.hero.swingHitIds = new Set();
-    s.hero.swingFrame = DEED_STRIKES.windupEnd;
+    s.hero.swingFrame = CHOP_STRIKE_FRAME;
     stepSimulation(s, 1 / 60, emptyInput());
     expect(s.boss.hp).toBeLessThan(hp0);
   });
@@ -212,12 +213,12 @@ describe('uncharged interrupts & armor break simulation', () => {
     s.hero.facing = 'right';
     s.hero.recharge = recharge;
     s.hero.rechargeMax = COMBAT.heroRechargeFrames;
-    s.imps[0]!.x = s.hero.x + 28;
+    s.imps[0]!.x = s.hero.x + 32;
     s.imps[0]!.y = s.hero.y;
     s.imps[0]!.damageNumber = null;
     s.hero.swingActive = true;
     s.hero.swingHitIds = new Set();
-    s.hero.swingFrame = DEED_STRIKES.windupEnd;
+    s.hero.swingFrame = CHOP_STRIKE_FRAME;
     stepSimulation(s, 1 / 60, emptyInput());
   }
 
@@ -351,7 +352,7 @@ describe('hit reactions & damage numbers', () => {
     const s = createInitialState();
     s.phase = 'playing';
     const imp = s.imps[0]!;
-    imp.x = s.hero.x + 28;
+    imp.x = s.hero.x + 32;
     imp.y = s.hero.y;
     imp.damageNumber = null;
     s.hero.facing = 'right';
@@ -366,7 +367,7 @@ describe('hit reactions & damage numbers', () => {
     const hp0 = imp.hp;
     s.hero.swingActive = true;
     s.hero.swingHitIds = new Set();
-    s.hero.swingFrame = DEED_STRIKES.windupEnd;
+    s.hero.swingFrame = CHOP_STRIKE_FRAME;
     stepSimulation(s, 1 / 60, emptyInput());
     expect(s.hero.swingHitIds.has(imp.id)).toBe(true);
     expect(imp.hp).toBeLessThan(hp0);

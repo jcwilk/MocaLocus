@@ -38,6 +38,9 @@ export const DEED_STRIKES = {
   total: HERO_CHOP.totalFrames,
 } as const;
 
+/** Peak chop overlap frame (start of strike step 2). */
+export const CHOP_STRIKE_FRAME = POSE_STEP_FRAMES * 2;
+
 export const DAMAGE_NUMBER_BOUNCE_FRAMES = 62;
 export const DAMAGE_NUMBER_REST_FRAMES = 36;
 export const DAMAGE_NUMBER_TOTAL =
@@ -100,18 +103,45 @@ export function heroWeaponRect(
   return hitboxForFacing(feetX, feetY - 4, facing, reach, thickness);
 }
 
+function limbEndLocal(x: number, y: number, deg: number, len: number): { x: number; y: number } {
+  const r = (deg * Math.PI) / 180;
+  return { x: x + Math.cos(r) * len, y: y + Math.sin(r) * len };
+}
+
+/** Blade AABB aligned to drawn weapon arm + line (matches `drawHumanoidPose`). */
+export function heroBladeRectForPose(
+  feetX: number,
+  feetY: number,
+  pose: MinimalLimbPose,
+): Rect {
+  const torsoX = feetX + pose.torsoLeanX;
+  const torsoY = feetY - 14 + pose.torsoOy;
+  const bw = 12;
+  const bh = 16;
+  const shoulderY = -bh / 2 + 3;
+  const weaponShoulderX = bw / 2 - 1;
+  const hand = limbEndLocal(
+    torsoX + weaponShoulderX,
+    torsoY + shoulderY,
+    pose.armDeg,
+    7,
+  );
+  const tip = limbEndLocal(hand.x, hand.y, pose.weaponDeg, 14);
+  const thick = 9;
+  const minX = Math.min(hand.x, tip.x) - thick / 2;
+  const maxX = Math.max(hand.x, tip.x) + thick / 2;
+  const minY = Math.min(hand.y, tip.y) - thick / 2;
+  const maxY = Math.max(hand.y, tip.y) + thick / 2;
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+}
+
 export function heroWeaponRectForPose(
   feetX: number,
   feetY: number,
-  facing: Facing4,
+  _facing: Facing4,
   pose: MinimalLimbPose,
 ): Rect {
-  const cx = feetX + pose.torsoLeanX + pose.weaponOx;
-  const cy = feetY + pose.weaponOy;
-  if (pose.weaponReach > 0) {
-    return hitboxForFacing(cx, cy, facing, pose.weaponReach, pose.weaponThickness);
-  }
-  return { x: cx - 14, y: cy - 14, w: 28, h: 28 };
+  return heroBladeRectForPose(feetX, feetY, pose);
 }
 
 export function heroHurtboxForPose(
@@ -262,7 +292,7 @@ export function swingDamage(
   rechargeMax: number,
 ): number {
   if (isFullRechargeSwing(recharge, rechargeMax)) return strength;
-  return strength * COMBAT.unchargedJabDamageRatio;
+  return Math.max(1, Math.round(strength * COMBAT.unchargedJabDamageRatio));
 }
 
 export function swingHitChance(recharge: number, rechargeMax: number): number {

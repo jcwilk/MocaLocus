@@ -62,6 +62,8 @@ export interface EntityBase {
   hitReaction: HitReactionKind;
   hitReactionTimer: number;
   hitFlash: number;
+  /** DR-216/217: 2–4 frame white/red hit flash. */
+  hurtTintFrames: number;
   armorBreakTimer: number;
   armorBreakFlash: number;
 }
@@ -184,7 +186,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.7-som-motion-fixes';
+export const VERSION = 'v0.2.8-som-motion-fixes';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {

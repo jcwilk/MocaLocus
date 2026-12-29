@@ -1,4 +1,6 @@
+import { CHOP_STRIKE_FRAME } from './combat.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
+import { HURT_TINT_FRAMES } from './hitFeel.ts';
 import { setPartyCompanionStance, stepSimulation, emptyInput } from './sim.ts';
 import type { SimState } from './types.ts';
 
@@ -12,34 +14,32 @@ export function applyArtifactScene(state: SimState, id: string): void {
   state.screenShake = 0;
   for (const imp of state.imps) imp.alive = false;
 
-  const strikeFrame = 9;
-
   switch (id) {
     case 'chop-right':
       hero.facing = 'right';
       hero.swingActive = true;
-      hero.swingFrame = strikeFrame;
+      hero.swingFrame = CHOP_STRIKE_FRAME;
       hero.recharge = hero.rechargeMax;
       hero.state = 'idle';
       break;
     case 'chop-left':
       hero.facing = 'left';
       hero.swingActive = true;
-      hero.swingFrame = strikeFrame;
+      hero.swingFrame = CHOP_STRIKE_FRAME;
       hero.recharge = hero.rechargeMax;
       hero.state = 'idle';
       break;
     case 'chop-up':
       hero.facing = 'up';
       hero.swingActive = true;
-      hero.swingFrame = strikeFrame;
+      hero.swingFrame = CHOP_STRIKE_FRAME;
       hero.recharge = hero.rechargeMax;
       hero.state = 'idle';
       break;
     case 'chop-down':
       hero.facing = 'down';
       hero.swingActive = true;
-      hero.swingFrame = strikeFrame;
+      hero.swingFrame = CHOP_STRIKE_FRAME;
       hero.recharge = hero.rechargeMax;
       hero.state = 'idle';
       break;
@@ -76,6 +76,76 @@ export function applyArtifactScene(state: SimState, id: string): void {
       }
       state.paused = false;
       for (let i = 0; i < 420; i++) stepSimulation(state, 1 / 60, emptyInput());
+      break;
+    case 'spread-midfight': {
+      state.paused = true;
+      setPartyCompanionStance(state, 'spread');
+      state.paused = false;
+      state.boss.alive = true;
+      state.boss.x = hero.x + 95;
+      state.boss.y = hero.y;
+      state.boss.state = 'stagger';
+      state.boss.staggerTimer = 10;
+      for (const c of state.companions) {
+        c.x = hero.x + 5;
+        c.y = hero.y + 5;
+      }
+      for (let i = 0; i < 360; i++) stepSimulation(state, 1 / 60, emptyInput());
+      break;
+    }
+    case 'hurt-imp': {
+      const imp = state.imps[0]!;
+      imp.alive = true;
+      imp.x = hero.x + 36;
+      imp.y = hero.y;
+      imp.hurtTintFrames = HURT_TINT_FRAMES;
+      imp.hitReaction = 'flinch';
+      imp.hitReactionTimer = 0.12;
+      imp.damageNumber = { text: '8', frame: 4, phase: 'bounce', isCrit: false, armorBreakTint: false };
+      break;
+    }
+    case 'hurt-boss': {
+      state.boss.alive = true;
+      state.boss.x = hero.x + 50;
+      state.boss.y = hero.y - 20;
+      state.boss.state = 'windup';
+      state.boss.ringProgress = 0.3;
+      state.boss.hurtTintFrames = HURT_TINT_FRAMES;
+      state.boss.damageNumber = { text: '6', frame: 2, phase: 'bounce', isCrit: false, armorBreakTint: false };
+      clampBossFeetForVisual(state.boss);
+      break;
+    }
+    case 'swing-weak': {
+      hero.facing = 'right';
+      hero.swingActive = false;
+      hero.recharge = 12;
+      const imp = state.imps[0]!;
+      imp.alive = true;
+      imp.x = hero.x + 34;
+      imp.y = hero.y;
+      imp.damageNumber = { text: '8', frame: 6, phase: 'bounce', isCrit: false, armorBreakTint: false };
+      break;
+    }
+    case 'swing-full': {
+      hero.facing = 'right';
+      hero.recharge = hero.rechargeMax;
+      hero.swingActive = false;
+      const imp = state.imps[0]!;
+      imp.alive = true;
+      imp.x = hero.x + 34;
+      imp.y = hero.y;
+      imp.damageNumber = { text: '32', frame: 6, phase: 'bounce', isCrit: false, armorBreakTint: false };
+      break;
+    }
+    case 'stance-bunched':
+      state.paused = true;
+      setPartyCompanionStance(state, 'spread');
+      state.paused = false;
+      for (const [i, c] of state.companions.entries()) {
+        c.x = hero.x + 6 + i * 3;
+        c.y = hero.y + 8 + i * 2;
+        c.stance = 'spread';
+      }
       break;
     default:
       break;

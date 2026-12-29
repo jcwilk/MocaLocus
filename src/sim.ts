@@ -1,5 +1,8 @@
 import {
   applyCompanionStrikeDamage,
+  applySpreadCombatNudge,
+  enforceSpreadFormation,
+  spreadSpacingSatisfied,
   COMPANION_DAMAGE,
   COMPANION_STRIKE,
   companionCanStrike,
@@ -13,6 +16,7 @@ import {
 } from './companions.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { applyEntityDamage } from './entityDamage.ts';
+import { applyBossHitFeel, applyImpHitFeel, tickHurtTint } from './hitFeel.ts';
 import {
   ARENA,
   ARENA_OBSTACLES,
@@ -56,9 +60,7 @@ import {
   stepDamageNumber,
   swingAllowsCrit,
   swingDamage,
-  swingHitChance,
   swingHitReaction,
-  swingHitReactionTimer,
   swingPushPower,
   trySlideMove,
   WALK_SPEED,
@@ -198,6 +200,7 @@ function tickDamageNumbers(entity: {
   hitReactionTimer: number;
   armorBreakTimer: number;
   armorBreakFlash: number;
+  hurtTintFrames: number;
 }): void {
   if (entity.hitReactionTimer > 0) {
     entity.hitReactionTimer -= 1 / 60;
@@ -209,8 +212,10 @@ function tickDamageNumbers(entity: {
   if (entity.armorBreakFlash > 0) {
     entity.armorBreakFlash = Math.max(0, entity.armorBreakFlash - 1 / 60);
   }
-  if (!entity.damageNumber) return;
-  entity.damageNumber = stepDamageNumber(entity.damageNumber);
+  if (entity.damageNumber) {
+    entity.damageNumber = stepDamageNumber(entity.damageNumber);
+  }
+  tickHurtTint(entity);
 }
 
 function pushFromFacing(
@@ -271,6 +276,7 @@ export function createInitialState(): SimState {
     hitReaction: 'none',
     hitReactionTimer: 0,
     hitFlash: 0,
+    hurtTintFrames: 0,
     armorBreakTimer: 0,
     armorBreakFlash: 0,
     state: 'idle',
@@ -310,6 +316,7 @@ export function createInitialState(): SimState {
       hitReaction: 'none',
       hitReactionTimer: 0,
       hitFlash: 0,
+      hurtTintFrames: 0,
       armorBreakTimer: 0,
       armorBreakFlash: 0,
       attackCooldown: 0.6,
@@ -329,6 +336,7 @@ export function createInitialState(): SimState {
       hitReaction: 'none',
       hitReactionTimer: 0,
       hitFlash: 0,
+      hurtTintFrames: 0,
       armorBreakTimer: 0,
       armorBreakFlash: 0,
       attackCooldown: 0.8,
@@ -348,6 +356,7 @@ export function createInitialState(): SimState {
       hitReaction: 'none',
       hitReactionTimer: 0,
       hitFlash: 0,
+      hurtTintFrames: 0,
       armorBreakTimer: 0,
       armorBreakFlash: 0,
       attackCooldown: 1.1,
@@ -368,6 +377,7 @@ export function createInitialState(): SimState {
     hitReaction: 'none',
     hitReactionTimer: 0,
     hitFlash: 0,
+    hurtTintFrames: 0,
     armorBreakTimer: 0,
     armorBreakFlash: 0,
     state: 'chase',
@@ -397,6 +407,7 @@ export function createInitialState(): SimState {
     hitReaction: 'none',
     hitReactionTimer: 0,
     hitFlash: 0,
+    hurtTintFrames: 0,
     armorBreakTimer: 0,
     armorBreakFlash: 0,
     hopPhase: i * 0.7,
@@ -597,9 +608,6 @@ function applyMeleeToTarget(
   }
 
   swingHits.add(hitId);
-  const hitChance = swingHitChance(recharge, rechargeMax);
-  const roll = seededUnit(state.statsSeed++);
-  if (roll > hitChance) return true;
 
   if (!full && 'charging' in target && target.charging) {
     cancelImpCharge(state, target, true);
@@ -608,7 +616,6 @@ function applyMeleeToTarget(
   let dmg = swingDamage(attackerStrength, recharge, rechargeMax);
   dmg = damageWithArmorBreak(dmg, target.armorBreakTimer);
   if (target === state.boss && state.boss.vulnerable) dmg *= COMBAT.vulnerableMult;
-  target.hitFlash = 0.2;
   const willApplyDamage = full || !('charging' in target) || !target.charging;
   if (willApplyDamage) {
     const isCrit =
@@ -622,9 +629,16 @@ function applyMeleeToTarget(
     }
   }
   const reaction = swingHitReaction(recharge, rechargeMax);
-  target.hitReaction = reaction;
-  target.hitReactionTimer = swingHitReactionTimer(reaction);
-  pushFromFacing(target, attackerFacing, swingPushPower(recharge, rechargeMax));
+  if (target === state.boss) {
+    applyBossHitFeel(target, reaction);
+  } else if ('hopPhase' in target) {
+    applyImpHitFeel(target, reaction);
+  }
+  if (full) {
+    pushFromFacing(target, attackerFacing, swingPushPower(recharge, rechargeMax));
+  } else if (reaction === 'flinch') {
+    pushFromFacing(target, attackerFacing, swingPushPower(recharge, rechargeMax));
+  }
   spawnParticle(state, target.x, target.y - 16, 'spark', 42, 5);
   if (target.hp <= 0) {
     target.hp = 0;
@@ -1046,6 +1060,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         comp.swingFrame = 0;
         comp.attackCooldown = comp.role === 'front' ? 1.35 : comp.role === 'flank' ? 0.95 : 1.55;
       }
+      if (comp.stance === 'spread') applySpreadCombatNudge(state, comp);
       comp.actionBusy = isCompanionActionBusy(comp);
       continue;
     }
@@ -1053,7 +1068,11 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     comp.attackCooldown -= dt;
     let bodies = actorsBlockingMover(state, comp.id);
     if (comp.stance === 'spread') {
-      bodies = bodies.filter((b) => !state.companions.some((c) => c.id === b.id));
+      bodies = bodies.filter((b) => {
+        if (state.companions.some((c) => c.id === b.id)) return false;
+        if (b.id === state.boss.id && !spreadSpacingSatisfied(state, comp)) return false;
+        return true;
+      });
     }
     const intent = companionMoveIntent(state, comp, comp.stance, target);
     if (intent.dx !== 0 || intent.dy !== 0) {
@@ -1081,6 +1100,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     comp.actionBusy = isCompanionActionBusy(comp);
     if (comp.hp <= 0) koCompanion(comp);
   }
+  enforceSpreadFormation(state);
 
   for (const imp of state.imps) {
     if (!imp.alive) continue;

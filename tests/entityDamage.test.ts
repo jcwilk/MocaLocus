@@ -5,7 +5,7 @@ import {
   emptyInput,
   stepSimulation,
 } from '../src/sim.ts';
-import { DEED_STRIKES } from '../src/combat.ts';
+import { CHOP_STRIKE_FRAME } from '../src/combat.ts';
 
 describe('immediate entity damage (interim rule)', () => {
   it('merges into an active numeric damage number', () => {
@@ -30,7 +30,7 @@ describe('immediate entity damage (interim rule)', () => {
     const s = createInitialState();
     s.phase = 'playing';
     const imp = s.imps[0]!;
-    imp.x = s.hero.x + 28;
+    imp.x = s.hero.x + 32;
     imp.y = s.hero.y;
     imp.damageNumber = {
       text: '3',
@@ -44,7 +44,7 @@ describe('immediate entity damage (interim rule)', () => {
     s.hero.recharge = s.hero.rechargeMax;
     s.hero.swingActive = true;
     s.hero.swingHitIds = new Set();
-    s.hero.swingFrame = DEED_STRIKES.windupEnd + 1;
+    s.hero.swingFrame = CHOP_STRIKE_FRAME;
     stepSimulation(s, 1 / 60, emptyInput());
     expect(s.hero.swingHitIds.has(imp.id)).toBe(true);
     expect(imp.hp).toBeLessThan(hp0);

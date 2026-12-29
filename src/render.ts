@@ -297,7 +297,10 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
     ctx.arc(p.x, p.y + hop, s(m, 18), 0, Math.PI * 2);
     ctx.stroke();
   }
-  const squash = imp.hitReactionTimer > 0 ? impFlinchSquash(Math.floor(imp.hitReactionTimer * 60)) : 0;
+  const squash =
+    imp.hitReactionTimer > 0 || imp.hurtTintFrames > 0
+      ? impFlinchSquash(Math.floor(Math.max(imp.hitReactionTimer, imp.hurtTintFrames / 60) * 60))
+      : 0;
   const tremble = imp.hitReactionTimer > 0 ? impFlinchTremble(Math.floor(imp.hitReactionTimer * 60)) : 0;
   const lungePose =
     imp.charging && imp.animKind === 'lunge'
@@ -310,6 +313,7 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
         }
       : heroWalkPose(imp.facing, Math.floor(imp.hopPhase * 10));
   ctx.translate(p.x, p.y + hop);
+  drawHurtTintOverlay(ctx, m, imp.hurtTintFrames);
   drawHumanoidPose(ctx, m, imp.facing, '#7a4a9a', '#5a3080', lungePose, {
     weapon: false,
     squash,
@@ -333,6 +337,7 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   const claw =
     b.state === 'windup' ? bossClawPose(b.ringProgress) : bossClawPose(0);
   ctx.translate(p.x + s(m, claw.torsoLeanX), p.y + s(m, claw.torsoOy));
+  drawHurtTintOverlay(ctx, m, b.hurtTintFrames);
   const bw = s(m, 44 + pulse * 12);
   const bh = s(m, 50 + pulse * 10);
   ctx.fillStyle = '#5a5a62';
@@ -458,6 +463,13 @@ function drawCompanion(
   }
 }
 
+function drawHurtTintOverlay(ctx: CanvasRenderingContext2D, m: RenderMetrics, frames: number): void {
+  if (frames <= 0) return;
+  const pulse = frames % 2 === 1;
+  ctx.fillStyle = pulse ? 'rgba(255, 248, 248, 0.55)' : 'rgba(255, 70, 70, 0.42)';
+  ctx.fillRect(-s(m, 16), -s(m, 18), s(m, 32), s(m, 30));
+}
+
 function drawCompanionStanceOverlays(
   ctx: CanvasRenderingContext2D,
   m: RenderMetrics,
@@ -467,45 +479,35 @@ function drawCompanionStanceOverlays(
 ): void {
   const portrait = layout.canvas.h > layout.canvas.w;
   const live = state.companions.filter((c) => !c.ko && c.alive);
-  const lifts = new Map<string, number>();
-  for (const c of live) {
-    lifts.set(c.id, portrait ? 46 : 32);
-  }
-  if (portrait && live.length > 1) {
-    const screenPts = live.map((c) => ({
-      c,
-      p: worldToScreen(c.x, c.y - 14, m),
-      lift: lifts.get(c.id)!,
-    }));
-    screenPts.sort((a, b) => a.p.x - b.p.x);
-    for (let i = 0; i < screenPts.length; i++) {
-      for (let j = i + 1; j < screenPts.length; j++) {
-        const a = screenPts[i]!;
-        const b = screenPts[j]!;
-        const ay = a.p.y - s(m, a.lift);
-        const by = b.p.y - s(m, b.lift);
-        const dx = b.p.x - a.p.x;
-        const dy = by - ay;
-        const minD = s(m, portrait ? 26 : 20);
-        const d = Math.hypot(dx, dy);
-        if (d < minD && d > 0.01) {
-          const push = ((minD - d) / s(m, 1)) * 0.55;
-          a.lift += push * 0.5;
-          b.lift += push * 0.5;
-          lifts.set(a.c.id, a.lift);
-          lifts.set(b.c.id, b.lift);
+  const minGapPx = portrait ? 32 : 24;
+  const entries = live.map((c) => ({
+    c,
+    bodyP: worldToScreen(c.x, c.y - 14, m),
+  }));
+  entries.sort((a, b) => a.bodyP.x - b.bodyP.x);
+  const placed: { x: number; y: number; r: number }[] = [];
+
+  for (let i = 0; i < entries.length; i++) {
+    const { c, bodyP } = entries[i]!;
+    let iconR = Math.max(portrait ? 7 : 9, s(m, portrait ? 7 : 9));
+    if (portrait && live.length > 2) iconR = Math.max(6, iconR * 0.85);
+    let ix = bodyP.x;
+    let iy = bodyP.y - (portrait ? 54 : 38) - i * (portrait ? 16 : 10);
+    if (i > 0) ix = Math.max(ix, placed[i - 1]!.x + minGapPx);
+    for (let pass = 0; pass < 6; pass++) {
+      let bumped = false;
+      for (const p of placed) {
+        const d = Math.hypot(ix - p.x, iy - p.y);
+        const need = iconR + p.r + 6;
+        if (d < need && d > 0.01) {
+          iy -= need - d + 4;
+          bumped = true;
         }
       }
+      if (!bumped) break;
     }
-  }
-
-  for (const c of live) {
-    const bodyP = worldToScreen(c.x, c.y - 14, m);
-    const liftWorld = lifts.get(c.id) ?? (portrait ? 46 : 32);
-    let iconR = Math.max(portrait ? 7 : 9, s(m, portrait ? 7 : 9));
-    if (portrait && live.length > 2) iconR = Math.max(6, iconR * 0.88);
-    const p = worldToScreen(c.x, c.y - 14 - liftWorld, m);
-    const iconY = p.y - iconR;
+    placed.push({ x: ix, y: iy, r: iconR });
+    const iconY = iy;
     const activeStance = c.stance;
     const queued = c.queuedStance;
     const glyph = STANCE_ICON[activeStance];
@@ -517,24 +519,24 @@ function drawCompanionStanceOverlays(
 
     ctx.fillStyle = 'rgba(6, 4, 2, 0.92)';
     ctx.beginPath();
-    ctx.arc(bodyP.x, iconY, iconR + 2, 0, Math.PI * 2);
+    ctx.arc(ix, iconY, iconR + 2, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = 'rgba(255, 248, 220, 0.75)';
     ctx.lineWidth = Math.max(1.5, s(m, 1.8));
     ctx.stroke();
 
     ctx.fillStyle = '#fff4d8';
-    ctx.fillText(glyph, bodyP.x, iconY + 1);
+    ctx.fillText(glyph, ix, iconY + 1);
 
     if (queued) {
       const pulse = 0.72 + 0.28 * Math.sin(t * 10);
       ctx.strokeStyle = `rgba(255, 196, 48, ${pulse})`;
       ctx.lineWidth = Math.max(2.5, s(m, 3));
       ctx.beginPath();
-      ctx.arc(bodyP.x, iconY, iconR + 4, 0, Math.PI * 2);
+      ctx.arc(ix, iconY, iconR + 4, 0, Math.PI * 2);
       ctx.stroke();
 
-      const pipX = bodyP.x + iconR + 5;
+      const pipX = ix + iconR + 5;
       const pipY = iconY - iconR + 2;
       const pipR = Math.max(8, s(m, 8));
       ctx.fillStyle = 'rgba(20, 12, 4, 0.95)';
