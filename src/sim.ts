@@ -20,7 +20,10 @@ import {
   stepBossQuickSweep,
   tryStartBossQuickSweep,
 } from './bossQuickSweep.ts';
-import { spreadSweepDodgeStep } from './companionSpreadSweepDodge.ts';
+import {
+  applySpreadSweepDodgeSlide,
+  spreadSweepDodgeStep,
+} from './companionSpreadSweepDodge.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
 import { applyEntityDamage } from './entityDamage.ts';
@@ -147,6 +150,8 @@ function companionDefaults(
     | 'sweepDodgeThreatDir'
     | 'sweepDodgeGoalX'
     | 'sweepDodgeGoalY'
+    | 'sweepDodgeBlockedSteps'
+    | 'sweepDodgeTravel'
   >,
 ): Companion {
   return {
@@ -173,6 +178,8 @@ function companionDefaults(
     sweepDodgeThreatDir: null,
     sweepDodgeGoalX: partial.x,
     sweepDodgeGoalY: partial.y,
+    sweepDodgeBlockedSteps: 0,
+    sweepDodgeTravel: 0,
   };
 }
 
@@ -499,6 +506,7 @@ export function createInitialState(): SimState {
       spreadSweepThreats: 0,
       spreadSweepAvoided: 0,
       spreadSweepCompHits: 0,
+      spreadSweepFailLog: [],
     },
     particles: [],
     obstacles: [...ARENA_OBSTACLES],
@@ -1114,6 +1122,20 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         comp.attackCooldown = comp.role === 'front' ? 1.35 : comp.role === 'flank' ? 0.95 : 1.55;
         onCompanionSwingEnded(comp, comp.stance);
       }
+      if (comp.stance === 'spread' && isBossQuickSweepState(state.boss.state)) {
+        const dodgeStep = spreadSweepDodgeStep(state, comp, dt);
+        if (dodgeStep && comp.sweepDodgePhase === 'moving') {
+          let bodies = actorsBlockingMover(state, comp.id);
+          const companionIds = new Set(state.companions.map((c) => c.id));
+          bodies = bodies.filter(
+            (b) =>
+              b.id !== state.boss.id &&
+              b.id !== state.hero.id &&
+              !companionIds.has(b.id),
+          );
+          applySpreadSweepDodgeSlide(comp, dodgeStep, state.obstacles, bodies, moveBounds);
+        }
+      }
       clampCompanionFeet(comp);
       pushCompanionOutOfBossBody(state, comp);
       comp.actionBusy = isCompanionActionBusy(comp);
@@ -1134,19 +1156,26 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       const companionIds = new Set(state.companions.map((c) => c.id));
       bodies = bodies.filter((b) => b.id !== state.boss.id && !companionIds.has(b.id));
     }
-    const moved = trySlideMove(
-      comp.x,
-      comp.y,
-      step.dx,
-      step.dy,
-      comp.bodyR,
-      state.obstacles,
-      bodies,
-      moveBounds,
-      comp.id,
-    );
-    comp.x = moved.x;
-    comp.y = moved.y;
+    if (comp.sweepDodgePhase === 'moving') {
+      bodies = bodies.filter((b) => b.id !== state.hero.id);
+    }
+    if (comp.sweepDodgePhase === 'moving' && dodgeStep) {
+      applySpreadSweepDodgeSlide(comp, step, state.obstacles, bodies, moveBounds);
+    } else {
+      const moved = trySlideMove(
+        comp.x,
+        comp.y,
+        step.dx,
+        step.dy,
+        comp.bodyR,
+        state.obstacles,
+        bodies,
+        moveBounds,
+        comp.id,
+      );
+      comp.x = moved.x;
+      comp.y = moved.y;
+    }
     clampCompanionFeet(comp);
     pushCompanionOutOfBossBody(state, comp);
     comp.animPhase += dt * 3;

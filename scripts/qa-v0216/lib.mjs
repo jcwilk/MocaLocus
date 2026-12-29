@@ -62,6 +62,7 @@ export async function open(mode, query = '') {
           qT: s.boss.quickSweepPhaseT,
         },
         stats: { ...s.stats },
+        spreadSweepFailLog: s.stats.spreadSweepFailLog?.map((e) => ({ ...e })) ?? [],
         spreadDodgeRate:
           s.stats.spreadSweepThreats > 0
             ? s.stats.spreadSweepAvoided / s.stats.spreadSweepThreats

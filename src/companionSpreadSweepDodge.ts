@@ -2,30 +2,63 @@ import {
   bossQuickSweepHitRect,
   isBossQuickSweepState,
   partyOverlapsSweepSide,
+  partySideOfBoss,
 } from './bossQuickSweep.ts';
 import { ARENA_INSET, pointBlockedByObstacle } from './companionMelee.ts';
 import { COMPANION_STRIKE } from './companions.ts';
-import { facingFromAxes } from './combat.ts';
-import type { Companion, Facing4, SimState } from './types.ts';
+import { facingFromAxes, trySlideMove, type ActorBody } from './combat.ts';
+import type {
+  Companion,
+  Facing4,
+  SimState,
+  SpreadSweepFailEntry,
+  SpreadSweepFailReason,
+} from './types.ts';
 import type { CompanionMeleeStep } from './companionMelee.ts';
 
-const DODGE_SPEED = 4.4;
-const REACT_MIN = 0.1;
-const REACT_MAX = 0.17;
+const DODGE_SPEED = 5.6;
+const DODGE_BURST = 6.6;
+const REACT_MIN = 0.12;
+const REACT_MAX = 0.2;
 
 function dist(ax: number, ay: number, bx: number, by: number): number {
   return Math.hypot(ax - bx, ay - by);
 }
 
-function inArena(x: number, y: number): boolean {
-  return x >= ARENA_INSET.x && x <= ARENA_INSET.maxX && y >= ARENA_INSET.y && y <= ARENA_INSET.maxY;
+function inArena(x: number, y: number, bodyR: number): boolean {
+  return (
+    x >= ARENA_INSET.x + bodyR &&
+    x <= ARENA_INSET.maxX - bodyR &&
+    y >= ARENA_INSET.y + bodyR &&
+    y <= ARENA_INSET.maxY - bodyR
+  );
 }
 
-function clampPoint(x: number, y: number): { x: number; y: number } {
+function clampPoint(x: number, y: number, bodyR: number): { x: number; y: number } {
   return {
-    x: Math.min(ARENA_INSET.maxX, Math.max(ARENA_INSET.x, x)),
-    y: Math.min(ARENA_INSET.maxY, Math.max(ARENA_INSET.y, y)),
+    x: Math.min(ARENA_INSET.maxX - bodyR, Math.max(ARENA_INSET.x + bodyR, x)),
+    y: Math.min(ARENA_INSET.maxY - bodyR, Math.max(ARENA_INSET.y + bodyR, y)),
   };
+}
+
+function holdStep(comp: Companion): CompanionMeleeStep {
+  return { dx: 0, dy: 0, facing: comp.facing, startSwing: false };
+}
+
+function armSpreadSweepThreat(state: SimState, comp: Companion, urgent: boolean): void {
+  const boss = state.boss;
+  const dir = boss.quickSweepDir;
+  if (!boss.quickSweepThreatenedSpreadIds.has(comp.id)) {
+    boss.quickSweepThreatenedSpreadIds.add(comp.id);
+    state.stats.spreadSweepThreats += 1;
+  }
+  const seed = comp.id.charCodeAt(comp.id.length - 1) % 10;
+  const delay = REACT_MIN + seed * ((REACT_MAX - REACT_MIN) / 10);
+  comp.sweepDodgePhase = 'pending';
+  comp.sweepDodgeReactAt = state.elapsed + (urgent ? 0.02 : delay);
+  comp.sweepDodgeThreatDir = dir;
+  comp.sweepDodgeBlockedSteps = 0;
+  comp.sweepDodgeTravel = 0;
 }
 
 function moveToward(comp: Companion, gx: number, gy: number, speed: number): CompanionMeleeStep {
@@ -37,45 +70,32 @@ function moveToward(comp: Companion, gx: number, gy: number, speed: number): Com
   return { dx: (dx / len) * step, dy: (dy / len) * step, facing, startSwing: false };
 }
 
-function escapeCandidates(
+function primaryEscapeDir(dir: Facing4): { x: number; y: number } {
+  switch (dir) {
+    case 'right':
+      return { x: -1, y: 0 };
+    case 'left':
+      return { x: 1, y: 0 };
+    case 'up':
+      return { x: 0, y: 1 };
+    case 'down':
+      return { x: 0, y: -1 };
+  }
+}
+
+function lateralEscapeDir(dir: Facing4): { x: number; y: number } {
+  const p = primaryEscapeDir(dir);
+  return { x: -p.y, y: p.x };
+}
+
+function feetClearOfSweep(
   bossX: number,
   bossY: number,
   dir: Facing4,
-  comp: Companion,
-): { x: number; y: number }[] {
-  const rect = bossQuickSweepHitRect(bossX, bossY, dir);
-  const pad = 26;
-  const side = 30;
-  switch (dir) {
-    case 'right':
-      return [
-        { x: rect.x - pad, y: comp.y },
-        { x: comp.x, y: rect.y - side },
-        { x: comp.x, y: rect.y + side },
-        { x: bossX - 36, y: comp.y },
-      ];
-    case 'left':
-      return [
-        { x: rect.x + rect.w + pad, y: comp.y },
-        { x: comp.x, y: rect.y - side },
-        { x: comp.x, y: rect.y + side },
-        { x: bossX + 36, y: comp.y },
-      ];
-    case 'up':
-      return [
-        { x: comp.x, y: rect.y + rect.h + pad },
-        { x: comp.x - side, y: comp.y },
-        { x: comp.x + side, y: comp.y },
-        { x: comp.x, y: bossY + 40 },
-      ];
-    case 'down':
-      return [
-        { x: comp.x, y: rect.y - pad },
-        { x: comp.x - side, y: comp.y },
-        { x: comp.x + side, y: comp.y },
-        { x: comp.x, y: bossY - 36 },
-      ];
-  }
+  feetX: number,
+  feetY: number,
+): boolean {
+  return !partyOverlapsSweepSide(bossX, bossY, dir, feetX, feetY, 'companion');
 }
 
 export function pickSpreadSweepEscapeGoal(
@@ -84,23 +104,49 @@ export function pickSpreadSweepEscapeGoal(
   dir: Facing4,
 ): { x: number; y: number } {
   const boss = state.boss;
-  const candidates = escapeCandidates(boss.x, boss.y, dir, comp);
+  const away = primaryEscapeDir(dir);
+  const lat = lateralEscapeDir(dir);
+  const rect = bossQuickSweepHitRect(boss.x, boss.y, dir);
+  const candidates: { x: number; y: number }[] = [];
+  for (const d of [24, 34, 46, 58, 72]) {
+    candidates.push({ x: comp.x + away.x * d, y: comp.y + away.y * d });
+    candidates.push({
+      x: comp.x + away.x * d + lat.x * 20,
+      y: comp.y + away.y * d + lat.y * 20,
+    });
+    candidates.push({
+      x: comp.x + away.x * d - lat.x * 20,
+      y: comp.y + away.y * d - lat.y * 20,
+    });
+  }
+  switch (dir) {
+    case 'right':
+      candidates.push({ x: rect.x - 32, y: comp.y }, { x: rect.x - 32, y: rect.y - 28 });
+      candidates.push({ x: rect.x - 32, y: rect.y + rect.h + 28 });
+      break;
+    case 'left':
+      candidates.push({ x: rect.x + rect.w + 32, y: comp.y });
+      break;
+    case 'up':
+      candidates.push({ x: comp.x, y: rect.y + rect.h + 32 });
+      break;
+    case 'down':
+      candidates.push({ x: comp.x, y: rect.y - 32 });
+      break;
+  }
+
   let best: { x: number; y: number; score: number } | null = null;
   for (const raw of candidates) {
-    const p = clampPoint(raw.x, raw.y);
-    if (!inArena(p.x, p.y)) continue;
+    const p = clampPoint(raw.x, raw.y, comp.bodyR);
+    if (!inArena(p.x, p.y, comp.bodyR)) continue;
     if (pointBlockedByObstacle(state.obstacles, p.x, p.y, comp.bodyR)) continue;
-    if (
-      partyOverlapsSweepSide(boss.x, boss.y, dir, p.x, p.y, 'companion')
-    ) {
-      continue;
-    }
+    if (!feetClearOfSweep(boss.x, boss.y, dir, p.x, p.y)) continue;
     const score = dist(p.x, p.y, comp.x, comp.y);
     if (!best || score < best.score) best = { x: p.x, y: p.y, score };
   }
   if (best) return { x: best.x, y: best.y };
-  const fallback = candidates[0]!;
-  return clampPoint(fallback.x, fallback.y);
+  const nudge = clampPoint(comp.x + away.x * 40, comp.y + away.y * 40, comp.bodyR);
+  return nudge;
 }
 
 export function resetCompanionSpreadSweepDodge(comp: Companion): void {
@@ -109,6 +155,8 @@ export function resetCompanionSpreadSweepDodge(comp: Companion): void {
   comp.sweepDodgeThreatDir = null;
   comp.sweepDodgeGoalX = comp.x;
   comp.sweepDodgeGoalY = comp.y;
+  comp.sweepDodgeBlockedSteps = 0;
+  comp.sweepDodgeTravel = 0;
 }
 
 export function onBossQuickSweepWindupStart(state: SimState): void {
@@ -118,16 +166,10 @@ export function onBossQuickSweepWindupStart(state: SimState): void {
   for (const comp of state.companions) {
     resetCompanionSpreadSweepDodge(comp);
     if (comp.ko || !comp.alive || comp.stance !== 'spread') continue;
-    if (!partyOverlapsSweepSide(boss.x, boss.y, dir, comp.x, comp.y, 'companion')) {
-      continue;
-    }
-    boss.quickSweepThreatenedSpreadIds.add(comp.id);
-    const seed = comp.id.charCodeAt(comp.id.length - 1) % 10;
-    const delay = REACT_MIN + seed * ((REACT_MAX - REACT_MIN) / 10);
-    comp.sweepDodgePhase = 'pending';
-    comp.sweepDodgeReactAt = state.elapsed + delay;
-    comp.sweepDodgeThreatDir = dir;
-    state.stats.spreadSweepThreats += 1;
+    const onSide = partySideOfBoss(boss.x, boss.y, comp.x, comp.y) === dir;
+    const inArc = partyOverlapsSweepSide(boss.x, boss.y, dir, comp.x, comp.y, 'companion');
+    if (!onSide && !inArc) continue;
+    armSpreadSweepThreat(state, comp, false);
   }
 }
 
@@ -146,12 +188,63 @@ export function onBossQuickSweepEnded(state: SimState): void {
   state.boss.quickSweepThreatenedSpreadIds = new Set();
 }
 
+export function diagnoseSpreadSweepMiss(
+  state: SimState,
+  comp: Companion,
+  dir: Facing4,
+): SpreadSweepFailReason {
+  const boss = state.boss;
+  if (comp.swingActive && comp.swingFrame < COMPANION_STRIKE.windupEnd) {
+    return 'busy_in_swing';
+  }
+  if (comp.sweepDodgePhase === 'idle' || comp.sweepDodgeThreatDir === null) {
+    return 'lost_dodge_state';
+  }
+  if (comp.sweepDodgePhase === 'pending') {
+    if (state.elapsed < comp.sweepDodgeReactAt) return 'reaction_too_late';
+    return 'never_started_dodge';
+  }
+  if (comp.sweepDodgePhase === 'moving') {
+    const goalInArc = !feetClearOfSweep(boss.x, boss.y, dir, comp.sweepDodgeGoalX, comp.sweepDodgeGoalY);
+    if (goalInArc) return 'wrong_direction';
+    if (comp.sweepDodgeBlockedSteps >= 4) {
+      if (!inArena(comp.x, comp.y, comp.bodyR)) return 'blocked_arena_edge';
+      if (pointBlockedByObstacle(state.obstacles, comp.x, comp.y, comp.bodyR)) {
+        return 'blocked_obstacle';
+      }
+      return comp.sweepDodgeTravel < 8 ? 'blocked_body' : 'blocked_body';
+    }
+    return comp.sweepDodgeTravel < 10 ? 'sidestep_too_slow' : 'sidestep_too_slow';
+  }
+  return 'unknown';
+}
+
+export function logSpreadSweepMiss(
+  state: SimState,
+  comp: Companion,
+  dir: Facing4,
+): void {
+  const entry: SpreadSweepFailEntry = {
+    companionId: comp.id,
+    reason: diagnoseSpreadSweepMiss(state, comp, dir),
+    dir,
+    elapsed: state.elapsed,
+  };
+  state.stats.spreadSweepFailLog.push(entry);
+}
+
 export function tallySpreadSweepAvoidance(state: SimState): void {
   const boss = state.boss;
   const threatened = boss.quickSweepThreatenedSpreadIds;
+  const dir = boss.quickSweepDir;
   for (const id of threatened) {
-    if (boss.quickSweepHitIds.has(id)) state.stats.spreadSweepCompHits += 1;
-    else state.stats.spreadSweepAvoided += 1;
+    if (boss.quickSweepHitIds.has(id)) {
+      state.stats.spreadSweepCompHits += 1;
+      const comp = state.companions.find((c) => c.id === id);
+      if (comp) logSpreadSweepMiss(state, comp, dir);
+    } else {
+      state.stats.spreadSweepAvoided += 1;
+    }
   }
 }
 
@@ -177,43 +270,127 @@ export function spreadSweepDodgeStep(
   }
 
   const dir = comp.sweepDodgeThreatDir ?? boss.quickSweepDir;
-  if (comp.sweepDodgePhase === 'pending') {
-    if (comp.swingActive && comp.swingFrame < COMPANION_STRIKE.windupEnd) return null;
-    if (state.elapsed < comp.sweepDodgeReactAt) return null;
+
+  if (comp.sweepDodgePhase === 'idle') {
+    const sweepSide = partySideOfBoss(boss.x, boss.y, comp.x, comp.y);
+    const inArc = partyOverlapsSweepSide(boss.x, boss.y, boss.quickSweepDir, comp.x, comp.y, 'companion');
     if (
-      !partyOverlapsSweepSide(boss.x, boss.y, dir, comp.x, comp.y, 'companion')
+      (inArc || sweepSide === boss.quickSweepDir) &&
+      (boss.state === 'sweepWindup' || boss.state === 'sweepStrike')
     ) {
+      armSpreadSweepThreat(state, comp, boss.state === 'sweepStrike' || inArc);
+    } else if (boss.state === 'sweepWindup') {
+      return holdStep(comp);
+    }
+  }
+
+  if (comp.sweepDodgePhase === 'pending') {
+    if (!boss.quickSweepThreatenedSpreadIds.has(comp.id)) {
       comp.sweepDodgePhase = 'idle';
       return null;
+    }
+    if (state.elapsed < comp.sweepDodgeReactAt) {
+      return holdStep(comp);
+    }
+    if (comp.swingActive && comp.swingFrame < COMPANION_STRIKE.windupEnd) {
+      return holdStep(comp);
+    }
+    if (comp.swingActive && comp.swingFrame >= COMPANION_STRIKE.windupEnd) {
+      // Strike windup finished; step out while follow-through frames play.
     }
     const goal = pickSpreadSweepEscapeGoal(state, comp, dir);
     comp.sweepDodgeGoalX = goal.x;
     comp.sweepDodgeGoalY = goal.y;
     comp.sweepDodgePhase = 'moving';
+    comp.sweepDodgeBlockedSteps = 0;
+    comp.sweepDodgeTravel = 0;
   }
 
   if (comp.sweepDodgePhase === 'moving') {
-    const clear = !partyOverlapsSweepSide(
-      boss.x,
-      boss.y,
-      dir,
-      comp.x,
-      comp.y,
-      'companion',
-    );
-    const atGoal = dist(comp.x, comp.y, comp.sweepDodgeGoalX, comp.sweepDodgeGoalY) < 6;
-    if (clear && (atGoal || boss.state === 'sweepRecover')) {
-      comp.sweepDodgePhase = 'idle';
-      comp.meleePhase = 'seek';
-      return null;
+    if (comp.sweepDodgeBlockedSteps >= 2 && comp.sweepDodgeBlockedSteps % 2 === 0) {
+      const alt = pickSpreadSweepEscapeGoal(state, comp, dir);
+      comp.sweepDodgeGoalX = alt.x;
+      comp.sweepDodgeGoalY = alt.y;
     }
+    const clear = feetClearOfSweep(boss.x, boss.y, dir, comp.x, comp.y);
     if (boss.state === 'sweepRecover' && clear) {
       comp.sweepDodgePhase = 'return';
       comp.meleePhase = 'seek';
       return null;
     }
+    if (clear && (boss.state === 'sweepWindup' || boss.state === 'sweepStrike')) {
+      return holdStep(comp);
+    }
+    if (!clear) {
+      const away = primaryEscapeDir(dir);
+      const facing = facingFromAxes(away.x, away.y, comp.facing);
+      return { dx: away.x * DODGE_BURST, dy: away.y * DODGE_BURST, facing, startSwing: false };
+    }
+    if (comp.sweepDodgeBlockedSteps >= 3) {
+      const lat = lateralEscapeDir(dir);
+      const facing = facingFromAxes(lat.x, lat.y, comp.facing);
+      return { dx: lat.x * DODGE_SPEED, dy: lat.y * DODGE_SPEED, facing, startSwing: false };
+    }
     return moveToward(comp, comp.sweepDodgeGoalX, comp.sweepDodgeGoalY, DODGE_SPEED);
   }
 
   return null;
+}
+
+export function applySpreadSweepDodgeSlide(
+  comp: Companion,
+  step: CompanionMeleeStep,
+  obstacles: SimState['obstacles'],
+  bodies: ActorBody[],
+  bounds: { minX: number; maxX: number; minY: number; maxY: number },
+): void {
+  const prevX = comp.x;
+  const prevY = comp.y;
+  let moved = trySlideMove(
+    comp.x,
+    comp.y,
+    step.dx,
+    step.dy,
+    comp.bodyR,
+    obstacles,
+    bodies,
+    bounds,
+    comp.id,
+  );
+  let d = dist(prevX, prevY, moved.x, moved.y);
+  if (d < 0.07 && comp.sweepDodgeThreatDir) {
+    const lat = lateralEscapeDir(comp.sweepDodgeThreatDir);
+    const nudge = trySlideMove(
+      comp.x,
+      comp.y,
+      lat.x * DODGE_SPEED * 0.65,
+      lat.y * DODGE_SPEED * 0.65,
+      comp.bodyR,
+      obstacles,
+      bodies,
+      bounds,
+      comp.id,
+    );
+    const d2 = dist(prevX, prevY, nudge.x, nudge.y);
+    if (d2 > d) {
+      moved = nudge;
+      d = d2;
+    }
+  }
+  comp.x = moved.x;
+  comp.y = moved.y;
+  noteSpreadSweepDodgeMove(comp, comp.x, comp.y, prevX, prevY);
+}
+
+export function noteSpreadSweepDodgeMove(
+  comp: Companion,
+  movedX: number,
+  movedY: number,
+  prevX: number,
+  prevY: number,
+): void {
+  if (comp.sweepDodgePhase !== 'moving') return;
+  const d = dist(prevX, prevY, movedX, movedY);
+  comp.sweepDodgeTravel += d;
+  if (d < 0.07) comp.sweepDodgeBlockedSteps += 1;
 }

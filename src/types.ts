@@ -125,6 +125,10 @@ export interface Companion extends EntityBase {
   sweepDodgeThreatDir: Facing4 | null;
   sweepDodgeGoalX: number;
   sweepDodgeGoalY: number;
+  /** Frames with near-zero dodge displacement while escaping a sweep. */
+  sweepDodgeBlockedSteps: number;
+  /** Accumulated travel while sweepDodgePhase === "moving" this sweep. */
+  sweepDodgeTravel: number;
 }
 
 export interface Imp extends EntityBase {
@@ -198,6 +202,26 @@ export interface RunStats {
   spreadSweepThreats: number;
   spreadSweepAvoided: number;
   spreadSweepCompHits: number;
+  spreadSweepFailLog: SpreadSweepFailEntry[];
+}
+
+export type SpreadSweepFailReason =
+  | 'reaction_too_late'
+  | 'sidestep_too_slow'
+  | 'wrong_direction'
+  | 'blocked_body'
+  | 'blocked_obstacle'
+  | 'blocked_arena_edge'
+  | 'busy_in_swing'
+  | 'never_started_dodge'
+  | 'lost_dodge_state'
+  | 'unknown';
+
+export interface SpreadSweepFailEntry {
+  companionId: string;
+  reason: SpreadSweepFailReason;
+  dir: Facing4;
+  elapsed: number;
 }
 
 export interface QuickSweepLogEntry {

@@ -16,10 +16,10 @@ import { BODY_HURTBOXES } from './types.ts';
 import type { MinimalLimbPose } from './animation.ts';
 
 export const BOSS_QUICK_SWEEP = {
-  windupMin: 0.35,
-  windupMax: 0.45,
-  strikeMin: 0.15,
-  strikeMax: 0.2,
+  windupMin: 0.48,
+  windupMax: 0.58,
+  strikeMin: 0.18,
+  strikeMax: 0.24,
   recoverMin: 0.4,
   recoverMax: 0.5,
   cadenceMin: 2.5,
@@ -249,7 +249,7 @@ export function stepBossQuickSweep(state: SimState, dt: number): void {
     boss.quickSweepPhaseT = 0;
     boss.quickSweepStrikeResolved = false;
   } else if (boss.state === 'sweepStrike') {
-    if (!boss.quickSweepStrikeResolved && boss.quickSweepPhaseT >= 0.45) {
+    if (!boss.quickSweepStrikeResolved && boss.quickSweepPhaseT >= 0.72) {
       resolveBossQuickSweepHits(state);
       boss.quickSweepStrikeResolved = true;
     }

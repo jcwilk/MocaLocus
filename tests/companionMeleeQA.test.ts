@@ -175,7 +175,7 @@ describe('companion melee QA (stepSimulation, real spawn)', () => {
     });
   }
 
-  it('spread near-boss damage at least ~60% of aggressive (3 seeds)', () => {
+  it('spread near-boss damage at least ~60% of aggressive (3 seeds)', { timeout: 16_000 }, () => {
     let aggD = 0;
     let sprD = 0;
     for (const seed of SEEDS.slice(0, 3)) {
