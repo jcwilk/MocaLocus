@@ -150,6 +150,13 @@ export interface Imp extends EntityBase {
   retreatStuckFrames: number;
   retreatHeadingSlot: number;
   approachStuckFrames: number;
+  approachStuckBestDist: number;
+  approachWaypointActive: boolean;
+  approachWaypointX: number;
+  approachWaypointY: number;
+  retreatStartX: number;
+  retreatStartY: number;
+  retreatStartDistFromTarget: number;
   lungeDirLocked: boolean;
 }
 

@@ -77,7 +77,6 @@ import {
 import {
   beginImpRetreat,
   enforceImpSoftSeparation,
-  IMP_LUNGE_RANGE,
   initImpAiFields,
   pickImpTarget,
   stepImpAi,
@@ -279,15 +278,26 @@ function pushFromFacing(
   }
 }
 
-/** Collision actors for a mover; hero passes through allies and enemies cleanly. */
+/** Collision actors for a mover; only the hero passes through party and enemies. */
 function actorsBlockingMover(state: SimState, selfId: string): ActorBody[] {
   if (selfId === state.hero.id) return [];
   const out: ActorBody[] = [];
+  const moverIsImp = state.imps.some((i) => i.alive && i.id === selfId);
+  if (moverIsImp && state.hero.alive) {
+    out.push({
+      id: state.hero.id,
+      x: state.hero.x,
+      y: state.hero.y,
+      r: state.hero.bodyR,
+    });
+  }
   if (state.boss.alive && state.boss.id !== selfId) {
     out.push({ id: state.boss.id, x: state.boss.x, y: state.boss.y, r: state.boss.bodyR });
   }
   for (const c of state.companions) {
-    if (c.alive && c.id !== selfId) out.push({ id: c.id, x: c.x, y: c.y, r: c.bodyR });
+    if (c.alive && !c.ko && c.id !== selfId) {
+      out.push({ id: c.id, x: c.x, y: c.y, r: c.bodyR });
+    }
   }
   for (const imp of state.imps) {
     if (imp.alive && imp.id !== selfId) out.push({ id: imp.id, x: imp.x, y: imp.y, r: imp.bodyR });
@@ -477,6 +487,13 @@ export function createInitialState(): SimState {
       retreatStuckFrames: 0,
       retreatHeadingSlot: 0,
       approachStuckFrames: 0,
+      approachStuckBestDist: 0,
+      approachWaypointActive: false,
+      approachWaypointX: 0,
+      approachWaypointY: 0,
+      retreatStartX: 0,
+      retreatStartY: 0,
+      retreatStartDistFromTarget: 0,
       lungeDirLocked: false,
     };
     initImpAiFields(imp, i);
@@ -1194,30 +1211,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
 
   const impDeps: ImpAiDeps = {
     obstacles: state.obstacles,
-    bodiesFor: (id) => {
-      let bodies = actorsBlockingMover(state, id);
-      const imp = state.imps.find((i) => i.id === id);
-      if (imp?.aiPhase === 'retreat') {
-        const holdIds = new Set(
-          state.companions.filter((c) => !c.ko && c.alive && c.stance === 'hold').map((c) => c.id),
-        );
-        bodies = bodies.filter(
-          (b) => b.id !== state.hero.id && !holdIds.has(b.id) && !state.imps.some((o) => o.id === b.id),
-        );
-      } else if (imp?.aiPhase === 'approach') {
-        const holdIds = new Set(
-          state.companions.filter((c) => !c.ko && c.alive && c.stance === 'hold').map((c) => c.id),
-        );
-        if (holdIds.size > 0) bodies = bodies.filter((b) => !holdIds.has(b.id));
-        const dHero = Math.hypot(imp.x - state.hero.x, imp.y - state.hero.y);
-        if (dHero > IMP_LUNGE_RANGE.max + 10) {
-          bodies = bodies.filter(
-            (b) => b.id !== state.hero.id && !state.imps.some((o) => o.id === b.id),
-          );
-        }
-      }
-      return bodies;
-    },
+    bodiesFor: (id) => actorsBlockingMover(state, id),
     bounds: moveBounds,
   };
   for (let impIndex = 0; impIndex < state.imps.length; impIndex++) {

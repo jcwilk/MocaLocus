@@ -14,15 +14,23 @@ const BOUNDS = {
   maxY: ARENA.groundY,
 };
 
-function countImpFullCycles(s: ReturnType<typeof createInitialState>, seconds: number): number[] {
+/** QA impcyc216: retreat→recharge counts only when the imp moved ≥15 from retreat start. */
+function countQaImpCycles(s: ReturnType<typeof createInitialState>, seconds: number): number[] {
   const counts = s.imps.map(() => 0);
   const phaseBefore = s.imps.map((i) => i.aiPhase);
+  const retreatStart = s.imps.map(() => null as null | { x: number; y: number });
   const steps = seconds * 60;
   for (let t = 0; t < steps; t++) {
     stepSimulation(s, 1 / 60, emptyInput());
     for (let i = 0; i < s.imps.length; i++) {
       const imp = s.imps[i]!;
-      if (phaseBefore[i] === 'retreat' && imp.aiPhase === 'recharge') counts[i]! += 1;
+      if (phaseBefore[i] === 'retreat' && imp.aiPhase === 'recharge') {
+        const rs = retreatStart[i];
+        if (rs && Math.hypot(imp.x - rs.x, imp.y - rs.y) >= 15) counts[i]! += 1;
+      }
+      if (imp.aiPhase === 'retreat' && phaseBefore[i] !== 'retreat') {
+        retreatStart[i] = { x: imp.x, y: imp.y };
+      }
       phaseBefore[i] = imp.aiPhase;
     }
   }
@@ -38,31 +46,65 @@ function impInArena(imp: { x: number; y: number; bodyR: number }): boolean {
   );
 }
 
-describe('imp attack cycles (QA blocker regression)', () => {
-  function naturalHoldSetup() {
-    const s = createInitialState();
-    s.phase = 'playing';
-    s.boss.x = 160;
-    s.boss.y = 220;
-    s.boss.alive = true;
-    s.boss.state = 'chase';
-    s.nextWindupAt = 500;
-    s.nextQuickSweepAt = 500;
-    s.paused = true;
-    setPartyCompanionStance(s, 'hold');
-    for (const c of s.companions) {
-      c.stance = 'hold';
-      c.queuedStance = null;
-    }
-    s.paused = false;
-    s.hero.vx = 0;
-    s.hero.vy = 0;
-    return s;
+function qaObstacleHoldSetup() {
+  const s = createInitialState();
+  s.phase = 'playing';
+  s.boss.x = 900;
+  s.boss.y = 110;
+  s.boss.alive = true;
+  s.boss.state = 'chase';
+  s.nextWindupAt = 1e6;
+  s.nextQuickSweepAt = 1e6;
+  s.paused = true;
+  setPartyCompanionStance(s, 'hold');
+  for (const c of s.companions) {
+    c.stance = 'hold';
+    c.queuedStance = null;
   }
+  s.hero.x = 145;
+  s.hero.y = 322;
+  const cp = [
+    [90, 160],
+    [140, 160],
+    [190, 160],
+  ];
+  s.companions.forEach((c, i) => {
+    c.x = cp[i]![0]!;
+    c.y = cp[i]![1]!;
+    c.holdAnchorX = c.x;
+    c.holdAnchorY = c.y;
+  });
+  s.paused = false;
+  s.hero.vx = 0;
+  s.hero.vy = 0;
+  return s;
+}
 
-  it('natural start: each imp completes at least 3 full cycles in 20s (hero still)', () => {
+function naturalHoldSetup() {
+  const s = createInitialState();
+  s.phase = 'playing';
+  s.boss.x = 160;
+  s.boss.y = 220;
+  s.boss.alive = true;
+  s.boss.state = 'chase';
+  s.nextWindupAt = 500;
+  s.nextQuickSweepAt = 500;
+  s.paused = true;
+  setPartyCompanionStance(s, 'hold');
+  for (const c of s.companions) {
+    c.stance = 'hold';
+    c.queuedStance = null;
+  }
+  s.paused = false;
+  s.hero.vx = 0;
+  s.hero.vy = 0;
+  return s;
+}
+
+describe('imp attack cycles (QA blocker regression)', () => {
+  it('natural start: each imp completes at least 3 real cycles in 20s (hero still)', () => {
     const s = naturalHoldSetup();
-    const counts = countImpFullCycles(s, 20);
+    const counts = countQaImpCycles(s, 20);
     for (const n of counts) expect(n).toBeGreaterThanOrEqual(3);
   });
 
@@ -70,7 +112,7 @@ describe('imp attack cycles (QA blocker regression)', () => {
     const s = naturalHoldSetup();
     s.hero.x = 80;
     s.hero.y = 140;
-    const counts = countImpFullCycles(s, 20);
+    const counts = countQaImpCycles(s, 20);
     for (const n of counts) expect(n).toBeGreaterThanOrEqual(2);
     for (const imp of s.imps) expect(impInArena(imp)).toBe(true);
   });
@@ -91,12 +133,10 @@ describe('imp attack cycles (QA blocker regression)', () => {
     for (const imp of s.imps) expect(impInArena(imp)).toBe(true);
   });
 
-  it('hero behind obstacle: every imp keeps cycling', () => {
-    const s = naturalHoldSetup();
-    s.hero.x = 638;
-    s.hero.y = 368;
-    const counts = countImpFullCycles(s, 20);
-    for (const n of counts) expect(n).toBeGreaterThanOrEqual(2);
+  it('QA obstacle hold: hero at 145,322 — each imp ≥3 real cycles in 20s', () => {
+    const s = qaObstacleHoldSetup();
+    const counts = countQaImpCycles(s, 20);
+    for (const n of counts) expect(n).toBeGreaterThanOrEqual(3);
     for (const imp of s.imps) expect(impInArena(imp)).toBe(true);
   });
 });

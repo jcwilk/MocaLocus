@@ -8,7 +8,7 @@ const SCENARIOS = [
   { name: 'natural', hero: null },
   { name: 'top-left', hero: { x: 80, y: 140 } },
   { name: 'bottom-right', hero: { x: 880, y: 380 } },
-  { name: 'obstacle', hero: { x: 638, y: 368 } },
+  { name: 'obstacle', hero: { x: 145, y: 322 }, boss: { x: 900, y: 110 }, companions: [[90, 160], [140, 160], [190, 160]] },
 ];
 
 async function runViewport(mode) {
@@ -18,7 +18,7 @@ async function runViewport(mode) {
     const { page, browser, sleep, close } = await open(mode, '?autoplay=1');
     try {
       await page.evaluate(
-        ({ boss, hero, scName }) => {
+        ({ boss, hero, scName, companionPos }) => {
           const s = window.__RWU__.state;
           s.phase = 'playing';
           s.paused = false;
@@ -27,8 +27,8 @@ async function runViewport(mode) {
           s.boss.state = 'chase';
           s.boss.x = boss.x;
           s.boss.y = boss.y;
-          s.nextWindupAt = 500;
-          s.nextQuickSweepAt = 500;
+          s.nextWindupAt = scName === 'obstacle' ? 1e6 : 500;
+          s.nextQuickSweepAt = scName === 'obstacle' ? 1e6 : 500;
           for (const c of s.companions) {
             c.stance = 'hold';
             c.queuedStance = null;
@@ -38,6 +38,16 @@ async function runViewport(mode) {
           if (hero) {
             s.hero.x = hero.x;
             s.hero.y = hero.y;
+          }
+          if (companionPos) {
+            s.companions.forEach((c, i) => {
+              const p = companionPos[i];
+              if (!p) return;
+              c.x = p[0];
+              c.y = p[1];
+              c.holdAnchorX = p[0];
+              c.holdAnchorY = p[1];
+            });
           }
           const W = 960;
           const GY = 400;
@@ -61,7 +71,12 @@ async function runViewport(mode) {
           window.__impCycleCounts = s.imps.map(() => 0);
           window.__impCycleTag = scName;
         },
-        { boss: { x: 160, y: 220 }, hero: sc.hero, scName: sc.name },
+        {
+          boss: sc.boss ?? { x: 160, y: 220 },
+          hero: sc.hero,
+          scName: sc.name,
+          companionPos: sc.companions ?? null,
+        },
       );
 
       const t0 = Date.now();

@@ -1,6 +1,7 @@
 import { IMP_LUNGE } from './animation.ts';
 import {
   bodiesOverlap,
+  circlesOverlap,
   facingFromAxes,
   trySlideMove,
   WALK_SPEED,
@@ -16,7 +17,9 @@ export const IMP_LUNGE_RANGE = { min: 18, max: 38, stand: 30 } as const;
 export const IMP_RETREAT_DIST = { min: 60, max: 90 } as const;
 /** Short windup (Nathan v0.2.16): ~0.35 s with small per-imp variation. */
 export const IMP_CHARGE_SECONDS = { min: 0.32, max: 0.38 } as const;
-export const IMP_RECHARGE_SECONDS = { min: 0.8, max: 1.4 } as const;
+export const IMP_RECHARGE_SECONDS = { min: 1.0, max: 1.55 } as const;
+export const APPROACH_UNSTICK_DIST = 20;
+const WAYPOINT_PAD = 4;
 export const IMP_LUNGE_DIR_LOCK_SEC = 0.1;
 export const IMP_RETREAT_MAX_SEC = 2.4;
 export const IMP_SOFT_SEP_DIST = 14;
@@ -218,6 +221,10 @@ export function beginImpRetreat(imp: Imp, fromTarget: ImpTarget): void {
   imp.retreatStuckFrames = 0;
   imp.retreatHeadingSlot = 0;
   imp.lungeDirLocked = false;
+  imp.retreatStartX = imp.x;
+  imp.retreatStartY = imp.y;
+  imp.retreatStartDistFromTarget = dist(imp.x, imp.y, fromTarget.x, fromTarget.y);
+  imp.approachWaypointActive = false;
 }
 
 export function cancelImpChargeForFastHit(imp: Imp, target: ImpTarget): void {
@@ -289,7 +296,7 @@ function applyLungeHits(imp: Imp, state: SimState, targets: ImpMeleeTargets): vo
       return;
     }
     imp.lungeHitIds.add(targets.hero.id);
-    const dmg = 6;
+    const dmg = 4;
     state.stats.damageTaken += dmg;
     applyEntityDamage(targets.hero, dmg, false);
     targets.hero.recharge = 0;
@@ -333,6 +340,162 @@ function applyLungeHits(imp: Imp, state: SimState, targets: ImpMeleeTargets): vo
   };
   hitHero();
   hitCompanions();
+}
+
+function segmentHitsExpandedRect(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  rect: Rect,
+  pad: number,
+): boolean {
+  const r = { x: rect.x - pad, y: rect.y - pad, w: rect.w + pad * 2, h: rect.h + pad * 2 };
+  const steps = Math.max(5, Math.ceil(dist(ax, ay, bx, by) / 10));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const px = ax + (bx - ax) * t;
+    const py = ay + (by - ay) * t;
+    if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) return true;
+  }
+  return false;
+}
+
+function obstacleBlockingPath(
+  imp: Imp,
+  gx: number,
+  gy: number,
+  obstacles: Rect[],
+): Rect | null {
+  for (const o of obstacles) {
+    if (circleRectOverlap(imp.x, imp.y, imp.bodyR, o)) return o;
+    if (segmentHitsExpandedRect(imp.x, imp.y, gx, gy, o, imp.bodyR - 1)) return o;
+  }
+  return null;
+}
+
+/** Prefer the obstacle the imp is pressed against, then any blocking segment. */
+function primaryRouteObstacle(
+  imp: Imp,
+  gx: number,
+  gy: number,
+  obstacles: Rect[],
+): Rect | null {
+  let nearest: Rect | null = null;
+  let nearestD = imp.bodyR + 14;
+  for (const o of obstacles) {
+    if (circleRectOverlap(imp.x, imp.y, imp.bodyR, o)) return o;
+    const nx = Math.max(o.x, Math.min(imp.x, o.x + o.w));
+    const ny = Math.max(o.y, Math.min(imp.y, o.y + o.h));
+    const d = Math.hypot(imp.x - nx, imp.y - ny);
+    if (d < nearestD) {
+      nearestD = d;
+      nearest = o;
+    }
+  }
+  return nearest ?? obstacleBlockingPath(imp, gx, gy, obstacles);
+}
+
+function obstacleCornerWaypoints(rect: Rect, pad: number): { x: number; y: number }[] {
+  return [
+    { x: rect.x - pad, y: rect.y - pad },
+    { x: rect.x + rect.w + pad, y: rect.y - pad },
+    { x: rect.x - pad, y: rect.y + rect.h + pad },
+    { x: rect.x + rect.w + pad, y: rect.y + rect.h + pad },
+  ];
+}
+
+/** When flush against an obstacle face, slide along its edge before cutting toward the corner. */
+function detourLegGoal(
+  imp: Imp,
+  block: Rect,
+  finalGoal: { x: number; y: number },
+  target: ImpTarget,
+): { x: number; y: number } {
+  const toT = norm(target.x - imp.x, target.y - imp.y);
+  const pad = imp.bodyR + WAYPOINT_PAD;
+  const southY = block.y + block.h + pad;
+  const northY = block.y - pad;
+  const eastX = block.x + block.w + pad;
+  const westX = block.x - pad;
+  const goalWest = finalGoal.x < block.x + block.w * 0.5;
+  const goalEast = !goalWest;
+  const onEastFace = imp.x >= block.x + block.w - imp.bodyR - 1;
+  const onWestFace = imp.x <= block.x + imp.bodyR + 1;
+  if (onEastFace && goalWest) {
+    if (imp.y < southY - 2) return { x: imp.x, y: southY };
+    return { x: westX, y: Math.max(imp.y, southY - 2) };
+  }
+  if (onWestFace && goalEast) {
+    if (imp.y < southY - 2) return { x: imp.x, y: southY };
+    return { x: eastX, y: Math.max(imp.y, southY - 2) };
+  }
+  const spanX =
+    imp.x + imp.bodyR > block.x + 2 && imp.x - imp.bodyR < block.x + block.w - 2;
+  const southOfBlock = imp.y > block.y + block.h + imp.bodyR - 2;
+  const westClearOfBlock = imp.x + imp.bodyR < block.x + 4;
+  if (spanX && southOfBlock && goalWest) {
+    if (imp.x > westX + 4) return { x: westX, y: imp.y };
+    if (Math.abs(imp.y - target.y) > 6) return { x: imp.x, y: target.y };
+    return {
+      x: target.x - toT.x * IMP_LUNGE_RANGE.stand,
+      y: target.y - toT.y * IMP_LUNGE_RANGE.stand,
+    };
+  }
+  if (westClearOfBlock && southOfBlock && goalWest) {
+    if (Math.abs(imp.y - target.y) > 8) return { x: imp.x, y: target.y };
+    return {
+      x: target.x - toT.x * IMP_LUNGE_RANGE.stand,
+      y: target.y - toT.y * IMP_LUNGE_RANGE.stand,
+    };
+  }
+  if (imp.y <= block.y + imp.bodyR + 1 && imp.x > block.x && imp.x < block.x + block.w) {
+    if (goalWest && imp.x > westX + 2) return { x: westX, y: imp.y };
+    if (goalEast && imp.x < eastX - 2) return { x: eastX, y: imp.y };
+  }
+  if (imp.y >= block.y + block.h - imp.bodyR - 1 && imp.x > block.x && imp.x < block.x + block.w) {
+    if (goalWest) return { x: westX, y: northY };
+    if (goalEast) return { x: eastX, y: northY };
+  }
+  if (finalGoal.y < imp.y - 4) return { x: imp.x, y: northY };
+  if (finalGoal.y > imp.y + 4) return { x: imp.x, y: southY };
+  return { x: goalWest ? westX : eastX, y: imp.y };
+}
+
+function pickObstacleWaypoint(
+  imp: Imp,
+  finalGoal: { x: number; y: number },
+  block: Rect,
+  obstacles: Rect[],
+): { x: number; y: number } {
+  const pad = imp.bodyR + WAYPOINT_PAD;
+  const goalWest = finalGoal.x < block.x + block.w * 0.5;
+  const goalNorth = finalGoal.y < block.y + block.h * 0.5;
+  let best = { x: finalGoal.x, y: finalGoal.y };
+  let bestScore = Infinity;
+  for (const c of obstacleCornerWaypoints(block, pad)) {
+    let inside = false;
+    for (const o of obstacles) {
+      if (o === block) continue;
+      if (circleRectOverlap(c.x, c.y, imp.bodyR, o)) {
+        inside = true;
+        break;
+      }
+    }
+    if (inside) continue;
+    let sideBonus = 0;
+    if (goalWest && c.x > block.x + block.w) sideBonus += 80;
+    if (!goalWest && c.x < block.x) sideBonus += 80;
+    if (goalNorth && c.y > block.y + block.h) sideBonus += 40;
+    if (!goalNorth && c.y < block.y) sideBonus += 40;
+    const score =
+      dist(imp.x, imp.y, c.x, c.y) + dist(c.x, c.y, finalGoal.x, finalGoal.y) * 0.85 + sideBonus;
+    if (score < bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  }
+  return best;
 }
 
 function pickApproachGoal(
@@ -448,7 +611,39 @@ export function stepImpAi(
       }
       const dAfter = dist(imp.x, imp.y, target.x, target.y);
       const farEnough = dAfter >= IMP_RETREAT_DIST.min + (impIndex % 3) * 8;
-      if (farEnough || imp.retreatTimeLeft <= 0) startRecharge(imp);
+      const movedFromStart = dist(imp.x, imp.y, imp.retreatStartX, imp.retreatStartY);
+      const awayGain = dAfter - imp.retreatStartDistFromTarget;
+      const retreatComplete =
+        farEnough && movedFromStart >= 12 && awayGain >= 8;
+      const retreatTimedOk = imp.retreatTimeLeft <= 0 && movedFromStart >= 12;
+      if (retreatComplete || retreatTimedOk) startRecharge(imp);
+      else if (imp.retreatTimeLeft <= 0) {
+        imp.retreatHeadingSlot += 2;
+        imp.retreatTimeLeft = 1.1;
+        imp.retreatStartX = imp.x;
+        imp.retreatStartY = imp.y;
+        imp.retreatStartDistFromTarget = dAfter;
+        if (movedFromStart < 6) {
+          const awayH = norm(imp.x - target.x, imp.y - target.y);
+          const block = obstacleBlockingPath(
+            imp,
+            imp.x + awayH.x * 40,
+            imp.y + awayH.y * 40,
+            deps.obstacles,
+          );
+          if (block) {
+            const wp = pickObstacleWaypoint(
+              imp,
+              { x: imp.x + awayH.x * 50, y: imp.y + awayH.y * 50 },
+              block,
+              deps.obstacles,
+            );
+            imp.approachWaypointX = wp.x;
+            imp.approachWaypointY = wp.y;
+            imp.approachWaypointActive = true;
+          }
+        }
+      }
       break;
     }
     case 'charge': {
@@ -471,23 +666,38 @@ export function stepImpAi(
       if (imp.animFrame > 5 && imp.animFrame <= IMP_LUNGE.totalFrames) {
         const travelFrames = IMP_LUNGE.totalFrames - 5;
         const stepDist = IMP_LUNGE.travelDots / travelFrames;
-        const moved = trySlideMove(
-          imp.x,
-          imp.y,
-          imp.lungeDirX * stepDist,
-          imp.lungeDirY * stepDist,
-          imp.bodyR,
-          deps.obstacles,
-          deps.bodiesFor(imp.id),
-          deps.bounds,
-          imp.id,
-        );
-        imp.x = moved.x;
-        imp.y = moved.y;
+        const bodies = deps.bodiesFor(imp.id);
+        const overlapsBody = (cx: number, cy: number): boolean => {
+          for (const b of bodies) {
+            if (circlesOverlap(cx, cy, imp.bodyR, b.x, b.y, b.r)) return true;
+          }
+          return false;
+        };
+        let landed = { x: imp.x, y: imp.y };
+        let hitBodies = false;
+        for (const scale of [1, 0.7, 0.42, 0.2, 0]) {
+          const moved = trySlideMove(
+            imp.x,
+            imp.y,
+            imp.lungeDirX * stepDist * scale,
+            imp.lungeDirY * stepDist * scale,
+            imp.bodyR,
+            deps.obstacles,
+            bodies,
+            deps.bounds,
+            imp.id,
+          );
+          landed = moved;
+          hitBodies = overlapsBody(moved.x, moved.y);
+          if (!hitBodies || scale === 0) break;
+        }
+        imp.x = landed.x;
+        imp.y = landed.y;
         applyLungeHits(imp, state, {
           hero: state.hero,
           companions: state.companions,
         });
+        if (hitBodies) imp.animFrame = IMP_LUNGE.totalFrames;
       }
       if (imp.animFrame >= IMP_LUNGE.totalFrames) {
         beginImpRetreat(imp, target);
@@ -512,34 +722,89 @@ export function stepImpAi(
         imp.approachStuckFrames = 0;
         break;
       }
-      const goal = pickApproachGoal(imp, target, toTarget, impIndex, deps.obstacles);
-      if (dTarget > IMP_LUNGE_RANGE.max + 20) {
-        moveImp(imp, 0, toTarget.y, WALK_SPEED * 0.62, deps);
+      const finalGoal = pickApproachGoal(imp, target, toTarget, impIndex, deps.obstacles);
+      const blockToTarget = obstacleBlockingPath(imp, target.x, target.y, deps.obstacles);
+      const blockToGoal = obstacleBlockingPath(imp, finalGoal.x, finalGoal.y, deps.obstacles);
+      if (!imp.approachWaypointActive && (blockToTarget || blockToGoal)) {
+        const block =
+          primaryRouteObstacle(imp, finalGoal.x, finalGoal.y, deps.obstacles) ??
+          blockToGoal ??
+          blockToTarget;
+        if (!block) break;
+        const wp = pickObstacleWaypoint(imp, finalGoal, block, deps.obstacles);
+        imp.approachWaypointX = wp.x;
+        imp.approachWaypointY = wp.y;
+        imp.approachWaypointActive = true;
+        imp.approachStuckFrames = 0;
+        imp.approachStuckBestDist = dist(imp.x, imp.y, finalGoal.x, finalGoal.y);
       }
-      const progress = moveImp(imp, goal.x - imp.x, goal.y - imp.y, WALK_SPEED * 0.78, deps);
-      if (progress < 0.06) {
+      if (
+        imp.approachWaypointActive &&
+        !obstacleBlockingPath(imp, finalGoal.x, finalGoal.y, deps.obstacles) &&
+        !obstacleBlockingPath(imp, target.x, target.y, deps.obstacles)
+      ) {
+        imp.approachWaypointActive = false;
+      }
+      let moveGoal = finalGoal;
+      if (imp.approachWaypointActive) {
+        const routeBlock = primaryRouteObstacle(imp, finalGoal.x, finalGoal.y, deps.obstacles);
+        if (routeBlock) {
+          moveGoal = detourLegGoal(imp, routeBlock, finalGoal, target);
+        } else {
+          moveGoal = { x: imp.approachWaypointX, y: imp.approachWaypointY };
+        }
+        if (dist(imp.x, imp.y, moveGoal.x, moveGoal.y) < 10 && !routeBlock) {
+          imp.approachWaypointActive = false;
+          moveGoal = finalGoal;
+        }
+      }
+      const goalDistBefore = dist(imp.x, imp.y, finalGoal.x, finalGoal.y);
+      if (imp.approachStuckBestDist <= 0) imp.approachStuckBestDist = goalDistBefore;
+      if (dTarget > 150 && imp.approachStuckFrames < 3) {
+        moveImp(imp, toTarget.x, toTarget.y, WALK_SPEED * 0.92, deps);
+        break;
+      }
+      const closingBand = dTarget <= IMP_LUNGE_RANGE.max + 14 && dTarget > IMP_LUNGE_RANGE.min;
+      const ringPt = {
+        x: target.x - toTarget.x * IMP_LUNGE_RANGE.stand,
+        y: target.y - toTarget.y * IMP_LUNGE_RANGE.stand,
+      };
+      if (
+        closingBand &&
+        !obstacleBlockingPath(imp, ringPt.x, ringPt.y, deps.obstacles)
+      ) {
+        imp.approachWaypointActive = false;
+        moveImp(
+          imp,
+          ringPt.x - imp.x,
+          ringPt.y - imp.y,
+          WALK_SPEED * 0.92,
+          deps,
+        );
+      } else {
+        moveImp(imp, moveGoal.x - imp.x, moveGoal.y - imp.y, WALK_SPEED * 0.78, deps);
+      }
+      const goalDist = dist(imp.x, imp.y, finalGoal.x, finalGoal.y);
+      if (goalDist <= imp.approachStuckBestDist - APPROACH_UNSTICK_DIST) {
+        imp.approachStuckFrames = 0;
+        imp.approachStuckBestDist = goalDist;
+      } else if (goalDist >= imp.approachStuckBestDist - 0.4) {
         imp.approachStuckFrames += 1;
-        if (imp.approachStuckFrames >= 3) {
-          moveImp(imp, 0, toTarget.y, WALK_SPEED * 0.9, deps);
-          moveImp(imp, toTarget.x, toTarget.y, WALK_SPEED * 0.92, deps);
-        }
-        if (imp.approachStuckFrames >= 8) {
-          const sy = Math.sign(target.y - imp.y) || 0;
-          const sx = Math.sign(target.x - imp.x) || 0;
-          moveImp(imp, 0, sy, WALK_SPEED * 0.82, deps);
-          moveImp(imp, sx, 0, WALK_SPEED * 0.82, deps);
-          moveImp(imp, -toTarget.y, toTarget.x, WALK_SPEED * 0.65, deps);
-          moveImp(imp, toTarget.y, -toTarget.x, WALK_SPEED * 0.65, deps);
-        }
-        if (imp.approachStuckFrames >= 10) {
-          const wide = spreadStandPoint(target, toTarget, impIndex, 3.2);
-          moveImp(imp, wide.x - imp.x, wide.y - imp.y, WALK_SPEED * 0.95, deps);
-          for (const h of retreatHeadings(imp, target, imp.approachStuckFrames)) {
-            if (moveImp(imp, h.x, h.y, WALK_SPEED * 1.05, deps) > 0.1) break;
+        if (imp.approachStuckFrames >= 4 && !imp.approachWaypointActive) {
+          const block =
+            obstacleBlockingPath(imp, finalGoal.x, finalGoal.y, deps.obstacles) ??
+            obstacleBlockingPath(imp, target.x, target.y, deps.obstacles);
+          if (block) {
+            const wp = pickObstacleWaypoint(imp, finalGoal, block, deps.obstacles);
+            imp.approachWaypointX = wp.x;
+            imp.approachWaypointY = wp.y;
+            imp.approachWaypointActive = true;
+            imp.approachStuckFrames = 0;
+            imp.approachStuckBestDist = goalDist;
           }
         }
-        if (imp.approachStuckFrames >= 18) imp.approachStuckFrames = 0;
       } else {
+        imp.approachStuckBestDist = Math.min(imp.approachStuckBestDist, goalDist);
         imp.approachStuckFrames = 0;
       }
       break;
@@ -563,5 +828,12 @@ export function initImpAiFields(imp: Imp, index: number): void {
   imp.retreatStuckFrames = 0;
   imp.retreatHeadingSlot = index;
   imp.approachStuckFrames = 0;
+  imp.approachStuckBestDist = 0;
+  imp.approachWaypointActive = false;
+  imp.approachWaypointX = 0;
+  imp.approachWaypointY = 0;
+  imp.retreatStartX = 0;
+  imp.retreatStartY = 0;
+  imp.retreatStartDistFromTarget = 0;
   imp.lungeDirLocked = false;
 }

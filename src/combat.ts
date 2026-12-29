@@ -213,7 +213,7 @@ function circleRectOverlap(cx: number, cy: number, r: number, rect: Rect): boole
   return dx * dx + dy * dy < r * r;
 }
 
-function circlesOverlap(
+export function circlesOverlap(
   ax: number,
   ay: number,
   ar: number,

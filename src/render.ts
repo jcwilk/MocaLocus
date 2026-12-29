@@ -1,10 +1,8 @@
 import {
-  ARENA,
   BODY_HURTBOXES,
   BOSS_ENCOUNTER,
   MAGMA_SLAM_RADIUS,
   type Facing4,
-  type Rect,
   type SimState,
 } from './types.ts';
 import {
@@ -177,20 +175,6 @@ function limbEnd(cx: number, cy: number, deg: number, len: number): { x: number;
 function hurtTintStyle(frames: number): string | null {
   if (frames <= 0) return null;
   return frames % 2 === 1 ? 'rgba(255, 248, 248, 0.72)' : 'rgba(255, 72, 72, 0.55)';
-}
-
-function clipObstacleToPlaySurface(ob: Rect): Rect | null {
-  const inset = 36;
-  const minX = ARENA.pad + inset;
-  const maxX = ARENA.w - ARENA.pad - inset;
-  const minY = ARENA.pad + 88;
-  const maxY = ARENA.groundY - 24;
-  const x = Math.max(ob.x, minX);
-  const y = Math.max(ob.y, minY);
-  const x2 = Math.min(ob.x + ob.w, maxX);
-  const y2 = Math.min(ob.y + ob.h, maxY);
-  if (x2 <= x || y2 <= y) return null;
-  return { x, y, w: x2 - x, h: y2 - y };
 }
 
 function drawLimbBar(
@@ -1033,13 +1017,11 @@ export function renderFrame(
 
   drawMeadow(ctx, m);
   for (const ob of state.obstacles) {
-    const clipped = clipObstacleToPlaySurface(ob);
-    if (!clipped) continue;
-    const tl = worldToScreen(clipped.x, clipped.y, m);
+    const tl = worldToScreen(ob.x, ob.y, m);
     ctx.fillStyle = '#5c5c66';
-    ctx.fillRect(tl.x, tl.y, s(m, clipped.w), s(m, clipped.h));
+    ctx.fillRect(tl.x, tl.y, s(m, ob.w), s(m, ob.h));
     ctx.fillStyle = '#7e7e88';
-    ctx.fillRect(tl.x, tl.y, s(m, clipped.w), s(m, clipped.h * 0.3));
+    ctx.fillRect(tl.x, tl.y, s(m, ob.w), s(m, ob.h * 0.3));
   }
 
   ctx.save();
