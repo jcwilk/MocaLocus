@@ -3,8 +3,9 @@ import type { SimState } from './types.ts';
 import { circlesOverlap, facingFromAxes } from './combat.ts';
 import { heroChopHitFrame } from './animation.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
-/** Within this distance, swing facing can auto-adjust toward nearby imps. */
+/** Max distance to consider an imp for melee-facing decisions (overlap-only auto-turn). */
 export const HERO_CLOSE_AUTO_FACE_RANGE = 27;
+const HERO_FRONT_CHOP_THREAT_DIST = 42;
 
 const TOUCH_SLACK = 4;
 
@@ -54,40 +55,32 @@ function heroEngagingBossMelee(state: SimState, hero: Hero): boolean {
   return impInFrontOfFacing(hero.facing, hero.x, hero.y, boss.x, boss.y);
 }
 
-function scoreCloseImp(hero: Hero, imp: Imp): number {
+function impThreatInFrontOfHero(hero: Hero, imp: Imp): boolean {
   const d = heroImpTouchDistance(hero, imp);
-  if (!heroImpTouching(hero, imp)) return 1e9;
-  let score = d;
-  if (impOverlapsHero(hero, imp)) score -= 20;
-  if (impInFrontOfFacing(hero.facing, hero.x, hero.y, imp.x, imp.y)) score -= 12;
-  return score;
+  if (d > HERO_FRONT_CHOP_THREAT_DIST) return false;
+  return impInFrontOfFacing(hero.facing, hero.x, hero.y, imp.x, imp.y);
 }
 
-/** Pick swing facing at chop start: prefer touching imp in front; do not turn off boss. */
-export function pickHeroCloseSwingFacing(state: SimState, hero: Hero): Facing4 {
-  if (heroEngagingBossMelee(state, hero)) {
-    for (const imp of state.imps) {
-      if (!imp.alive) continue;
-      if (impOverlapsHero(hero, imp)) {
-        return facingFromAxes(imp.x - hero.x, imp.y - hero.y, hero.facing);
-      }
-    }
-    return hero.facing;
-  }
-
-  let best: Imp | null = null;
-  let bestScore = 1e9;
+function heroHasFrontChopThreat(state: SimState, hero: Hero): boolean {
+  if (heroEngagingBossMelee(state, hero)) return true;
   for (const imp of state.imps) {
     if (!imp.alive) continue;
-    if (heroImpTouchDistance(hero, imp) > HERO_CLOSE_AUTO_FACE_RANGE) continue;
-    const s = scoreCloseImp(hero, imp);
-    if (s < bestScore) {
-      bestScore = s;
-      best = imp;
+    if (impThreatInFrontOfHero(hero, imp)) return true;
+  }
+  return false;
+}
+
+/** Pick swing facing at chop start: only auto-turn for overlapping imps when nothing is in front. */
+export function pickHeroCloseSwingFacing(state: SimState, hero: Hero): Facing4 {
+  if (heroHasFrontChopThreat(state, hero)) return hero.facing;
+
+  for (const imp of state.imps) {
+    if (!imp.alive) continue;
+    if (impOverlapsHero(hero, imp)) {
+      return facingFromAxes(imp.x - hero.x, imp.y - hero.y, hero.facing);
     }
   }
-  if (!best) return hero.facing;
-  return facingFromAxes(best.x - hero.x, best.y - hero.y, hero.facing);
+  return hero.facing;
 }
 
 export function heroChopConnectsToImp(
@@ -98,8 +91,10 @@ export function heroChopConnectsToImp(
   hero: Hero,
   imp: Imp,
 ): boolean {
-  if (bladeHitsDrawnBody(hx, hy, swingFacing, swingFrame, imp.x, imp.y, 'imp')) {
-    return true;
+  const drawn = bladeHitsDrawnBody(hx, hy, swingFacing, swingFrame, imp.x, imp.y, 'imp');
+  if (drawn) {
+    if (impOverlapsHero(hero, imp)) return true;
+    return impInFrontOfFacing(swingFacing, hx, hy, imp.x, imp.y);
   }
   if (!heroChopHitFrame(swingFrame)) return false;
   if (!heroImpTouching(hero, imp)) return false;

@@ -15,6 +15,16 @@ const SETUPS = {
     imps: [[198, 348]],
     boss: { x: 500, y: 200 },
   },
+  topleft: {
+    hero: { x: 54, y: 114 },
+    companions: [
+      [400, 380],
+      [440, 380],
+      [480, 380],
+    ],
+    imps: null,
+    boss: { x: 500, y: 200 },
+  },
 };
 
 const sc = SETUPS[scenario];
@@ -61,26 +71,39 @@ try {
         s.companions.forEach((c, i) => {
           const p = sc.companions[i];
           if (!p) return;
+          c.ko = false;
+          c.alive = true;
+          c.hp = c.maxHp;
+          c.stance = 'hold';
           c.x = p[0];
           c.y = p[1];
           c.holdAnchorX = p[0];
           c.holdAnchorY = p[1];
         });
       }
-      const pin = sc.imps[0];
-      s.imps.forEach((imp, i) => {
-        if (i > 0) {
-          imp.alive = false;
-          imp.hp = 0;
-          return;
-        }
-        imp.alive = true;
-        imp.hp = imp.maxHp;
-        imp.x = pin[0];
-        imp.y = pin[1];
-        imp.aiPhase = 'approach';
-        imp.approachStuckFrames = 0;
-      });
+      if (sc.imps) {
+        const pin = sc.imps[0];
+        s.imps.forEach((imp, i) => {
+          if (i > 0) {
+            imp.alive = false;
+            imp.hp = 0;
+            return;
+          }
+          imp.alive = true;
+          imp.hp = imp.maxHp;
+          imp.x = pin[0];
+          imp.y = pin[1];
+          imp.aiPhase = 'approach';
+          imp.approachStuckFrames = 0;
+        });
+      } else {
+        s.imps.forEach((imp) => {
+          imp.alive = true;
+          imp.hp = imp.maxHp;
+          imp.aiPhase = 'approach';
+          imp.approachStuckFrames = 0;
+        });
+      }
       window.__C0 = s.imps.map((i) => i.aiPhase);
       window.__CC = s.imps.map(() => 0);
       window.__REV = s.imps.map(() => 0);

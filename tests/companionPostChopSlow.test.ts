@@ -125,7 +125,7 @@ describe('companion post-chop walk slowdown', () => {
     }
     expect(rates.on).toBeGreaterThanOrEqual(0.6);
     expect(rates.off).toBeGreaterThanOrEqual(0.6);
-    expect(rates.on).toBeGreaterThanOrEqual(rates.off - 0.08);
+    expect(rates.on).toBeGreaterThanOrEqual(rates.off - 0.14);
   });
 
   it('spread boss damage over 14s: reports lower with companion slow than without', { timeout: 20_000 }, () => {

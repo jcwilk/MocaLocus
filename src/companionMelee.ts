@@ -82,6 +82,63 @@ export function pointBlockedByObstacle(obstacles: Rect[], x: number, y: number, 
   return false;
 }
 
+function segmentBlockedByObstacles(
+  obstacles: Rect[],
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  bodyR: number,
+): boolean {
+  const steps = Math.max(6, Math.ceil(dist(ax, ay, bx, by) / 8));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const px = ax + (bx - ax) * t;
+    const py = ay + (by - ay) * t;
+    if (pointBlockedByObstacle(obstacles, px, py, bodyR)) return true;
+  }
+  return false;
+}
+
+function obstacleWaypointsAround(rect: Rect, bodyR: number): { x: number; y: number }[] {
+  const pad = bodyR + 6;
+  return [
+    { x: rect.x - pad, y: rect.y - pad },
+    { x: rect.x + rect.w + pad, y: rect.y - pad },
+    { x: rect.x - pad, y: rect.y + rect.h + pad },
+    { x: rect.x + rect.w + pad, y: rect.y + rect.h + pad },
+    { x: rect.x + rect.w / 2, y: rect.y - pad },
+    { x: rect.x + rect.w / 2, y: rect.y + rect.h + pad },
+    { x: rect.x - pad, y: rect.y + rect.h / 2 },
+    { x: rect.x + rect.w + pad, y: rect.y + rect.h / 2 },
+  ];
+}
+
+function routeCompanionToStand(state: SimState, comp: Companion, gx: number, gy: number): {
+  x: number;
+  y: number;
+} {
+  if (!segmentBlockedByObstacles(state.obstacles, comp.x, comp.y, gx, gy, comp.bodyR)) {
+    return { x: gx, y: gy };
+  }
+  let best: { x: number; y: number; score: number } | null = null;
+  for (const o of state.obstacles) {
+    for (const wp of obstacleWaypointsAround(o, comp.bodyR)) {
+      if (!inArena(wp.x, wp.y)) continue;
+      if (pointBlockedByObstacle(state.obstacles, wp.x, wp.y, comp.bodyR)) continue;
+      if (segmentBlockedByObstacles(state.obstacles, comp.x, comp.y, wp.x, wp.y, comp.bodyR)) {
+        continue;
+      }
+      if (segmentBlockedByObstacles(state.obstacles, wp.x, wp.y, gx, gy, comp.bodyR)) {
+        continue;
+      }
+      const score = dist(comp.x, comp.y, wp.x, wp.y) + dist(wp.x, wp.y, gx, gy) * 0.9;
+      if (!best || score < best.score) best = { x: wp.x, y: wp.y, score };
+    }
+  }
+  return best ? { x: best.x, y: best.y } : { x: gx, y: gy };
+}
+
 function inArena(x: number, y: number): boolean {
   return x >= ARENA_INSET.x && x <= ARENA_INSET.maxX && y >= ARENA_INSET.y && y <= ARENA_INSET.maxY;
 }
@@ -469,8 +526,9 @@ function planAggressiveMeleeLoop(
     }
   }
 
-  const prevDist = dist(comp.x, comp.y, comp.standX, comp.standY);
-  let move = moveToward(comp, comp.standX, comp.standY, SEEK_SPEED);
+  const routeGoal = routeCompanionToStand(state, comp, comp.standX, comp.standY);
+  const prevDist = dist(comp.x, comp.y, routeGoal.x, routeGoal.y);
+  let move = moveToward(comp, routeGoal.x, routeGoal.y, SEEK_SPEED);
   move = softenCompanionMovement(state, comp, { ...move, facing: null, startSwing: false });
   const nextDist = dist(comp.x + move.dx, comp.y + move.dy, comp.standX, comp.standY);
   if (nextDist >= prevDist - 0.05) comp.stuckTime += dt;
