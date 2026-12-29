@@ -1,3 +1,4 @@
+import { cameraWorldRect } from './playField.ts';
 import { ARENA, type Boss, type Hero } from './types.ts';
 import type { HudLayout } from './ui.ts';
 
@@ -78,11 +79,12 @@ export function clampViewOrigin(
   viewW: number,
   viewH: number,
 ): { viewLeft: number; viewTop: number } {
-  const maxLeft = Math.max(0, ARENA.w - viewW);
-  const maxTop = Math.max(0, ARENA.h - viewH);
+  const bounds = cameraWorldRect();
+  const maxLeft = Math.max(bounds.minX, bounds.maxX - viewW);
+  const maxTop = Math.max(bounds.minY, bounds.maxY - viewH);
   return {
-    viewLeft: Math.min(maxLeft, Math.max(0, viewLeft)),
-    viewTop: Math.min(maxTop, Math.max(0, viewTop)),
+    viewLeft: Math.min(maxLeft, Math.max(bounds.minX, viewLeft)),
+    viewTop: Math.min(maxTop, Math.max(bounds.minY, viewTop)),
   };
 }
 

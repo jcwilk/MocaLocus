@@ -17,7 +17,27 @@ import {
   visibleWorldView,
   worldToScreen,
 } from '../src/viewport.ts';
+import { cameraWorldRect, PLAY_FIELD_WALK_BOUNDS } from '../src/playField.ts';
 import { ARENA } from '../src/types.ts';
+
+describe('v0.2.21 view scale matches v0.2.20 ARENA dimensions', () => {
+  for (const vp of [
+    { w: 1280, h: 800 },
+    { w: 412, h: 915 },
+    { w: 780, h: 360 },
+  ]) {
+    it(`viewWFull/viewHFull on ${vp.w}×${vp.h}`, () => {
+      const layout = computeHudLayout(vp.w, vp.h, false);
+      const zoom = arenaZoomForLayout(layout);
+      const { viewWFull, viewHFull } = visibleWorldView(layout);
+      expect(viewWFull).toBeCloseTo(ARENA.w / zoom, 4);
+      expect(viewHFull).toBeCloseTo(ARENA.h / zoom, 4);
+      const view = computeArenaViewport(layout, arenaCameraFromHero(createInitialState().hero));
+      expect(view.scale).toBeCloseTo(view.drawW / view.viewW, 4);
+      expect(view.scale).toBeCloseTo(view.drawH / view.viewH, 4);
+    });
+  }
+});
 
 describe('arena viewport aspect (DR-144)', () => {
   for (const vp of [
@@ -56,16 +76,20 @@ describe('zoomed camera follow', () => {
   it('tracks the protagonist toward the target and clamps at arena edges', () => {
     const layout = computeHudLayout(412, 915, false);
     const { viewW, viewH } = visibleWorldView(layout);
+    const nearX = PLAY_FIELD_WALK_BOUNDS.minX + 4;
+    const nearY = PLAY_FIELD_WALK_BOUNDS.minY + 4;
     let cam = createArenaCamera(ARENA.w / 2, ARENA.h / 2);
     for (let i = 0; i < 120; i++) {
-      cam = stepArenaCamera(cam, ARENA.pad + 8, ARENA.pad + 8, layout, 1 / 60);
+      cam = stepArenaCamera(cam, nearX, nearY, layout, 1 / 60);
     }
+    const bounds = cameraWorldRect();
     const vp = computeArenaViewport(layout, cam);
-    expect(vp.viewLeft).toBe(0);
-    expect(vp.viewTop).toBe(0);
+    expect(vp.viewTop).toBeCloseTo(bounds.minY, 0);
+    expect(vp.viewLeft).toBeGreaterThanOrEqual(bounds.minX);
+    expect(vp.viewLeft).toBeLessThan(bounds.minX + 8);
     expect(
       heroVisibleInViewport(
-        { x: ARENA.pad + 8, y: ARENA.pad + 8, bodyR: 12 },
+        { x: nearX, y: nearY, bodyR: 12 },
         vp,
         layout.arena,
         layout,
@@ -79,24 +103,26 @@ describe('zoomed camera follow', () => {
       cam = stepArenaCamera(cam, farX, farY, layout, 1 / 60);
     }
     const vpFar = computeArenaViewport(layout, cam);
-    expect(vpFar.viewLeft + vpFar.viewW).toBeCloseTo(ARENA.w, 1);
-    expect(vpFar.viewTop).toBeGreaterThan(0);
-    expect(vpFar.viewTop + vpFar.viewH).toBeLessThanOrEqual(ARENA.h + 0.01);
+    expect(vpFar.viewLeft + vpFar.viewW).toBeLessThanOrEqual(bounds.maxX + 0.01);
+    expect(vpFar.viewLeft + vpFar.viewW).toBeGreaterThan(bounds.maxX - 8);
+    expect(vpFar.viewTop).toBeGreaterThan(bounds.minY - 0.5);
+    expect(vpFar.viewTop + vpFar.viewH).toBeLessThanOrEqual(bounds.maxY + 0.01);
     expect(
       heroVisibleInViewport({ x: farX, y: farY, bodyR: 12 }, vpFar, layout.arena, layout),
     ).toBe(true);
   });
 
-  it('never assigns a view origin that would show void outside the arena', () => {
+  it('never assigns a view origin outside the play-field camera limits', () => {
     const layout = computeHudLayout(1280, 800, false);
     const zoom = arenaZoomForLayout(layout);
+    const bounds = cameraWorldRect();
     const { viewW, viewH } = cameraViewDimensions(zoom);
     const { viewLeft, viewTop } = clampViewOrigin(-200, -100, viewW, viewH);
-    expect(viewLeft).toBe(0);
-    expect(viewTop).toBe(0);
-    const max = clampViewOrigin(ARENA.w, ARENA.h, viewW, viewH);
-    expect(max.viewLeft).toBe(ARENA.w - viewW);
-    expect(max.viewTop).toBe(ARENA.h - viewH);
+    expect(viewLeft).toBe(bounds.minX);
+    expect(viewTop).toBe(bounds.minY);
+    const max = clampViewOrigin(bounds.maxX, bounds.maxY, viewW, viewH);
+    expect(max.viewLeft).toBe(bounds.maxX - viewW);
+    expect(max.viewTop).toBe(bounds.maxY - viewH);
   });
 });
 

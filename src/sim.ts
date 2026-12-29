@@ -25,6 +25,7 @@ import {
   spreadSweepDodgeStep,
 } from './companionSpreadSweepDodge.ts';
 import { stepBossChaseMovement } from './bossChase.ts';
+import { PLAY_FIELD_WALK_BOUNDS } from './playField.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
 import {
@@ -317,12 +318,7 @@ function actorsBlockingMover(state: SimState, selfId: string): ActorBody[] {
   return out;
 }
 
-const moveBounds = {
-  minX: ARENA.pad,
-  maxX: ARENA.w - ARENA.pad,
-  minY: ARENA.pad + 60,
-  maxY: ARENA.groundY,
-};
+const moveBounds = PLAY_FIELD_WALK_BOUNDS;
 
 export function createInitialState(): SimState {
   const rechargeMax = rechargeDurationFrames(50);

@@ -37,7 +37,10 @@ import {
   isBossQuickSweepState,
 } from './bossQuickSweep.ts';
 import { impChargeLimbTuck, impChargePoseLean } from './impAI.ts';
-import { playSurfaceScreenRect } from './humanoidRenderGeometry.ts';
+import {
+  PLAY_FIELD_FILL_COLOR,
+  PLAY_FIELD_GREEN_RECT,
+} from './playField.ts';
 import {
   PAUSED_ACTION_IDS,
   PAUSED_ACTION_LABELS,
@@ -93,25 +96,23 @@ function drawOvalShadow(
   ctx.restore();
 }
 
-function drawMeadow(ctx: CanvasRenderingContext2D, m: RenderMetrics): void {
-  const { drawX: x, drawY: y, drawW: w, drawH: h } = m;
-  const a = m;
-  const sky = ctx.createLinearGradient(x, y, x, y + h * 0.45);
-  sky.addColorStop(0, '#87b8e8');
-  sky.addColorStop(1, '#c8e8f8');
-  ctx.fillStyle = sky;
-  ctx.fillRect(x, y, w, h);
+function drawMeadow(
+  ctx: CanvasRenderingContext2D,
+  layout: HudLayout,
+  m: RenderMetrics,
+): void {
+  const arena = layout.arena;
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(arena.x, arena.y, arena.w, arena.h);
 
-  const ground = ctx.createLinearGradient(x, y + h * 0.3, x, y + h);
-  ground.addColorStop(0, '#5a9a48');
-  ground.addColorStop(0.35, '#4d8c3e');
-  ground.addColorStop(1, '#3a6b2a');
-  ctx.fillStyle = ground;
-  ctx.fillRect(x, y + h * 0.28, w, h * 0.72);
-
-  ctx.strokeStyle = 'rgba(90, 60, 30, 0.55)';
-  ctx.lineWidth = Math.max(2, s(a, 6));
-  ctx.strokeRect(x + 2, y + 2, w - 4, h - 4);
+  const tl = worldToScreen(PLAY_FIELD_GREEN_RECT.minX, PLAY_FIELD_GREEN_RECT.minY, m);
+  const br = worldToScreen(PLAY_FIELD_GREEN_RECT.maxX, PLAY_FIELD_GREEN_RECT.maxY, m);
+  const gx = Math.min(tl.x, br.x);
+  const gy = Math.min(tl.y, br.y);
+  const gw = Math.abs(br.x - tl.x);
+  const gh = Math.abs(br.y - tl.y);
+  ctx.fillStyle = PLAY_FIELD_FILL_COLOR;
+  ctx.fillRect(gx, gy, gw, gh);
 }
 
 function drawEntityDamage(
@@ -286,15 +287,6 @@ function drawHumanoidPose(
     ctx.fillStyle = '#b0b0b8';
     ctx.fillRect(tip.x - s(m, 1.5), tip.y - s(m, 1.5), s(m, 3), s(m, 3));
   }
-}
-
-function drawArenaFrameOutline(ctx: CanvasRenderingContext2D, m: RenderMetrics): void {
-  const { drawX: x, drawY: y, drawW: w, drawH: h } = m;
-  ctx.save();
-  ctx.strokeStyle = 'rgba(90, 60, 30, 0.85)';
-  ctx.lineWidth = Math.max(2, s(m, 4));
-  ctx.strokeRect(x + 3, y + 3, w - 6, h - 6);
-  ctx.restore();
 }
 
 function drawEntityShadows(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimState): void {
@@ -664,8 +656,6 @@ function drawHud(
   touchStickVisual: { dx: number; dy: number } | null,
 ): void {
   const { w: cw } = layout.canvas;
-  ctx.fillStyle = 'rgba(12, 8, 6, 0.55)';
-  ctx.fillRect(layout.dock.x, layout.dock.y, layout.dock.w, layout.dock.h);
 
   const hp = state.hero.hp / state.hero.maxHp;
   ctx.fillStyle = '#2a1810';
@@ -1017,6 +1007,8 @@ export function renderFrame(
 ): void {
   const { w: cw, h: ch } = layout.canvas;
   ctx.clearRect(0, 0, cw, ch);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, cw, ch);
   const m = computeRenderMetrics(layout, camera);
 
   ctx.save();
@@ -1031,13 +1023,7 @@ export function renderFrame(
   ctx.rect(arenaClip.x, arenaClip.y, arenaClip.w, arenaClip.h);
   ctx.clip();
 
-  drawMeadow(ctx, m);
-
-  ctx.save();
-  const playClip = playSurfaceScreenRect(m);
-  ctx.beginPath();
-  ctx.rect(playClip.x, playClip.y, playClip.w, playClip.h);
-  ctx.clip();
+  drawMeadow(ctx, layout, m);
 
   for (const ob of state.obstacles) {
     const clipped = clipObstacleToPlaySurface(ob);
@@ -1091,8 +1077,6 @@ export function renderFrame(
   drawAllFloatingText(ctx, m, state);
   if (state.debugHitboxes) drawHitboxDebug(ctx, m, state);
 
-  ctx.restore();
-  drawArenaFrameOutline(ctx, m);
   ctx.restore();
   ctx.restore();
   drawHud(ctx, state, layout, t, touchStickVisual);

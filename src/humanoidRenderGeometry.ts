@@ -1,7 +1,7 @@
 import type { MinimalLimbPose } from './animation.ts';
 import { HUMANOID_DRAW, limbEndFromDeg } from './poseGeometry.ts';
 
-/** Inner play surface in screen pixels — inset past the wooden frame stroke. */
+/** World draw rect in screen pixels (no extra inset; entities may overlap black border). */
 export function playSurfaceScreenRect(draw: {
   drawX: number;
   drawY: number;
@@ -9,12 +9,11 @@ export function playSurfaceScreenRect(draw: {
   drawH: number;
   scale: number;
 }): { x: number; y: number; w: number; h: number } {
-  const inset = Math.max(3, Math.round(draw.scale * 3.2));
   return {
-    x: draw.drawX + inset,
-    y: draw.drawY + inset,
-    w: draw.drawW - inset * 2,
-    h: draw.drawH - inset * 2,
+    x: draw.drawX,
+    y: draw.drawY,
+    w: draw.drawW,
+    h: draw.drawH,
   };
 }
 
