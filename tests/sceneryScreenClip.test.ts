@@ -19,14 +19,14 @@ describe('scenery clip and anchors', () => {
   });
 
   for (const vp of VIEWPORTS) {
-    it(`${vp.tag}: play clip nests inside letterboxed draw rect`, () => {
+    it(`${vp.tag}: play draw rect matches letterboxed viewport (no frame inset)`, () => {
       const layout = computeHudLayout(vp.w, vp.h, false);
       const m = computeArenaViewport(layout, createArenaCamera(480, 360));
       const play = playSurfaceScreenRect(m);
-      expect(play.x).toBeGreaterThanOrEqual(m.drawX);
-      expect(play.y).toBeGreaterThanOrEqual(m.drawY);
-      expect(play.x + play.w).toBeLessThanOrEqual(m.drawX + m.drawW + 0.5);
-      expect(play.y + play.h).toBeLessThanOrEqual(m.drawY + m.drawH + 0.5);
+      expect(play.x).toBeCloseTo(m.drawX, 1);
+      expect(play.y).toBeCloseTo(m.drawY, 1);
+      expect(play.w).toBeCloseTo(m.drawW, 1);
+      expect(play.h).toBeCloseTo(m.drawH, 1);
     });
   }
 
