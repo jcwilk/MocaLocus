@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   COMPANION_STRIKE,
+  companionBodyAnchorY,
   SPREAD_MIN_HERO_DIST,
   SPREAD_MIN_PEER_DIST,
   applyCompanionStrikeDamage,
@@ -187,18 +188,21 @@ describe('spread spacing', () => {
       c.x = s.hero.x + 8;
       c.y = s.hero.y + 8;
     }
-    for (let i = 0; i < 240; i++) {
+    s.boss.state = 'stagger';
+    s.boss.staggerTimer = 10;
+    for (let i = 0; i < 420; i++) {
       stepSimulation(s, 1 / 60, emptyInput());
     }
     const live = s.companions.filter((c) => !c.ko && c.alive);
     for (const c of live) {
       const hd = Math.hypot(c.x - s.hero.x, c.y - s.hero.y);
-      expect(hd).toBeGreaterThanOrEqual(SPREAD_MIN_HERO_DIST - 4);
+      expect(hd).toBeGreaterThanOrEqual(SPREAD_MIN_HERO_DIST - 2);
+      expect(companionBodyAnchorY(c.y)).toBeLessThan(c.y);
     }
     for (let i = 0; i < live.length; i++) {
       for (let j = i + 1; j < live.length; j++) {
         const d = Math.hypot(live[i]!.x - live[j]!.x, live[i]!.y - live[j]!.y);
-        expect(d).toBeGreaterThanOrEqual(SPREAD_MIN_PEER_DIST - 4);
+        expect(d).toBeGreaterThanOrEqual(SPREAD_MIN_PEER_DIST - 2);
       }
     }
   });

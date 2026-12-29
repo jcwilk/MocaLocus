@@ -3,6 +3,7 @@ import { createInitialState } from '../src/sim.ts';
 import { computeHudLayout } from '../src/ui.ts';
 import {
   arenaCameraFromHero,
+  arenaViewportFitMode,
   arenaZoomForLayout,
   cameraViewDimensions,
   clampViewOrigin,
@@ -28,7 +29,12 @@ describe('arena viewport aspect (DR-144)', () => {
       const view = computeArenaViewport(layout, camera);
       const worldAspect = ARENA.w / ARENA.h;
       const drawAspect = view.drawW / view.drawH;
-      expect(drawAspect).toBeCloseTo(worldAspect, 4);
+      const fit = arenaViewportFitMode(layout);
+      if (fit === 'contain') {
+        expect(drawAspect).toBeCloseTo(worldAspect, 4);
+      } else {
+        expect(view.drawH).toBeGreaterThanOrEqual(layout.arena.h * 0.98);
+      }
       expect(view.scale).toBeCloseTo(view.drawW / view.viewW, 4);
       expect(view.scale).toBeCloseTo(view.drawH / view.viewH, 4);
       expect(view.viewW).toBeLessThan(ARENA.w);

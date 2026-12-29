@@ -23,8 +23,13 @@ export const COMPANION_STRIKE = {
 
 export const COMPANION_MELEE_RANGE = 48;
 export const COMPANION_HOLD_HERO_MELEE = 40;
-export const SPREAD_MIN_HERO_DIST = 56;
-export const SPREAD_MIN_PEER_DIST = 36;
+export const SPREAD_MIN_HERO_DIST = 72;
+export const SPREAD_MIN_PEER_DIST = 48;
+
+/** World Y of companion torso draw anchor (matches `drawCompanion`). */
+export function companionBodyAnchorY(feetY: number): number {
+  return feetY - 14;
+}
 
 export function isCompanionActionBusy(c: Companion): boolean {
   return c.swingActive || c.hitReactionTimer > 0;
@@ -138,10 +143,10 @@ export interface CompanionMoveIntent {
 
 export function spreadSpacingSatisfied(state: SimState, comp: Companion): boolean {
   const hero = state.hero;
-  if (dist(comp, hero) < SPREAD_MIN_HERO_DIST - 2) return false;
+  if (dist(comp, hero) < SPREAD_MIN_HERO_DIST) return false;
   for (const other of state.companions) {
     if (other.id === comp.id || other.ko) continue;
-    if (dist(comp, other) < SPREAD_MIN_PEER_DIST - 2) return false;
+    if (dist(comp, other) < SPREAD_MIN_PEER_DIST) return false;
   }
   return true;
 }
@@ -153,7 +158,7 @@ export function companionMoveIntent(
   target: EnemyRef | null,
 ): CompanionMoveIntent {
   const hero = state.hero;
-  const speed = 1.85;
+  const speed = stance === 'spread' ? 2.35 : 1.85;
   let wantX = comp.x;
   let wantY = comp.y;
 
@@ -170,7 +175,7 @@ export function companionMoveIntent(
       let sepY = 0;
       const hd = dist(comp, hero);
       if (hd < SPREAD_MIN_HERO_DIST && hd > 0.05) {
-        const push = (SPREAD_MIN_HERO_DIST - hd + 8) / hd;
+        const push = (SPREAD_MIN_HERO_DIST - hd + 14) / hd;
         sepX += (comp.x - hero.x) * push;
         sepY += (comp.y - hero.y) * push;
       }
@@ -178,20 +183,20 @@ export function companionMoveIntent(
         if (other.id === comp.id || other.ko) continue;
         const d = dist(comp, other);
         if (d < SPREAD_MIN_PEER_DIST && d > 0.05) {
-          const push = (SPREAD_MIN_PEER_DIST - d + 8) / d;
+          const push = (SPREAD_MIN_PEER_DIST - d + 14) / d;
           sepX += (comp.x - other.x) * push;
           sepY += (comp.y - other.y) * push;
         }
       }
       const sepLen = Math.hypot(sepX, sepY);
       if (sepLen > 0.1) {
-        const step = Math.min(28, sepLen);
+        const step = Math.min(36, sepLen);
         wantX = comp.x + (sepX / sepLen) * step;
         wantY = comp.y + (sepY / sepLen) * step;
       }
     } else {
-      wantX = hero.x + (comp.role === 'flank' ? -72 : comp.role === 'back' ? 12 : 56);
-      wantY = hero.y + (comp.role === 'back' ? 78 : 18);
+      wantX = hero.x + (comp.role === 'flank' ? -96 : comp.role === 'back' ? 24 : 84);
+      wantY = hero.y + (comp.role === 'back' ? 100 : 32);
       for (const other of state.companions) {
         if (other.id === comp.id || other.ko) continue;
         const d = dist(comp, other);
@@ -212,16 +217,6 @@ export function companionMoveIntent(
     wantY = comp.y + ((comp.y - cy) / d) * 64;
     wantX = Math.min(ARENA.w - ARENA.pad, Math.max(ARENA.pad, wantX));
     wantY = Math.min(ARENA.groundY, Math.max(ARENA.pad + 60, wantY));
-  }
-
-  if (stance === 'spread' && target && !isInBossDanger(state.boss, comp.x, comp.y)) {
-    const td = dist(comp, target);
-    if (spreadSpacingSatisfied(state, comp) && td > COMPANION_MELEE_RANGE + 16) {
-      const nx = (target.x - wantX) / td;
-      const ny = (target.y - wantY) / td;
-      wantX += nx * Math.min(10, td * 0.15);
-      wantY += ny * Math.min(10, td * 0.15);
-    }
   }
 
   const dx = Math.sign(wantX - comp.x) * Math.min(speed, Math.abs(wantX - comp.x));

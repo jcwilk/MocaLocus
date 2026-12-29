@@ -461,14 +461,50 @@ function drawCompanion(
 function drawCompanionStanceOverlays(
   ctx: CanvasRenderingContext2D,
   m: RenderMetrics,
+  layout: HudLayout,
   state: SimState,
   t: number,
 ): void {
-  for (const c of state.companions) {
-    if (c.ko || !c.alive) continue;
+  const portrait = layout.canvas.h > layout.canvas.w;
+  const live = state.companions.filter((c) => !c.ko && c.alive);
+  const lifts = new Map<string, number>();
+  for (const c of live) {
+    lifts.set(c.id, portrait ? 46 : 32);
+  }
+  if (portrait && live.length > 1) {
+    const screenPts = live.map((c) => ({
+      c,
+      p: worldToScreen(c.x, c.y - 14, m),
+      lift: lifts.get(c.id)!,
+    }));
+    screenPts.sort((a, b) => a.p.x - b.p.x);
+    for (let i = 0; i < screenPts.length; i++) {
+      for (let j = i + 1; j < screenPts.length; j++) {
+        const a = screenPts[i]!;
+        const b = screenPts[j]!;
+        const ay = a.p.y - s(m, a.lift);
+        const by = b.p.y - s(m, b.lift);
+        const dx = b.p.x - a.p.x;
+        const dy = by - ay;
+        const minD = s(m, portrait ? 26 : 20);
+        const d = Math.hypot(dx, dy);
+        if (d < minD && d > 0.01) {
+          const push = ((minD - d) / s(m, 1)) * 0.55;
+          a.lift += push * 0.5;
+          b.lift += push * 0.5;
+          lifts.set(a.c.id, a.lift);
+          lifts.set(b.c.id, b.lift);
+        }
+      }
+    }
+  }
+
+  for (const c of live) {
     const bodyP = worldToScreen(c.x, c.y - 14, m);
-    const iconR = Math.max(9, s(m, 9));
-    const p = worldToScreen(c.x, c.y - 30, m);
+    const liftWorld = lifts.get(c.id) ?? (portrait ? 46 : 32);
+    let iconR = Math.max(portrait ? 7 : 9, s(m, portrait ? 7 : 9));
+    if (portrait && live.length > 2) iconR = Math.max(6, iconR * 0.88);
+    const p = worldToScreen(c.x, c.y - 14 - liftWorld, m);
     const iconY = p.y - iconR;
     const activeStance = c.stance;
     const queued = c.queuedStance;
@@ -890,8 +926,9 @@ export function renderFrame(
   }
 
   ctx.save();
+  const arenaClip = layout.arena;
   ctx.beginPath();
-  ctx.rect(m.drawX, m.drawY, m.drawW, m.drawH);
+  ctx.rect(arenaClip.x, arenaClip.y, arenaClip.w, arenaClip.h);
   ctx.clip();
 
   drawMeadow(ctx, m);
@@ -907,7 +944,7 @@ export function renderFrame(
   for (const imp of state.imps) drawImp(ctx, m, imp, t);
   drawBoss(ctx, m, state, t);
   drawHero(ctx, m, state, t);
-  drawCompanionStanceOverlays(ctx, m, state, t);
+  drawCompanionStanceOverlays(ctx, m, layout, state, t);
 
   for (const p of state.particles) {
     const pt = worldToScreen(p.x, p.y, m);

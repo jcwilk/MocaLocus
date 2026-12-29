@@ -3,7 +3,7 @@ import type { HudLayout } from './ui.ts';
 
 /** Visible world window is ARENA / zoom (uniform DR-144 scaling). */
 export const CAMERA_ZOOM_DESKTOP = 1.85;
-export const CAMERA_ZOOM_PORTRAIT_NARROW = 2.05;
+export const CAMERA_ZOOM_PORTRAIT_NARROW = 2.75;
 export const CAMERA_FOLLOW_LAMBDA = 14;
 
 export interface ArenaCamera {
@@ -35,6 +35,12 @@ export function arenaZoomForLayout(layout: HudLayout): number {
   const isPortrait = h > w;
   if (isPortrait && w <= 480) return CAMERA_ZOOM_PORTRAIT_NARROW;
   return CAMERA_ZOOM_DESKTOP;
+}
+
+/** Portrait phone: zoom/crop (cover) so the arena fill uses vertical HUD space. */
+export function arenaViewportFitMode(layout: HudLayout): 'contain' | 'cover' {
+  const { w, h } = layout.canvas;
+  return h > w && w <= 480 ? 'cover' : 'contain';
 }
 
 export function cameraViewDimensions(zoom: number): { viewW: number; viewH: number } {
@@ -92,7 +98,11 @@ export function computeArenaViewport(
   const zoom = arenaZoomForLayout(layout);
   const viewW = ARENA.w / zoom;
   const viewH = ARENA.h / zoom;
-  const scale = Math.min(a.w / viewW, a.h / viewH);
+  const fit = arenaViewportFitMode(layout);
+  const scale =
+    fit === 'cover'
+      ? Math.max(a.w / viewW, a.h / viewH)
+      : Math.min(a.w / viewW, a.h / viewH);
   const drawW = viewW * scale;
   const drawH = viewH * scale;
   const drawX = a.x + (a.w - drawW) / 2;

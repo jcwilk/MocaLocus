@@ -9,9 +9,9 @@ import {
   isCompanionActionBusy,
   pickCompanionTarget,
   requestCompanionStance,
-  spreadSpacingSatisfied,
   tryApplyQueuedStance,
 } from './companions.ts';
+import { clampBossFeetForVisual } from './bossVisual.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import {
   ARENA,
@@ -677,6 +677,7 @@ function startBossWindup(state: SimState): void {
   state.boss.sweepHeroY = state.hero.y;
   state.boss.windupIndex += 1;
   state.stats.windUpsRead += 1;
+  clampBossFeetForVisual(state.boss);
 }
 
 function tryStartScheduledWindup(state: SimState): void {
@@ -1051,7 +1052,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
 
     comp.attackCooldown -= dt;
     let bodies = actorsBlockingMover(state, comp.id);
-    if (comp.stance === 'spread' && !spreadSpacingSatisfied(state, comp)) {
+    if (comp.stance === 'spread') {
       bodies = bodies.filter((b) => !state.companions.some((c) => c.id === b.id));
     }
     const intent = companionMoveIntent(state, comp, comp.stance, target);
@@ -1206,13 +1207,11 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       );
       boss.x = moved.x;
       boss.y = moved.y;
-      const bossMinY = ARENA.pad + 96;
-      boss.y = Math.max(bossMinY, Math.min(ARENA.groundY - 48, boss.y));
+      clampBossFeetForVisual(boss);
     } else if (boss.state === 'windup') {
-      const bossMinY = ARENA.pad + 96;
-      boss.y = Math.max(bossMinY, Math.min(ARENA.groundY - 48, boss.y));
       boss.windupTimer -= dt;
       boss.ringProgress = 1 - boss.windupTimer / boss.windupTotal;
+      clampBossFeetForVisual(boss);
       if (boss.ringProgress >= BOSS_ENCOUNTER.sweepTelegraphFrom) {
         boss.sweepVisible = true;
         boss.sweepHeroX = hero.x;
