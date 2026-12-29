@@ -20,8 +20,17 @@ const SETUPS = {
 const sc = SETUPS[scenario];
 if (!sc) throw new Error('unknown scenario ' + scenario);
 
-const { page, sleep, close, errors } = await open(mode, '?autoplay=1');
+const h = await open(mode, '?autoplay=1');
+const { page, sleep, close, errors } = h;
 try {
+  const startBtn = await page.evaluate(() => window.__RWU__.layout.splashPlay);
+  if (mode === 'desktop') {
+    await page.mouse.click(startBtn.x + startBtn.w / 2, startBtn.y + startBtn.h / 2);
+  } else {
+    await page.touchscreen.tap(startBtn.x + startBtn.w / 2, startBtn.y + startBtn.h / 2);
+  }
+  await page.waitForFunction(() => ['playing', 'intro'].includes(window.__RWU__.phase));
+  await sleep(400);
   await page.evaluate(
     ({ sc, scenarioName }) => {
       const s = window.__RWU__.state;
@@ -43,6 +52,8 @@ try {
       s.hero.vx = 0;
       s.hero.vy = 0;
       for (const c of s.companions) {
+        c.ko = true;
+        c.hp = 0;
         c.stance = 'hold';
         c.queuedStance = null;
       }
