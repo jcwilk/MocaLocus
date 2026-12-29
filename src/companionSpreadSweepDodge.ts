@@ -17,8 +17,10 @@ import type {
 import type { CompanionMeleeStep } from './companionMelee.ts';
 
 const DODGE_SPEED = 7;
-const DODGE_BURST = 8.25;
+const DODGE_BURST = 8.55;
 const REACT_WINDUP_DELAY = 0.02;
+/** boss sweep half-width (38) + companion half hurtbox (5) + margin (6) */
+const SWEEP_LATERAL_CLEAR = 49;
 
 function dist(ax: number, ay: number, bx: number, by: number): number {
   return Math.hypot(ax - bx, ay - by);
@@ -95,6 +97,24 @@ function feetClearOfSweep(
   return !partyOverlapsSweepSide(bossX, bossY, dir, feetX, feetY, 'companion');
 }
 
+/** Sideways escape point along the sweep axis (±SWEEP_LATERAL_CLEAR from boss center). */
+export function spreadSweepLateralEscapePoint(
+  bossX: number,
+  bossY: number,
+  dir: Facing4,
+  compX: number,
+  compY: number,
+): { x: number; y: number; side: 1 | -1 } {
+  const lat = lateralEscapeDir(dir);
+  const sign: 1 | -1 =
+    (compX - bossX) * lat.x + (compY - bossY) * lat.y >= 0 ? 1 : -1;
+  return {
+    x: bossX + lat.x * SWEEP_LATERAL_CLEAR * sign,
+    y: bossY + lat.y * SWEEP_LATERAL_CLEAR * sign,
+    side: sign,
+  };
+}
+
 export function pickSpreadSweepEscapeGoal(
   state: SimState,
   comp: Companion,
@@ -144,6 +164,40 @@ export function pickSpreadSweepEscapeGoal(
   if (best) return { x: best.x, y: best.y };
   const nudge = clampPoint(comp.x + away.x * 40, comp.y + away.y * 40, comp.bodyR);
   return nudge;
+}
+
+function resolveLateralEscapeGoal(
+  state: SimState,
+  comp: Companion,
+  dir: Facing4,
+): { x: number; y: number } {
+  const boss = state.boss;
+  const lat = lateralEscapeDir(dir);
+  const latPt = spreadSweepLateralEscapePoint(boss.x, boss.y, dir, comp.x, comp.y);
+  const alt = {
+    x: boss.x + lat.x * SWEEP_LATERAL_CLEAR * -latPt.side,
+    y: boss.y + lat.y * SWEEP_LATERAL_CLEAR * -latPt.side,
+  };
+  const tryGoal = (x: number, y: number) => {
+    const p = clampPoint(x, y, comp.bodyR);
+    if (!inArena(p.x, p.y, comp.bodyR)) return null;
+    if (pointBlockedByObstacle(state.obstacles, p.x, p.y, comp.bodyR)) return null;
+    if (!feetClearOfSweep(boss.x, boss.y, dir, p.x, p.y)) return null;
+    return p;
+  };
+  return tryGoal(latPt.x, latPt.y) ?? tryGoal(alt.x, alt.y) ?? pickSpreadSweepEscapeGoal(state, comp, dir);
+}
+
+function spreadNeedsLateralEscape(
+  bossX: number,
+  bossY: number,
+  dir: Facing4,
+  compX: number,
+  compY: number,
+): boolean {
+  return dir === 'left' || dir === 'right'
+    ? Math.abs(compY - bossY) < SWEEP_LATERAL_CLEAR
+    : Math.abs(compX - bossX) < SWEEP_LATERAL_CLEAR;
 }
 
 export function resetCompanionSpreadSweepDodge(comp: Companion): void {
@@ -295,7 +349,9 @@ export function spreadSweepDodgeStep(
     if (comp.swingActive && comp.swingFrame >= COMPANION_STRIKE.windupEnd) {
       // Strike windup finished; step out while follow-through frames play.
     }
-    const goal = pickSpreadSweepEscapeGoal(state, comp, dir);
+    const goal = spreadNeedsLateralEscape(boss.x, boss.y, dir, comp.x, comp.y)
+      ? resolveLateralEscapeGoal(state, comp, dir)
+      : pickSpreadSweepEscapeGoal(state, comp, dir);
     comp.sweepDodgeGoalX = goal.x;
     comp.sweepDodgeGoalY = goal.y;
     comp.sweepDodgePhase = 'moving';
@@ -323,9 +379,7 @@ export function spreadSweepDodgeStep(
       return holdStep(comp);
     }
     if (!clear) {
-      const away = primaryEscapeDir(dir);
-      const facing = facingFromAxes(away.x, away.y, comp.facing);
-      return { dx: away.x * DODGE_BURST, dy: away.y * DODGE_BURST, facing, startSwing: false };
+      return moveToward(comp, comp.sweepDodgeGoalX, comp.sweepDodgeGoalY, DODGE_BURST);
     }
     if (comp.sweepDodgeBlockedSteps >= 3) {
       const lat = lateralEscapeDir(dir);

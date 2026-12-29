@@ -158,6 +158,10 @@ export interface Imp extends EntityBase {
   retreatStartY: number;
   retreatStartDistFromTarget: number;
   lungeDirLocked: boolean;
+  /** +1 or -1: keep retreat sideway slide on this tangent sign until it fails. */
+  retreatTangentSign: number;
+  approachStuckSince: number;
+  approachStuckAnchorDist: number;
 }
 
 export interface Boss extends EntityBase {

@@ -93,6 +93,28 @@ export interface ImpTarget {
   isHero: boolean;
 }
 
+function pickAlternateImpTarget(state: SimState, imp: Imp): ImpTarget | null {
+  const current = pickImpTarget(state, imp);
+  if (!current) return null;
+  const hero = state.hero;
+  const options: ImpTarget[] = [];
+  if (hero.alive) options.push({ id: hero.id, x: hero.x, y: hero.y, isHero: true });
+  for (const c of state.companions) {
+    if (!c.ko && c.alive) options.push({ id: c.id, x: c.x, y: c.y, isHero: false });
+  }
+  let best: ImpTarget | null = null;
+  let bestScore = 1e9;
+  for (const o of options) {
+    if (o.id === current.id) continue;
+    const score = dist(imp.x, imp.y, o.x, o.y);
+    if (score < bestScore) {
+      bestScore = score;
+      best = o;
+    }
+  }
+  return best;
+}
+
 export function pickImpTarget(state: SimState, imp: Imp): ImpTarget | null {
   const hero = state.hero;
   if (!hero.alive) {
@@ -225,6 +247,9 @@ export function beginImpRetreat(imp: Imp, fromTarget: ImpTarget): void {
   imp.retreatStartY = imp.y;
   imp.retreatStartDistFromTarget = dist(imp.x, imp.y, fromTarget.x, fromTarget.y);
   imp.approachWaypointActive = false;
+  const tangent = { x: -away.y, y: away.x };
+  imp.retreatTangentSign =
+    tangent.x * (imp.x - fromTarget.x) + tangent.y * (imp.y - fromTarget.y) >= 0 ? 1 : -1;
 }
 
 export function cancelImpChargeForFastHit(imp: Imp, target: ImpTarget): void {
@@ -390,18 +415,26 @@ function touchesActorBody(
   return false;
 }
 
-function nudgeImpOffActor(imp: Imp, ax: number, ay: number, ar: number): void {
+export const IMP_SEPARATION_MAX_STEP = 7;
+
+export function nudgeImpOffActor(imp: Imp, ax: number, ay: number, ar: number): void {
   const d = dist(imp.x, imp.y, ax, ay);
   const minD = imp.bodyR + ar;
-  if (d >= minD) return;
-  if (d < 0.02) {
-    imp.x += minD + 0.5;
+  const gap = d - minD;
+  if (gap >= 0.35) return;
+  let nx = 0;
+  let ny = 1;
+  if (d >= 0.05) {
+    nx = (imp.x - ax) / d;
+    ny = (imp.y - ay) / d;
+  } else {
+    imp.x += 0.6;
     return;
   }
-  const nx = (imp.x - ax) / d;
-  const ny = (imp.y - ay) / d;
-  imp.x = ax + nx * (minD + 0.45);
-  imp.y = ay + ny * (minD + 0.45);
+  const want = minD + 0.5 - d;
+  const step = Math.min(want, IMP_SEPARATION_MAX_STEP);
+  imp.x += nx * step;
+  imp.y += ny * step;
 }
 
 function segmentHitsExpandedRect(
@@ -678,8 +711,24 @@ export function stepImpAi(
       }
       if (moved < 0.08) {
         imp.retreatStuckFrames += 1;
-        moveImp(imp, tangent.x, tangent.y, WALK_SPEED * 1.25, deps);
-        moveImp(imp, -tangent.x, -tangent.y, WALK_SPEED * 1.25, deps);
+        const sign = imp.retreatTangentSign >= 0 ? 1 : -1;
+        const slideMoved = moveImp(
+          imp,
+          tangent.x * sign,
+          tangent.y * sign,
+          WALK_SPEED * 1.25,
+          deps,
+        );
+        if (slideMoved < 0.08) {
+          imp.retreatTangentSign = -imp.retreatTangentSign;
+          moveImp(
+            imp,
+            tangent.x * -sign,
+            tangent.y * -sign,
+            WALK_SPEED * 1.25,
+            deps,
+          );
+        }
         if (imp.retreatStuckFrames >= 4) {
           imp.retreatHeadingSlot += 1;
           imp.retreatStuckFrames = 0;
@@ -825,6 +874,26 @@ export function stepImpAi(
       }
       const goalDistBefore = dist(imp.x, imp.y, finalGoal.x, finalGoal.y);
       if (imp.approachStuckBestDist <= 0) imp.approachStuckBestDist = goalDistBefore;
+      if (imp.approachStuckSince <= 0) {
+        imp.approachStuckSince = state.elapsed;
+        imp.approachStuckAnchorDist = goalDistBefore;
+      } else if (goalDistBefore <= imp.approachStuckAnchorDist - 4) {
+        imp.approachStuckSince = state.elapsed;
+        imp.approachStuckAnchorDist = goalDistBefore;
+      } else if (state.elapsed - imp.approachStuckSince >= 1) {
+        const gained = imp.approachStuckAnchorDist - goalDistBefore;
+        if (gained < 4) {
+          const perp = { x: -toTarget.y, y: toTarget.x };
+          const slot = imp.retreatHeadingSlot % 2 === 0 ? 1 : -1;
+          moveImp(imp, perp.x * slot, perp.y * slot, WALK_SPEED * 0.85, deps);
+          if (dTarget > IMP_LUNGE_RANGE.max + 18) {
+            const alt = pickAlternateImpTarget(state, imp);
+            if (alt) imp.targetId = alt.id;
+          }
+          imp.approachStuckSince = state.elapsed;
+          imp.approachStuckAnchorDist = dist(imp.x, imp.y, finalGoal.x, finalGoal.y);
+        }
+      }
       if (dTarget > 150 && imp.approachStuckFrames < 3) {
         moveImp(imp, toTarget.x, toTarget.y, WALK_SPEED * 0.92, deps);
         break;
@@ -892,7 +961,10 @@ export function initImpAiFields(imp: Imp, index: number): void {
   imp.retreatTimeLeft = 0;
   imp.retreatStuckFrames = 0;
   imp.retreatHeadingSlot = index;
+  imp.retreatTangentSign = index % 2 === 0 ? 1 : -1;
   imp.approachStuckFrames = 0;
+  imp.approachStuckSince = 0;
+  imp.approachStuckAnchorDist = 0;
   imp.approachStuckBestDist = 0;
   imp.approachWaypointActive = false;
   imp.approachWaypointX = 0;

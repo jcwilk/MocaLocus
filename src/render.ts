@@ -1032,6 +1032,13 @@ export function renderFrame(
   ctx.clip();
 
   drawMeadow(ctx, m);
+
+  ctx.save();
+  const playClip = playSurfaceScreenRect(m);
+  ctx.beginPath();
+  ctx.rect(playClip.x, playClip.y, playClip.w, playClip.h);
+  ctx.clip();
+
   for (const ob of state.obstacles) {
     const clipped = clipObstacleToPlaySurface(ob);
     if (!clipped) continue;
@@ -1041,12 +1048,6 @@ export function renderFrame(
     ctx.fillStyle = '#7e7e88';
     ctx.fillRect(tl.x, tl.y, s(m, clipped.w), s(m, clipped.h * 0.3));
   }
-
-  ctx.save();
-  const playClip = playSurfaceScreenRect(m);
-  ctx.beginPath();
-  ctx.rect(playClip.x, playClip.y, playClip.w, playClip.h);
-  ctx.clip();
 
   drawEntityShadows(ctx, m, state);
   drawCompanionStanceOverlays(ctx, m, layout, state, t);

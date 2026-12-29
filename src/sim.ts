@@ -26,6 +26,7 @@ import {
 } from './companionSpreadSweepDodge.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
+import { circlesOverlap } from './combat.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import { applyBossHitFeel, applyImpHitFeel, tickHurtTint } from './hitFeel.ts';
 import {
@@ -495,6 +496,9 @@ export function createInitialState(): SimState {
       retreatStartY: 0,
       retreatStartDistFromTarget: 0,
       lungeDirLocked: false,
+      retreatTangentSign: 1,
+      approachStuckSince: 0,
+      approachStuckAnchorDist: 0,
     };
     initImpAiFields(imp, i);
     return imp;
@@ -589,11 +593,21 @@ function koCompanion(comp: Companion): void {
   comp.queuedStance = null;
 }
 
-function tryStartHeroSwing(hero: Hero): void {
+function tryStartHeroSwing(state: SimState, hero: Hero): void {
   if (hero.swingActive || hero.state === 'dodge' || hero.state === 'interrupt') return;
   hero.walkSpotTarget = null;
   hero.vx = 0;
   hero.vy = 0;
+  for (const imp of state.imps) {
+    if (!imp.alive) continue;
+    if (
+      circlesOverlap(hero.x, hero.y, hero.bodyR, imp.x, imp.y, imp.bodyR) ||
+      Math.hypot(hero.x - imp.x, hero.y - imp.y) < hero.bodyR + imp.bodyR + 4
+    ) {
+      hero.facing = facingFromAxes(imp.x - hero.x, imp.y - hero.y, hero.facing);
+      break;
+    }
+  }
   hero.swingFrame = 0;
   hero.swingActive = true;
   hero.swingHitIds = new Set();
@@ -663,11 +677,20 @@ function applyMeleeToTarget(
   const hx = state.hero.x;
   const hy = state.hero.y;
   const frame = state.hero.swingFrame;
+  let swingFacing = attackerFacing;
+  if ('hopPhase' in target) {
+    if (
+      circlesOverlap(hx, hy, state.hero.bodyR, target.x, target.y, target.bodyR) ||
+      Math.hypot(hx - target.x, hy - target.y) < state.hero.bodyR + target.bodyR + 4
+    ) {
+      swingFacing = facingFromAxes(target.x - hx, target.y - hy, swingFacing);
+    }
+  }
   const connects =
     target === state.boss
       ? bladeHitsDrawnBody(hx, hy, attackerFacing, frame, target.x, target.y, 'boss')
       : 'hopPhase' in target
-        ? bladeHitsDrawnBody(hx, hy, attackerFacing, frame, target.x, target.y, 'imp')
+        ? bladeHitsDrawnBody(hx, hy, swingFacing, frame, target.x, target.y, 'imp')
         : false;
   if (!connects) return false;
 
@@ -1027,7 +1050,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
 
   if (input.attack && !hero.swingActive) {
     hero.walkSpotTarget = null;
-    tryStartHeroSwing(hero);
+    tryStartHeroSwing(state, hero);
   }
 
   let swingBlocksMove = hero.swingActive;
