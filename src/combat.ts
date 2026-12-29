@@ -315,6 +315,54 @@ export function feetOverlapObstacle(
   return false;
 }
 
+/** One frame of obstacle escape, capped so overlap clears over several frames. */
+export function nudgeFeetOutOfObstaclesGradual(
+  entity: { x: number; y: number; bodyR: number },
+  obstacles: Rect[],
+  bounds: MoveBounds,
+  maxStep = 7,
+): void {
+  if (!feetOverlapObstacle(entity.x, entity.y, entity.bodyR, obstacles)) return;
+  const startX = entity.x;
+  const startY = entity.y;
+  const scratch = { x: entity.x, y: entity.y, bodyR: entity.bodyR };
+  for (const o of obstacles) {
+    if (!circleRectOverlap(scratch.x, scratch.y, scratch.bodyR, o)) continue;
+    const nx = Math.max(o.x, Math.min(scratch.x, o.x + o.w));
+    const ny = Math.max(o.y, Math.min(scratch.y, o.y + o.h));
+    let dx = scratch.x - nx;
+    let dy = scratch.y - ny;
+    let dist = Math.hypot(dx, dy);
+    if (dist < 1e-4) {
+      const left = scratch.x - (o.x - scratch.bodyR);
+      const right = o.x + o.w + scratch.bodyR - scratch.x;
+      const top = scratch.y - (o.y - scratch.bodyR);
+      const bottom = o.y + o.h + scratch.bodyR - scratch.y;
+      const minEdge = Math.min(left, right, top, bottom);
+      if (minEdge === left) scratch.x = o.x - scratch.bodyR - 0.5;
+      else if (minEdge === right) scratch.x = o.x + o.w + scratch.bodyR + 0.5;
+      else if (minEdge === top) scratch.y = o.y - scratch.bodyR - 0.5;
+      else scratch.y = o.y + o.h + scratch.bodyR + 0.5;
+    } else {
+      const pen = scratch.bodyR - dist + 0.6;
+      scratch.x += (dx / dist) * pen;
+      scratch.y += (dy / dist) * pen;
+    }
+    break;
+  }
+  scratch.x = Math.min(bounds.maxX - scratch.bodyR, Math.max(bounds.minX + scratch.bodyR, scratch.x));
+  scratch.y = Math.min(bounds.maxY - scratch.bodyR, Math.max(bounds.minY + scratch.bodyR, scratch.y));
+  const total = Math.hypot(scratch.x - startX, scratch.y - startY);
+  if (total <= maxStep) {
+    entity.x = scratch.x;
+    entity.y = scratch.y;
+  } else {
+    const s = maxStep / total;
+    entity.x = startX + (scratch.x - startX) * s;
+    entity.y = startY + (scratch.y - startY) * s;
+  }
+}
+
 /** Slide feet out of scenery without a visible jump. */
 export function nudgeFeetOutOfObstacles(
   entity: { x: number; y: number; bodyR: number },

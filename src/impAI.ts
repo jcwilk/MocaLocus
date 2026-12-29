@@ -21,7 +21,7 @@ export const IMP_LUNGE_RANGE = { min: 18, max: 38, stand: 30 } as const;
 export const IMP_RETREAT_DIST = { min: 60, max: 90 } as const;
 /** Short windup (Nathan v0.2.16): ~0.35 s with small per-imp variation. */
 export const IMP_CHARGE_SECONDS = { min: 0.32, max: 0.38 } as const;
-export const IMP_RECHARGE_SECONDS = { min: 1.0, max: 1.55 } as const;
+export const IMP_RECHARGE_SECONDS = { min: 0.95, max: 1.55 } as const;
 /** During recharge, back away from party members closer than this (recharge timer unchanged). */
 export const IMP_RECHARGE_FLEE_DIST = 65;
 export const APPROACH_UNSTICK_DIST = 20;
@@ -1010,7 +1010,15 @@ export function stepImpAi(
       const awayGain = dAfter - imp.retreatStartDistFromTarget;
       const retreatComplete =
         farEnough && movedFromStart >= 12 && awayGain >= 8;
-      if (retreatComplete || imp.retreatTimeLeft <= 0) startRecharge(imp);
+      if (retreatComplete) {
+        startRecharge(imp);
+      } else if (imp.retreatTimeLeft <= 0) {
+        if (movedFromStart >= 12 || imp.retreatTimeLeft < -1) {
+          startRecharge(imp);
+        } else {
+          moveImp(imp, awayH.x, awayH.y, WALK_SPEED * 1.35, deps);
+        }
+      }
       break;
     }
     case 'charge': {
