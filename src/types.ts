@@ -142,6 +142,11 @@ export interface Imp extends EntityBase {
   lungeDirY: number;
   lungeHitIds: Set<string>;
   rechargeTimer: number;
+  retreatTimeLeft: number;
+  retreatStuckFrames: number;
+  retreatHeadingSlot: number;
+  approachStuckFrames: number;
+  lungeDirLocked: boolean;
 }
 
 export interface Boss extends EntityBase {

@@ -1031,12 +1031,6 @@ export function renderFrame(
   ctx.rect(arenaClip.x, arenaClip.y, arenaClip.w, arenaClip.h);
   ctx.clip();
 
-  ctx.save();
-  const playClip = playSurfaceScreenRect(m);
-  ctx.beginPath();
-  ctx.rect(playClip.x, playClip.y, playClip.w, playClip.h);
-  ctx.clip();
-
   drawMeadow(ctx, m);
   for (const ob of state.obstacles) {
     const clipped = clipObstacleToPlaySurface(ob);
@@ -1047,7 +1041,12 @@ export function renderFrame(
     ctx.fillStyle = '#7e7e88';
     ctx.fillRect(tl.x, tl.y, s(m, clipped.w), s(m, clipped.h * 0.3));
   }
-  drawArenaFrameOutline(ctx, m);
+
+  ctx.save();
+  const playClip = playSurfaceScreenRect(m);
+  ctx.beginPath();
+  ctx.rect(playClip.x, playClip.y, playClip.w, playClip.h);
+  ctx.clip();
 
   drawEntityShadows(ctx, m, state);
   drawCompanionStanceOverlays(ctx, m, layout, state, t);
@@ -1092,6 +1091,7 @@ export function renderFrame(
   if (state.debugHitboxes) drawHitboxDebug(ctx, m, state);
 
   ctx.restore();
+  drawArenaFrameOutline(ctx, m);
   ctx.restore();
   ctx.restore();
   drawHud(ctx, state, layout, t, touchStickVisual);

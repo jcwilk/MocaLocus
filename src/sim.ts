@@ -73,6 +73,8 @@ import {
 } from './combat.ts';
 import {
   beginImpRetreat,
+  enforceImpSoftSeparation,
+  IMP_LUNGE_RANGE,
   initImpAiFields,
   pickImpTarget,
   stepImpAi,
@@ -464,6 +466,11 @@ export function createInitialState(): SimState {
       lungeDirY: 0,
       lungeHitIds: new Set(),
       rechargeTimer: 0,
+      retreatTimeLeft: 0,
+      retreatStuckFrames: 0,
+      retreatHeadingSlot: 0,
+      approachStuckFrames: 0,
+      lungeDirLocked: false,
     };
     initImpAiFields(imp, i);
     return imp;
@@ -589,7 +596,7 @@ function tickHeroRecharge(hero: Hero): void {
   }
 }
 
-function cancelImpCharge(state: SimState, imp: Imp, fromJab: boolean): void {
+function cancelImpCharge(state: SimState, imp: Imp, _fromJab: boolean): void {
   if (imp.aiPhase !== 'charge' && !imp.charging) return;
   const target = pickImpTarget(state, imp);
   if (target) beginImpRetreat(imp, target);
@@ -597,7 +604,6 @@ function cancelImpCharge(state: SimState, imp: Imp, fromJab: boolean): void {
   imp.chargeTimer = 0;
   imp.lungeCooldown = 0.85;
   imp.hitFlash = 0.25;
-  spawnDamageNumber(imp, fromJab ? 'STOP!' : 'BREAK', false);
   spawnParticle(state, imp.x, imp.y - 10, 'spark', 210, 10);
 }
 
@@ -1159,7 +1165,30 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
 
   const impDeps: ImpAiDeps = {
     obstacles: state.obstacles,
-    bodiesFor: (id) => actorsBlockingMover(state, id),
+    bodiesFor: (id) => {
+      let bodies = actorsBlockingMover(state, id);
+      const imp = state.imps.find((i) => i.id === id);
+      if (imp?.aiPhase === 'retreat') {
+        const holdIds = new Set(
+          state.companions.filter((c) => !c.ko && c.alive && c.stance === 'hold').map((c) => c.id),
+        );
+        bodies = bodies.filter(
+          (b) => b.id !== state.hero.id && !holdIds.has(b.id) && !state.imps.some((o) => o.id === b.id),
+        );
+      } else if (imp?.aiPhase === 'approach') {
+        const holdIds = new Set(
+          state.companions.filter((c) => !c.ko && c.alive && c.stance === 'hold').map((c) => c.id),
+        );
+        if (holdIds.size > 0) bodies = bodies.filter((b) => !holdIds.has(b.id));
+        const dHero = Math.hypot(imp.x - state.hero.x, imp.y - state.hero.y);
+        if (dHero > IMP_LUNGE_RANGE.max + 10) {
+          bodies = bodies.filter(
+            (b) => b.id !== state.hero.id && !state.imps.some((o) => o.id === b.id),
+          );
+        }
+      }
+      return bodies;
+    },
     bounds: moveBounds,
   };
   for (let impIndex = 0; impIndex < state.imps.length; impIndex++) {
@@ -1174,6 +1203,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       imp.alive = false;
     }
   }
+  enforceImpSoftSeparation(state, moveBounds);
 
   const boss = state.boss;
   if (boss.alive) {
