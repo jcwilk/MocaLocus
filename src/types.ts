@@ -128,6 +128,12 @@ export interface Imp extends EntityBase {
   chargeTotal: number;
   animFrame: number;
   animKind: 'idle' | 'hop' | 'lunge' | 'bite';
+  aiPhase: 'approach' | 'charge' | 'lunge' | 'retreat' | 'recharge';
+  targetId: string | null;
+  lungeDirX: number;
+  lungeDirY: number;
+  lungeHitIds: Set<string>;
+  rechargeTimer: number;
 }
 
 export interface Boss extends EntityBase {
@@ -144,6 +150,8 @@ export interface Boss extends EntityBase {
   sweepHeroX: number;
   sweepHeroY: number;
   sweepVisible: boolean;
+  /** Seconds left of post-interrupt vulnerability while still chasing. */
+  vulnerableTimer: number;
 }
 
 export interface Particle {
@@ -196,7 +204,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.14-spread-slots-camera';
+export const VERSION = 'v0.2.15-fast-hits-imp-ai';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {
@@ -238,7 +246,7 @@ export const COMBAT = {
   armorBreakDamageMult: 1.35,
   chopMoveSpeedRatio: 0.5,
   heavyKnockbackPx: 18,
-  lightFlinchPx: 3,
+  lightFlinchPx: 0,
   bossHp: 440,
   impHp: 55,
   bodyHero: 14,

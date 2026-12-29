@@ -27,7 +27,11 @@ export function companionBodyAnchorY(feetY: number): number {
 }
 
 export function isCompanionActionBusy(c: Companion): boolean {
-  return c.swingActive || c.hitReactionTimer > 0;
+  return (
+    c.swingActive ||
+    (c.hitReactionTimer > 0 &&
+      (c.hitReaction === 'knockback' || c.hitReaction === 'knockdown'))
+  );
 }
 
 export function companionStrikeDamage(role: Companion['role']): number {
@@ -250,7 +254,7 @@ export function applyCompanionStrikeDamage(
   if (state.boss.id === targetId && state.boss.alive) {
     dmg = damageWithArmorBreak(dmg, state.boss.armorBreakTimer);
     applyEntityDamage(state.boss, dmg, false);
-    applyBossHitFeel(state.boss, 'flinch');
+    applyBossHitFeel(state.boss, 'flinch', { movementLock: false });
     if (state.boss.hp <= 0) {
       state.boss.hp = 0;
       state.boss.alive = false;
@@ -262,7 +266,7 @@ export function applyCompanionStrikeDamage(
   if (imp) {
     dmg = damageWithArmorBreak(dmg, imp.armorBreakTimer);
     applyEntityDamage(imp, dmg, false);
-    applyImpHitFeel(imp, 'flinch');
+    applyImpHitFeel(imp, 'flinch', { movementLock: false });
     if (imp.hp <= 0) {
       imp.hp = 0;
       imp.alive = false;

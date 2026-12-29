@@ -29,7 +29,6 @@ import {
   VERSION,
   type Boss,
   type Companion,
-  BODY_HURTBOXES,
   type CompanionStance,
   type DamageNumber,
   type Hero,
@@ -49,7 +48,6 @@ import {
   damageWithArmorBreak,
   axisVelocity,
   classifyHitReaction,
-  bodiesOverlap,
   facingFromAxes,
   heroSwingMoveInputLocked,
   isDamageNumberSettling,
@@ -68,10 +66,13 @@ import {
   type ActorBody,
 } from './combat.ts';
 import {
-  heroChopHitFrame,
-  HERO_FLINCH,
-  IMP_LUNGE,
-} from './animation.ts';
+  beginImpRetreat,
+  initImpAiFields,
+  pickImpTarget,
+  stepImpAi,
+  type ImpAiDeps,
+} from './impAI.ts';
+import { heroChopHitFrame, HERO_FLINCH } from './animation.ts';
 
 const IMP_IDS = ['imp0', 'imp1', 'imp2'] as const;
 
@@ -400,6 +401,7 @@ export function createInitialState(): SimState {
     ringProgress: 0,
     staggerTimer: 0,
     vulnerable: false,
+    vulnerableTimer: 0,
     stompPhase: 0,
     interrupted: false,
     facing: 'down',
@@ -409,30 +411,40 @@ export function createInitialState(): SimState {
     sweepVisible: false,
   };
 
-  const imps: Imp[] = IMP_IDS.map((id, i) => ({
-    id,
-    x: ARENA.w * 0.28 + (i % 2) * ARENA.w * 0.44,
-    y: ARENA.groundY - 70 - Math.floor(i / 2) * 36,
-    hp: COMBAT.impHp,
-    maxHp: COMBAT.impHp,
-    alive: true,
-    bodyR: COMBAT.bodyImp,
-    damageNumber: null,
-    hitReaction: 'none',
-    hitReactionTimer: 0,
-    hitFlash: 0,
-    hurtTintFrames: 0,
-    armorBreakTimer: 0,
-    armorBreakFlash: 0,
-    hopPhase: i * 0.7,
-    lungeCooldown: 0.8 + i * 0.2,
-    facing: 'down',
-    charging: false,
-    chargeTimer: 0,
-    chargeTotal: COMBAT.impChargeDuration,
-    animFrame: 0,
-    animKind: 'idle',
-  }));
+  const imps: Imp[] = IMP_IDS.map((id, i) => {
+    const imp: Imp = {
+      id,
+      x: ARENA.w * 0.28 + (i % 2) * ARENA.w * 0.44,
+      y: ARENA.groundY - 70 - Math.floor(i / 2) * 36,
+      hp: COMBAT.impHp,
+      maxHp: COMBAT.impHp,
+      alive: true,
+      bodyR: COMBAT.bodyImp,
+      damageNumber: null,
+      hitReaction: 'none',
+      hitReactionTimer: 0,
+      hitFlash: 0,
+      hurtTintFrames: 0,
+      armorBreakTimer: 0,
+      armorBreakFlash: 0,
+      hopPhase: i * 0.7,
+      lungeCooldown: 0.8 + i * 0.2,
+      facing: 'down',
+      charging: false,
+      chargeTimer: 0,
+      chargeTotal: COMBAT.impChargeDuration,
+      animFrame: 0,
+      animKind: 'idle',
+      aiPhase: 'approach',
+      targetId: null,
+      lungeDirX: 0,
+      lungeDirY: 0,
+      lungeHitIds: new Set(),
+      rechargeTimer: 0,
+    };
+    initImpAiFields(imp, i);
+    return imp;
+  });
 
   return {
     phase: 'splash',
@@ -548,8 +560,10 @@ function tickHeroRecharge(hero: Hero): void {
 }
 
 function cancelImpCharge(state: SimState, imp: Imp, fromJab: boolean): void {
-  if (!imp.charging) return;
-  imp.charging = false;
+  if (imp.aiPhase !== 'charge' && !imp.charging) return;
+  const target = pickImpTarget(state, imp);
+  if (target) beginImpRetreat(imp, target);
+  else imp.aiPhase = 'recharge';
   imp.chargeTimer = 0;
   imp.lungeCooldown = 0.85;
   imp.hitFlash = 0.25;
@@ -557,32 +571,21 @@ function cancelImpCharge(state: SimState, imp: Imp, fromJab: boolean): void {
   spawnParticle(state, imp.x, imp.y - 10, 'spark', 210, 10);
 }
 
-function staggerBossFromInterrupt(state: SimState, label: string): void {
+function interruptBossWindupFromJab(state: SimState): void {
   const boss = state.boss;
   if (boss.state !== 'windup') return;
-  boss.state = 'stagger';
-  boss.staggerTimer = TIMING.staggerDuration;
-  boss.vulnerable = true;
+  boss.state = 'chase';
   boss.windupTimer = 0;
-  boss.interrupted = true;
   boss.ringProgress = 0;
   boss.sweepVisible = false;
   state.stats.interrupts += 1;
-  spawnDamageNumber(boss, label, false);
-  spawnParticle(state, boss.x, boss.y - 20, 'spark', 45, 20);
-  state.screenShake = 0.25;
+  spawnParticle(state, boss.x, boss.y - 20, 'spark', 45, 12);
 }
 
 function applyArmorBreakFromFullChop(state: SimState, target: Imp | Boss): void {
   target.armorBreakTimer = COMBAT.armorBreakDuration;
   target.armorBreakFlash = 0.35;
   spawnParticle(state, target.x, target.y - 18, 'shatter', 48, 14);
-}
-
-function resetHeroRechargeFromEnemyHit(hero: Hero): void {
-  if (hero.swingActive) return;
-  hero.recharge = 0;
-  hero.rechargeReadyFlash = 0;
 }
 
 function applyMeleeToTarget(
@@ -617,17 +620,22 @@ function applyMeleeToTarget(
   swingHits.add(hitId);
 
   if (partialBossInterrupt) {
-    staggerBossFromInterrupt(state, 'JAB!');
+    interruptBossWindupFromJab(state);
   }
 
-  if (!full && 'charging' in target && target.charging) {
-    cancelImpCharge(state, target, true);
+  if (!full && 'hopPhase' in target) {
+  const impTarget = target as Imp;
+    if (impTarget.aiPhase === 'charge' || impTarget.charging) {
+      cancelImpCharge(state, impTarget, true);
+    }
   }
 
   let dmg = swingDamage(attackerStrength, recharge, rechargeMax);
   dmg = damageWithArmorBreak(dmg, target.armorBreakTimer);
   if (full && target === state.boss && state.boss.vulnerable) dmg *= COMBAT.vulnerableMult;
-  const willApplyDamage = full || !('charging' in target) || !target.charging;
+  const impCharging =
+    'hopPhase' in target && (target.aiPhase === 'charge' || target.charging);
+  const willApplyDamage = full || !impCharging;
   if (willApplyDamage) {
     const isCrit =
       swingAllowsCrit(recharge, rechargeMax) && seededUnit(state.statsSeed++) < COMBAT.critChance;
@@ -640,14 +648,13 @@ function applyMeleeToTarget(
     }
   }
   const reaction = swingHitReaction(recharge, rechargeMax);
+  const fast = !full;
   if (target === state.boss) {
-    applyBossHitFeel(target, reaction);
+    applyBossHitFeel(target, reaction, { movementLock: false });
   } else if ('hopPhase' in target) {
-    applyImpHitFeel(target, reaction);
+    applyImpHitFeel(target, reaction, { movementLock: !fast });
   }
   if (full) {
-    pushFromFacing(target, attackerFacing, swingPushPower(recharge, rechargeMax));
-  } else if (reaction === 'flinch') {
     pushFromFacing(target, attackerFacing, swingPushPower(recharge, rechargeMax));
   }
   spawnParticle(state, target.x, target.y - 16, 'spark', 42, 5);
@@ -738,7 +745,11 @@ function resolveMagmaBurst(state: SimState): void {
     state.stats.damageTaken += dmg;
     spawnDamageNumber(state.hero, `-${dmg}`, false);
     state.hero.hitReaction = classifyHitReaction(dmg, state.hero.maxHp);
-    state.hero.hitReactionTimer = 0.35;
+    state.hero.hitReactionTimer =
+      state.hero.hitReaction === 'knockback' || state.hero.hitReaction === 'knockdown'
+        ? 0.35
+        : 0;
+    state.hero.hurtTintFrames = 3;
     state.hero.hitFlash = 0.35;
     if (state.hero.hp <= 0) {
       state.hero.alive = false;
@@ -755,7 +766,8 @@ function resolveMagmaBurst(state: SimState): void {
       spawnDamageNumber(comp, `-${dmg}`, false);
       comp.hitFlash = 0.35;
       comp.hitReaction = 'flinch';
-      comp.hitReactionTimer = 0.25;
+      comp.hitReactionTimer = 0;
+      comp.hurtTintFrames = 3;
       if (comp.hp <= 0) koCompanion(comp);
     }
   }
@@ -920,7 +932,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
   };
 
-  if (hero.hitReaction !== 'none') {
+  if (hero.hitReaction !== 'none' || hero.hurtTintFrames > 0) {
     hero.flinchAnimFrame = Math.min(
       HERO_FLINCH.totalFrames - 1,
       hero.flinchAnimFrame + 1,
@@ -1114,97 +1126,18 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (!comp.ko && comp.alive) pushCompanionOutOfBossBody(state, comp);
   }
 
-  for (const imp of state.imps) {
+  const impDeps: ImpAiDeps = {
+    obstacles: state.obstacles,
+    bodiesFor: (id) => actorsBlockingMover(state, id),
+    bounds: moveBounds,
+  };
+  for (let impIndex = 0; impIndex < state.imps.length; impIndex++) {
+    const imp = state.imps[impIndex]!;
     if (!imp.alive) continue;
     imp.hopPhase += dt * 6;
     imp.lungeCooldown -= dt;
-    if (!entitySettling(hero)) {
-      const toHero = norm({ x: hero.x - imp.x, y: hero.y - imp.y });
-      const bodies = actorsBlockingMover(state, imp.id);
-      const moved = trySlideMove(
-        imp.x,
-        imp.y,
-        toHero.x * WALK_SPEED * 0.65,
-        toHero.y * WALK_SPEED * 0.85,
-        imp.bodyR,
-        state.obstacles,
-        bodies,
-        moveBounds,
-        imp.id,
-      );
-      imp.x = moved.x;
-      imp.y = moved.y;
-      imp.facing = facingFromAxes(toHero.x, toHero.y, imp.facing);
-      if (
-        !imp.charging &&
-        imp.lungeCooldown <= 0 &&
-        dist(imp, hero) < 38 &&
-        dist(imp, hero) > 18
-      ) {
-        imp.charging = true;
-        imp.animKind = 'lunge';
-        imp.animFrame = 0;
-        imp.chargeTimer = IMP_LUNGE.totalFrames / 60;
-        imp.lungeCooldown = 0.4;
-      }
-      if (imp.charging) {
-        imp.animFrame += 1;
-        if (imp.animFrame > 5 && imp.animFrame <= IMP_LUNGE.totalFrames) {
-          const travelFrames = IMP_LUNGE.totalFrames - 5;
-          const stepDist = IMP_LUNGE.travelDots / travelFrames;
-          imp.x += toHero.x * stepDist;
-          imp.y += toHero.y * stepDist;
-        }
-        if (imp.animFrame >= IMP_LUNGE.totalFrames) {
-          imp.charging = false;
-          imp.animKind = 'idle';
-          imp.lungeCooldown = 1.15;
-          if (
-            !entitySettling(hero) &&
-            bodiesOverlap(
-              imp.x,
-              imp.y,
-              BODY_HURTBOXES.imp,
-              hero.x,
-              hero.y,
-              BODY_HURTBOXES.hero,
-            )
-          ) {
-            const dmg = 6;
-            hero.hp = Math.max(0, hero.hp - dmg);
-            state.stats.damageTaken += dmg;
-            spawnDamageNumber(hero, `-${dmg}`, false);
-            hero.hitReaction = classifyHitReaction(dmg, hero.maxHp);
-            hero.hitReactionTimer = 0.2;
-            hero.hitFlash = 0.35;
-            resetHeroRechargeFromEnemyHit(hero);
-            if (hero.hp <= 0) {
-              state.hero.alive = false;
-              state.phase = 'defeat';
-            }
-          }
-          for (const comp of state.companions) {
-            if (comp.ko || !comp.alive || entitySettling(comp)) continue;
-            if (
-              bodiesOverlap(
-                imp.x,
-                imp.y,
-                BODY_HURTBOXES.imp,
-                comp.x,
-                comp.y,
-                BODY_HURTBOXES.companion,
-              )
-            ) {
-              const cdmg = COMPANION_DAMAGE.impLunge;
-              comp.hp = Math.max(0, comp.hp - cdmg);
-              spawnDamageNumber(comp, `-${cdmg}`, false);
-              comp.hitFlash = 0.3;
-              if (comp.hp <= 0) koCompanion(comp);
-            }
-          }
-        }
-      }
-    }
+    if (!imp.lungeHitIds) imp.lungeHitIds = new Set();
+    stepImpAi(imp, state, dt, impDeps, impIndex);
     if (imp.hp <= 0) {
       imp.hp = 0;
       imp.alive = false;
@@ -1214,6 +1147,10 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   const boss = state.boss;
   if (boss.alive) {
     boss.stompPhase += dt * 4;
+    if (boss.vulnerableTimer > 0) {
+      boss.vulnerableTimer = Math.max(0, boss.vulnerableTimer - dt);
+      if (boss.vulnerableTimer <= 0) boss.vulnerable = false;
+    }
     if (boss.state === 'stagger') {
       boss.staggerTimer -= dt;
       if (boss.staggerTimer <= 0) {

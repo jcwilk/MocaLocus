@@ -52,6 +52,24 @@ describe('immediate entity damage (interim rule)', () => {
     expect(imp.hitFlash).toBeGreaterThan(0);
   });
 
+  it('merges into a resting numeric floater', () => {
+    const entity = {
+      hp: 40,
+      damageNumber: {
+        text: '4',
+        frame: 70,
+        phase: 'rest' as const,
+        isCrit: false,
+        armorBreakTint: false,
+      },
+      armorBreakTimer: 0,
+    };
+    applyEntityDamage(entity, 8, false);
+    expect(entity.damageNumber?.text).toBe('12');
+    expect(entity.damageNumber?.frame).toBe(0);
+    expect(entity.damageNumber?.phase).toBe('bounce');
+  });
+
   it('mergeDamageNumber restarts bounce for a new stack', () => {
     const entity = { hp: 10, damageNumber: null, armorBreakTimer: 0 };
     mergeDamageNumber(entity, 4, true);

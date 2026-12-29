@@ -36,11 +36,11 @@ function setupBossFight(heroNearBoss: boolean) {
 }
 
 describe('spread companion attack rate', () => {
-  it('each companion swings at least twice in 14s near the boss', () => {
+  it('each companion swings at least twice in 10s near the boss', () => {
     const s = setupBossFight(true);
     setPartyCompanionStance(s, 'spread');
     const perComp = new Map<string, number>();
-    for (let i = 0; i < 14 * 60; i++) {
+    for (let i = 0; i < 10 * 60; i++) {
       const before = s.companions.map((c) => ({ id: c.id, swing: c.swingActive }));
       stepSimulation(s, 1 / 60, emptyInput());
       for (const row of before) {
@@ -56,16 +56,16 @@ describe('spread companion attack rate', () => {
     }
   });
 
-  it('spread totals at least one third of aggressive over 14s (near and far)', () => {
+  it('spread totals at least one third of aggressive over 10s (near and far)', () => {
     const scenarios = [true, false] as const;
     for (const near of scenarios) {
       const aggressive = setupBossFight(near);
       setPartyCompanionStance(aggressive, 'aggressive');
-      const aggSwings = countCompanionSwingStarts(aggressive, 14);
+      const aggSwings = countCompanionSwingStarts(aggressive, 10);
 
       const spread = setupBossFight(near);
       setPartyCompanionStance(spread, 'spread');
-      const sprSwings = countCompanionSwingStarts(spread, 14);
+      const sprSwings = countCompanionSwingStarts(spread, 10);
 
       expect(sprSwings).toBeGreaterThanOrEqual(Math.floor(aggSwings / 3));
     }
