@@ -182,9 +182,45 @@ function rotateChopForFacing(base: MinimalLimbPose, facing: Facing4): MinimalLim
   };
 }
 
+const CHOP_WEAPON_UP = [
+  { ox: -2, oy: -22, reach: 34, thick: 24 },
+  { ox: 0, oy: -34, reach: 42, thick: 26 },
+  { ox: 4, oy: -20, reach: 36, thick: 24 },
+] as const;
+
+const CHOP_WEAPON_DOWN = [
+  { ox: 2, oy: -18, reach: 34, thick: 24 },
+  { ox: 0, oy: -4, reach: 40, thick: 26 },
+  { ox: -2, oy: 10, reach: 36, thick: 24 },
+] as const;
+
 export function heroChopPose(facing: Facing4, swingFrame: number): MinimalLimbPose {
   const step = heroChopStep(swingFrame);
-  return rotateChopForFacing(chopRight[step]!, facing);
+  let pose = rotateChopForFacing(chopRight[step]!, facing);
+  if (facing === 'up') {
+    const w = CHOP_WEAPON_UP[step]!;
+    pose = {
+      ...pose,
+      weaponOx: w.ox,
+      weaponOy: w.oy,
+      weaponReach: w.reach,
+      weaponThickness: w.thick,
+      hurtboxShiftX: 0,
+      hurtboxShiftY: 0,
+    };
+  } else if (facing === 'down') {
+    const w = CHOP_WEAPON_DOWN[step]!;
+    pose = {
+      ...pose,
+      weaponOx: w.ox,
+      weaponOy: w.oy,
+      weaponReach: w.reach,
+      weaponThickness: w.thick,
+      hurtboxShiftX: 0,
+      hurtboxShiftY: 0,
+    };
+  }
+  return pose;
 }
 
 const walkSide: MinimalLimbPose[] = [
@@ -369,7 +405,7 @@ export function bossClawPose(ringProgress: number): MinimalLimbPose {
   if (windup) {
     return {
       torsoOx: 0,
-      torsoOy: -strikeT * 4,
+      torsoOy: -strikeT * 2,
       torsoLeanX: -2,
       headTiltDeg: -8,
       armDeg: 120 + strikeT * 40,
@@ -382,7 +418,7 @@ export function bossClawPose(ringProgress: number): MinimalLimbPose {
       weaponReach: 0,
       weaponThickness: 0,
       weaponOx: -20 - strikeT * 8,
-      weaponOy: -40 - strikeT * 12,
+      weaponOy: -28 - strikeT * 8,
     };
   }
   const t = Math.min(1, strikeT);

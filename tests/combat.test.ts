@@ -246,9 +246,15 @@ describe('uncharged interrupts & armor break simulation', () => {
   it('companion hits gain Armor Break bonus damage', () => {
     const s = createInitialState();
     s.phase = 'playing';
+    const comp = s.companions[0]!;
+    comp.x = 400;
+    comp.y = 360;
+    comp.facing = 'right';
     s.boss.alive = true;
-    s.boss.x = s.companions[0]!.x + 20;
-    s.boss.y = s.companions[0]!.y;
+    s.boss.x = comp.x + 14;
+    s.boss.y = comp.y;
+    s.boss.state = 'stagger';
+    s.boss.staggerTimer = 3;
     s.boss.armorBreakTimer = 2;
     s.boss.damageNumber = null;
     s.companions[0]!.attackCooldown = 0;
@@ -341,25 +347,30 @@ describe('hit reactions & damage numbers', () => {
     ).toBeNull();
   });
 
-  it('waits to apply hits while damage number is settling', () => {
+  it('registers chop hits while a damage number is active (immediate hp + merged floater)', () => {
     const s = createInitialState();
     s.phase = 'playing';
-    s.imps[0]!.x = s.hero.x + 28;
-    s.imps[0]!.y = s.hero.y;
+    const imp = s.imps[0]!;
+    imp.x = s.hero.x + 28;
+    imp.y = s.hero.y;
+    imp.damageNumber = null;
     s.hero.facing = 'right';
     s.hero.recharge = s.hero.rechargeMax;
-    s.imps[0]!.damageNumber = {
+    imp.damageNumber = {
       text: '5',
       frame: 0,
       phase: 'bounce',
       isCrit: false,
       armorBreakTint: false,
     };
-    const hp0 = s.imps[0]!.hp;
+    const hp0 = imp.hp;
     s.hero.swingActive = true;
+    s.hero.swingHitIds = new Set();
     s.hero.swingFrame = DEED_STRIKES.windupEnd;
     stepSimulation(s, 1 / 60, emptyInput());
-    expect(s.imps[0]!.hp).toBe(hp0);
+    expect(s.hero.swingHitIds.has(imp.id)).toBe(true);
+    expect(imp.hp).toBeLessThan(hp0);
+    expect(Number(imp.damageNumber?.text)).toBeGreaterThan(5);
   });
 });
 

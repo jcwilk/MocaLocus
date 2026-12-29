@@ -219,24 +219,23 @@ function drawHumanoidPose(
   ctx.fill();
   ctx.restore();
 
-  drawLimbBar(ctx, m, -bw / 4, shoulderY, pose.legDegL, 9, accent);
-  drawLimbBar(ctx, m, bw / 4, shoulderY, pose.legDegR, 9, accent);
-  drawLimbBar(ctx, m, -bw / 2, shoulderY, pose.offArmDeg, 8, accent);
-  drawLimbBar(ctx, m, bw / 2, shoulderY, pose.armDeg, 8, accent);
+  drawLimbBar(ctx, m, -bw / 4, shoulderY + s(m, 2), pose.legDegL, 8, accent);
+  drawLimbBar(ctx, m, bw / 4, shoulderY + s(m, 2), pose.legDegR, 8, accent);
+  drawLimbBar(ctx, m, -bw / 2 + s(m, 1), shoulderY, pose.offArmDeg, 5, accent);
+  const weaponShoulderX = bw / 2 - s(m, 1);
+  drawLimbBar(ctx, m, weaponShoulderX, shoulderY, pose.armDeg, 7, bodyColor);
 
   if (opts.weapon) {
-    const hand = limbEnd(bw / 2, shoulderY, pose.armDeg, s(m, 8));
-    const tip = limbEnd(hand.x, hand.y, pose.weaponDeg, s(m, 12));
-    ctx.strokeStyle = '#c8b878';
-    ctx.lineWidth = Math.max(2, s(m, 2.5));
+    const hand = limbEnd(weaponShoulderX, shoulderY, pose.armDeg, s(m, 7));
+    const tip = limbEnd(hand.x, hand.y, pose.weaponDeg, s(m, 13));
+    ctx.strokeStyle = '#d8c880';
+    ctx.lineWidth = Math.max(2.5, s(m, 3));
     ctx.beginPath();
     ctx.moveTo(hand.x, hand.y);
     ctx.lineTo(tip.x, tip.y);
     ctx.stroke();
-    ctx.fillStyle = '#a0a0a8';
-    ctx.beginPath();
-    ctx.arc(tip.x, tip.y, s(m, 2), 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillStyle = '#b0b0b8';
+    ctx.fillRect(tip.x - s(m, 1.5), tip.y - s(m, 1.5), s(m, 3), s(m, 3));
   }
 }
 
@@ -248,7 +247,7 @@ function drawHero(
 ): void {
   const h = state.hero;
   drawOvalShadow(ctx, m, h.x, h.y, 16);
-  const p = worldToScreen(h.x, h.y - 16, m);
+  const p = worldToScreen(h.x, h.y - 14, m);
   const hurtBlink = h.iFrames > 0 || h.hitReactionTimer > 0;
   let pose =
     h.swingActive
@@ -327,7 +326,7 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   const b = state.boss;
   if (!b.alive) return;
   drawOvalShadow(ctx, m, b.x, b.y, 28);
-  const p = worldToScreen(b.x, b.y - 30, m);
+  const p = worldToScreen(b.x, b.y - 22, m);
   const pulse = b.state === 'windup' ? 0.06 * Math.sin(t * 14) : 0;
   ctx.save();
   if (b.hitFlash > 0) ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(t * 36));
@@ -467,9 +466,10 @@ function drawCompanionStanceOverlays(
 ): void {
   for (const c of state.companions) {
     if (c.ko || !c.alive) continue;
-    const p = worldToScreen(c.x, c.y - 14, m);
-    const iconR = Math.max(11, s(m, 11));
-    const iconY = p.y - iconR - 4;
+    const bodyP = worldToScreen(c.x, c.y - 14, m);
+    const iconR = Math.max(9, s(m, 9));
+    const p = worldToScreen(c.x, c.y - 30, m);
+    const iconY = p.y - iconR;
     const activeStance = c.stance;
     const queued = c.queuedStance;
     const glyph = STANCE_ICON[activeStance];
@@ -481,24 +481,24 @@ function drawCompanionStanceOverlays(
 
     ctx.fillStyle = 'rgba(6, 4, 2, 0.92)';
     ctx.beginPath();
-    ctx.arc(p.x, iconY, iconR + 2, 0, Math.PI * 2);
+    ctx.arc(bodyP.x, iconY, iconR + 2, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = 'rgba(255, 248, 220, 0.75)';
     ctx.lineWidth = Math.max(1.5, s(m, 1.8));
     ctx.stroke();
 
     ctx.fillStyle = '#fff4d8';
-    ctx.fillText(glyph, p.x, iconY + 1);
+    ctx.fillText(glyph, bodyP.x, iconY + 1);
 
     if (queued) {
       const pulse = 0.72 + 0.28 * Math.sin(t * 10);
       ctx.strokeStyle = `rgba(255, 196, 48, ${pulse})`;
       ctx.lineWidth = Math.max(2.5, s(m, 3));
       ctx.beginPath();
-      ctx.arc(p.x, iconY, iconR + 4, 0, Math.PI * 2);
+      ctx.arc(bodyP.x, iconY, iconR + 4, 0, Math.PI * 2);
       ctx.stroke();
 
-      const pipX = p.x + iconR + 5;
+      const pipX = bodyP.x + iconR + 5;
       const pipY = iconY - iconR + 2;
       const pipR = Math.max(8, s(m, 8));
       ctx.fillStyle = 'rgba(20, 12, 4, 0.95)';

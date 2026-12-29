@@ -16,6 +16,7 @@ import {
   type ArenaCamera,
 } from './viewport.ts';
 import * as audio from './audio.ts';
+import { applyDemoSnapshot } from './demoSnapshot.ts';
 import type { CompanionStance, QueuedActionKind, SimState } from './types.ts';
 
 const FIXED_DT = 1 / 60;
@@ -52,9 +53,12 @@ function main(): void {
   let arenaCamera: ArenaCamera = arenaCameraFromHero(state.hero);
   inputMgr.setGameStateAccessors(() => state.paused, () => state.phase);
   inputMgr.setCompanionAccessor(() => state.companions);
-  if (new URLSearchParams(window.location.search).has('hitboxes')) {
+  const params = new URLSearchParams(window.location.search);
+  if (params.has('hitboxes')) {
     state.debugHitboxes = true;
   }
+  const snapshot = params.get('snapshot');
+  if (snapshot) applyDemoSnapshot(state, snapshot);
   inputMgr.setArenaCamera(arenaCamera);
   let accum = 0;
   let last = performance.now();

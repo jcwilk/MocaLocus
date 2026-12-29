@@ -9,8 +9,10 @@ import {
   isCompanionActionBusy,
   pickCompanionTarget,
   requestCompanionStance,
+  spreadSpacingSatisfied,
   tryApplyQueuedStance,
 } from './companions.ts';
+import { applyEntityDamage } from './entityDamage.ts';
 import {
   ARENA,
   ARENA_OBSTACLES,
@@ -208,8 +210,7 @@ function tickDamageNumbers(entity: {
     entity.armorBreakFlash = Math.max(0, entity.armorBreakFlash - 1 / 60);
   }
   if (!entity.damageNumber) return;
-  const next = stepDamageNumber(entity.damageNumber);
-  entity.damageNumber = next;
+  entity.damageNumber = stepDamageNumber(entity.damageNumber);
 }
 
 function pushFromFacing(
@@ -358,7 +359,7 @@ export function createInitialState(): SimState {
   const boss: Boss = {
     id: 'golem',
     x: ARENA.w * 0.5,
-    y: ARENA.groundY - 120,
+    y: ARENA.groundY - 92,
     hp: COMBAT.bossHp,
     maxHp: COMBAT.bossHp,
     alive: true,
@@ -578,7 +579,7 @@ function applyMeleeToTarget(
   rechargeMax: number,
   swingHits: Set<string>,
 ): boolean {
-  if (!target.alive || swingHits.has(hitId) || entitySettling(target)) return false;
+  if (!target.alive || swingHits.has(hitId)) return false;
   const pose = heroChopPose(attackerFacing, state.hero.swingFrame);
   const weapon = heroWeaponRectForPose(state.hero.x, state.hero.y, attackerFacing, pose);
   const hurtKind = hurtboxKindForTarget(target, state);
@@ -610,13 +611,10 @@ function applyMeleeToTarget(
   target.hitFlash = 0.2;
   const willApplyDamage = full || !('charging' in target) || !target.charging;
   if (willApplyDamage) {
-    if (swingAllowsCrit(recharge, rechargeMax) && seededUnit(state.statsSeed++) < COMBAT.critChance) {
-      dmg *= COMBAT.critMult;
-      spawnDamageNumber(target, String(Math.round(dmg)), true);
-    } else {
-      spawnDamageNumber(target, String(Math.round(dmg)), false);
-    }
-    target.hp = Math.max(0, target.hp - dmg);
+    const isCrit =
+      swingAllowsCrit(recharge, rechargeMax) && seededUnit(state.statsSeed++) < COMBAT.critChance;
+    if (isCrit) dmg *= COMBAT.critMult;
+    applyEntityDamage(target, dmg, isCrit);
   }
   if (full && willApplyDamage) {
     if (target === state.boss || 'hopPhase' in target) {
@@ -1037,11 +1035,9 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         if (
           ref &&
           entity &&
-          companionStrikeHitsTarget(comp, entity as Imp | Boss) &&
-          !entitySettling(entity)
+          companionStrikeHitsTarget(comp, entity as Imp | Boss)
         ) {
-          const dmg = applyCompanionStrikeDamage(state, comp, tgtId);
-          if (dmg > 0) spawnDamageNumber(entity, String(Math.round(dmg)), false);
+          applyCompanionStrikeDamage(state, comp, tgtId);
         }
       }
       if (comp.swingFrame >= COMPANION_STRIKE.total) {
@@ -1054,7 +1050,10 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     }
 
     comp.attackCooldown -= dt;
-    const bodies = actorsBlockingMover(state, comp.id);
+    let bodies = actorsBlockingMover(state, comp.id);
+    if (comp.stance === 'spread' && !spreadSpacingSatisfied(state, comp)) {
+      bodies = bodies.filter((b) => !state.companions.some((c) => c.id === b.id));
+    }
     const intent = companionMoveIntent(state, comp, comp.stance, target);
     if (intent.dx !== 0 || intent.dy !== 0) {
       comp.facing = facingFromAxes(intent.dx, intent.dy, comp.facing);
@@ -1074,7 +1073,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     comp.y = moved.y;
     comp.animPhase += dt * 3;
 
-    if (companionCanStrike(state, comp, comp.stance, target) && !entitySettling(state.boss)) {
+    if (companionCanStrike(state, comp, comp.stance, target)) {
       comp.swingActive = true;
       comp.swingFrame = 0;
     }
@@ -1207,7 +1206,11 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       );
       boss.x = moved.x;
       boss.y = moved.y;
+      const bossMinY = ARENA.pad + 96;
+      boss.y = Math.max(bossMinY, Math.min(ARENA.groundY - 48, boss.y));
     } else if (boss.state === 'windup') {
+      const bossMinY = ARENA.pad + 96;
+      boss.y = Math.max(bossMinY, Math.min(ARENA.groundY - 48, boss.y));
       boss.windupTimer -= dt;
       boss.ringProgress = 1 - boss.windupTimer / boss.windupTotal;
       if (boss.ringProgress >= BOSS_ENCOUNTER.sweepTelegraphFrom) {

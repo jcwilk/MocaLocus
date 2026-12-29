@@ -184,7 +184,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.5-som-motion';
+export const VERSION = 'v0.2.6-som-motion-fixes';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {
@@ -195,7 +195,7 @@ export interface BodyHurtbox {
 }
 
 export const BODY_HURTBOXES = {
-  hero: { w: 8, h: 16, ox: 0, oy: -15 },
+  hero: { w: 10, h: 14, ox: 0, oy: -13 },
   companion: { w: 10, h: 18, ox: 0, oy: -14 },
   imp: { w: 20, h: 20, ox: 0, oy: -12 },
   boss: { w: 52, h: 58, ox: 0, oy: -32 },

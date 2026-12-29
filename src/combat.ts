@@ -14,6 +14,7 @@ import {
   HERO_CHOP,
   POSE_STEP_FRAMES,
   heroChopHitFrame,
+  heroChopPose,
   rechargeDurationFrames as somRechargeDurationFrames,
   type MinimalLimbPose,
 } from './animation.ts';
@@ -119,13 +120,22 @@ export function heroHurtboxForPose(
   pose: MinimalLimbPose,
   box: BodyHurtbox = BODY_HURTBOXES.hero,
 ): Rect {
-  const r = bodyHurtboxRect(feetX, feetY, box);
-  return {
-    x: r.x + pose.hurtboxShiftX + pose.torsoLeanX,
-    y: r.y + pose.hurtboxShiftY + pose.torsoOy,
-    w: r.w,
-    h: r.h,
-  };
+  return bodyHurtboxRect(feetX + pose.torsoLeanX, feetY, box);
+}
+
+export function heroChopHitsEntity(
+  feetX: number,
+  feetY: number,
+  facing: Facing4,
+  swingFrame: number,
+  targetX: number,
+  targetY: number,
+  hurtbox: BodyHurtbox,
+): boolean {
+  const pose = heroChopPose(facing, swingFrame);
+  const weapon = heroWeaponRectForPose(feetX, feetY, facing, pose);
+  const hurt = bodyHurtboxRect(targetX, targetY, hurtbox);
+  return rectsOverlap(weapon, hurt);
 }
 
 export function entityHurtbox(

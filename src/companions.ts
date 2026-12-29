@@ -12,6 +12,7 @@ import {
   damageWithArmorBreak,
   weaponOverlapsHurtbox,
 } from './combat.ts';
+import { applyEntityDamage } from './entityDamage.ts';
 import { BODY_HURTBOXES, type Boss, type Imp } from './types.ts';
 
 export const COMPANION_STRIKE = {
@@ -135,6 +136,16 @@ export interface CompanionMoveIntent {
   dy: number;
 }
 
+export function spreadSpacingSatisfied(state: SimState, comp: Companion): boolean {
+  const hero = state.hero;
+  if (dist(comp, hero) < SPREAD_MIN_HERO_DIST - 2) return false;
+  for (const other of state.companions) {
+    if (other.id === comp.id || other.ko) continue;
+    if (dist(comp, other) < SPREAD_MIN_PEER_DIST - 2) return false;
+  }
+  return true;
+}
+
 export function companionMoveIntent(
   state: SimState,
   comp: Companion,
@@ -153,22 +164,43 @@ export function companionMoveIntent(
     wantX = comp.holdAnchorX;
     wantY = comp.holdAnchorY;
   } else if (stance === 'spread') {
-    wantX = hero.x + (comp.role === 'flank' ? -72 : comp.role === 'back' ? 12 : 56);
-    wantY = hero.y + (comp.role === 'back' ? 78 : 18);
-    for (const other of state.companions) {
-      if (other.id === comp.id || other.ko) continue;
-      const d = dist(comp, other);
-      if (d < SPREAD_MIN_PEER_DIST && d > 0.1) {
-        const push = (SPREAD_MIN_PEER_DIST - d) * 0.85;
-        wantX += ((comp.x - other.x) / d) * push;
-        wantY += ((comp.y - other.y) / d) * push;
+    const spacingOk = spreadSpacingSatisfied(state, comp);
+    if (!spacingOk) {
+      let sepX = 0;
+      let sepY = 0;
+      const hd = dist(comp, hero);
+      if (hd < SPREAD_MIN_HERO_DIST && hd > 0.05) {
+        const push = (SPREAD_MIN_HERO_DIST - hd + 8) / hd;
+        sepX += (comp.x - hero.x) * push;
+        sepY += (comp.y - hero.y) * push;
       }
-    }
-    const hd = dist(comp, hero);
-    if (hd < SPREAD_MIN_HERO_DIST && hd > 0.1) {
-      const push = (SPREAD_MIN_HERO_DIST - hd) * 0.7;
-      wantX += ((comp.x - hero.x) / hd) * push;
-      wantY += ((comp.y - hero.y) / hd) * push;
+      for (const other of state.companions) {
+        if (other.id === comp.id || other.ko) continue;
+        const d = dist(comp, other);
+        if (d < SPREAD_MIN_PEER_DIST && d > 0.05) {
+          const push = (SPREAD_MIN_PEER_DIST - d + 8) / d;
+          sepX += (comp.x - other.x) * push;
+          sepY += (comp.y - other.y) * push;
+        }
+      }
+      const sepLen = Math.hypot(sepX, sepY);
+      if (sepLen > 0.1) {
+        const step = Math.min(28, sepLen);
+        wantX = comp.x + (sepX / sepLen) * step;
+        wantY = comp.y + (sepY / sepLen) * step;
+      }
+    } else {
+      wantX = hero.x + (comp.role === 'flank' ? -72 : comp.role === 'back' ? 12 : 56);
+      wantY = hero.y + (comp.role === 'back' ? 78 : 18);
+      for (const other of state.companions) {
+        if (other.id === comp.id || other.ko) continue;
+        const d = dist(comp, other);
+        if (d < SPREAD_MIN_PEER_DIST + 4 && d > 0.1) {
+          const push = (SPREAD_MIN_PEER_DIST - d) * 0.35;
+          wantX += ((comp.x - other.x) / d) * push;
+          wantY += ((comp.y - other.y) / d) * push;
+        }
+      }
     }
   }
 
@@ -184,9 +216,11 @@ export function companionMoveIntent(
 
   if (stance === 'spread' && target && !isInBossDanger(state.boss, comp.x, comp.y)) {
     const td = dist(comp, target);
-    if (td > COMPANION_MELEE_RANGE + 8) {
-      wantX = target.x;
-      wantY = target.y;
+    if (spreadSpacingSatisfied(state, comp) && td > COMPANION_MELEE_RANGE + 16) {
+      const nx = (target.x - wantX) / td;
+      const ny = (target.y - wantY) / td;
+      wantX += nx * Math.min(10, td * 0.15);
+      wantY += ny * Math.min(10, td * 0.15);
     }
   }
 
@@ -264,7 +298,7 @@ export function applyCompanionStrikeDamage(
   let dmg = companionStrikeDamage(comp.role);
   if (state.boss.id === targetId && state.boss.alive) {
     dmg = damageWithArmorBreak(dmg, state.boss.armorBreakTimer);
-    state.boss.hp -= dmg;
+    applyEntityDamage(state.boss, dmg, false);
     state.boss.hitFlash = 0.2;
     if (state.boss.hp <= 0) {
       state.boss.hp = 0;
@@ -276,7 +310,7 @@ export function applyCompanionStrikeDamage(
   const imp = state.imps.find((i) => i.id === targetId && i.alive);
   if (imp) {
     dmg = damageWithArmorBreak(dmg, imp.armorBreakTimer);
-    imp.hp -= dmg;
+    applyEntityDamage(imp, dmg, false);
     imp.hitFlash = 0.2;
     if (imp.hp <= 0) {
       imp.hp = 0;

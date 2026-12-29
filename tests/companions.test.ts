@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   COMPANION_STRIKE,
+  SPREAD_MIN_HERO_DIST,
+  SPREAD_MIN_PEER_DIST,
   applyCompanionStrikeDamage,
   bossDangerRadius,
   isCompanionActionBusy,
@@ -167,5 +169,37 @@ describe('companion KO & damage', () => {
 
   it('completes companion strike timeline', () => {
     expect(COMPANION_STRIKE.total).toBeGreaterThan(COMPANION_STRIKE.windupEnd);
+  });
+});
+
+describe('spread spacing', () => {
+  it('keeps companions at least SPREAD_MIN_* from hero and each other', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    s.paused = true;
+    setPartyCompanionStance(s, 'spread');
+    s.paused = false;
+    s.boss.x = 800;
+    for (const imp of s.imps) imp.alive = false;
+    s.hero.x = 480;
+    s.hero.y = 360;
+    for (const c of s.companions) {
+      c.x = s.hero.x + 8;
+      c.y = s.hero.y + 8;
+    }
+    for (let i = 0; i < 240; i++) {
+      stepSimulation(s, 1 / 60, emptyInput());
+    }
+    const live = s.companions.filter((c) => !c.ko && c.alive);
+    for (const c of live) {
+      const hd = Math.hypot(c.x - s.hero.x, c.y - s.hero.y);
+      expect(hd).toBeGreaterThanOrEqual(SPREAD_MIN_HERO_DIST - 4);
+    }
+    for (let i = 0; i < live.length; i++) {
+      for (let j = i + 1; j < live.length; j++) {
+        const d = Math.hypot(live[i]!.x - live[j]!.x, live[i]!.y - live[j]!.y);
+        expect(d).toBeGreaterThanOrEqual(SPREAD_MIN_PEER_DIST - 4);
+      }
+    }
   });
 });
