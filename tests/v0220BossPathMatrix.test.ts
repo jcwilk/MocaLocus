@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { companionOverlapsBossBody } from '../src/companions.ts';
 import { MAGMA_SLAM_RADIUS } from '../src/types.ts';
 import { createInitialState, emptyInput, setPartyCompanionStance, stepSimulation } from '../src/sim.ts';
+import { LEGACY_ARENA_OBSTACLES } from './fixtures/legacyArenaObstacles.ts';
 
 function slamReachable(boss: { x: number; y: number }, hero: { x: number; y: number }): boolean {
   return Math.hypot(boss.x - hero.x, boss.y + 28 - hero.y) <= MAGMA_SLAM_RADIUS + 4;
@@ -12,6 +13,7 @@ function simulateBossRoute(
   seconds = 12,
 ): { maxStill: number; reversals: number; slam: boolean } {
   const s = createInitialState();
+  s.obstacles = [...LEGACY_ARENA_OBSTACLES];
   s.phase = 'playing';
   s.paused = false;
   s.boss.alive = true;

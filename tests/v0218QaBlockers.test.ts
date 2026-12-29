@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { chopPeakStrikeFrame } from '../src/poseGeometry.ts';
-import { ARENA_OBSTACLES } from '../src/types.ts';
+import { LEGACY_ARENA_OBSTACLES } from './fixtures/legacyArenaObstacles.ts';
 import { createInitialState, emptyInput, stepSimulation } from '../src/sim.ts';
 import { nudgeImpOutOfObstacles } from '../src/impAI.ts';
 
@@ -111,7 +111,7 @@ describe('v0.2.18 QA blockers (40d9fa6 failures)', () => {
   });
 
   it('imp deep inside obstacle (200,329) exits gradually without a snap', () => {
-    const block = ARENA_OBSTACLES[0]!;
+    const block = LEGACY_ARENA_OBSTACLES[0]!;
     const imp = {
       x: block.x + block.w / 2,
       y: block.y + block.h / 2,
@@ -124,10 +124,10 @@ describe('v0.2.18 QA blockers (40d9fa6 failures)', () => {
     for (let f = 0; f < 40 && inside; f++) {
       const px = imp.x;
       const py = imp.y;
-      nudgeImpOutOfObstacles(imp, ARENA_OBSTACLES, moveBounds);
+      nudgeImpOutOfObstacles(imp, LEGACY_ARENA_OBSTACLES, moveBounds);
       maxStep = Math.max(maxStep, Math.hypot(imp.x - px, imp.y - py));
       inside = false;
-      for (const o of ARENA_OBSTACLES) {
+      for (const o of LEGACY_ARENA_OBSTACLES) {
         if (
           imp.x > o.x - imp.bodyR &&
           imp.x < o.x + o.w + imp.bodyR &&

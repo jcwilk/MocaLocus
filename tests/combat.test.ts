@@ -32,6 +32,7 @@ import {
   simTryHeroMove,
   stepSimulation,
 } from '../src/sim.ts';
+import { LEGACY_ARENA_OBSTACLES } from './fixtures/legacyArenaObstacles.ts';
 
 describe('60 Hz movement', () => {
   it('applies instant walk speed 2 px/frame per axis', () => {
@@ -247,6 +248,7 @@ describe('uncharged interrupts & armor break simulation', () => {
 
   it('companion hits gain Armor Break bonus damage', () => {
     const s = createInitialState();
+    s.obstacles = [...LEGACY_ARENA_OBSTACLES];
     s.phase = 'playing';
     const comp = s.companions[0]!;
     comp.x = 400;
@@ -394,6 +396,7 @@ describe('movement input helpers', () => {
 describe('walk-to-spot movement', () => {
   it('walks toward a spot and stops on arrival', () => {
     const s = createInitialState();
+    s.obstacles = [...LEGACY_ARENA_OBSTACLES];
     s.phase = 'playing';
     s.hero.x = 400;
     s.hero.y = 360;
@@ -428,6 +431,7 @@ describe('walk-to-spot movement', () => {
 
   it('clears walk target when blocked by an obstacle', () => {
     const s = createInitialState();
+    s.obstacles = [...LEGACY_ARENA_OBSTACLES];
     s.phase = 'playing';
     s.hero.x = 206;
     s.hero.y = 322;

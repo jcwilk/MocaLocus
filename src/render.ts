@@ -1,5 +1,6 @@
 import {
-  ARENA,
+  ARENA_OBSTACLE_PILLARS,
+  ARENA_OBSTACLE_WALLS,
   BODY_HURTBOXES,
   BOSS_ENCOUNTER,
   MAGMA_SLAM_RADIUS,
@@ -40,6 +41,7 @@ import { impChargeLimbTuck, impChargePoseLean } from './impAI.ts';
 import {
   PLAY_FIELD_FILL_COLOR,
   PLAY_FIELD_GREEN_RECT,
+  PLAY_FIELD_WALK_BOUNDS,
 } from './playField.ts';
 import {
   PAUSED_ACTION_IDS,
@@ -181,17 +183,75 @@ function hurtTintStyle(frames: number): string | null {
 }
 
 function clipObstacleToPlaySurface(ob: Rect): Rect | null {
-  const inset = 36;
-  const minX = ARENA.pad + inset;
-  const maxX = ARENA.w - ARENA.pad - inset;
-  const minY = ARENA.pad + 88;
-  const maxY = ARENA.groundY - 24;
-  const x = Math.max(ob.x, minX);
-  const y = Math.max(ob.y, minY);
-  const x2 = Math.min(ob.x + ob.w, maxX);
-  const y2 = Math.min(ob.y + ob.h, maxY);
+  const b = PLAY_FIELD_WALK_BOUNDS;
+  const x = Math.max(ob.x, b.minX);
+  const y = Math.max(ob.y, b.minY);
+  const x2 = Math.min(ob.x + ob.w, b.maxX);
+  const y2 = Math.min(ob.y + ob.h, b.maxY);
   if (x2 <= x || y2 <= y) return null;
+  if (x === ob.x && y === ob.y && x2 === ob.x + ob.w && y2 === ob.y + ob.h) {
+    return ob;
+  }
   return { x, y, w: x2 - x, h: y2 - y };
+}
+
+const OBSTACLE_WALL_BASE = '#6e6e78';
+const OBSTACLE_WALL_TOP = '#8c8c98';
+
+function obstacleRectsOverlapX(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x;
+}
+
+/** Another segment in the group sits on or across this rect's top edge (L joint, etc.). */
+function obstacleTopEdgeCovered(r: Rect, group: Rect[]): boolean {
+  const top = r.y;
+  for (const o of group) {
+    if (o === r) continue;
+    if (!obstacleRectsOverlapX(o, r)) continue;
+    if (o.y <= top && o.y + o.h >= top) return true;
+  }
+  return false;
+}
+
+function drawObstacleWallGroup(ctx: CanvasRenderingContext2D, m: RenderMetrics, rects: Rect[]): void {
+  for (const r of rects) {
+    const clipped = clipObstacleToPlaySurface(r);
+    if (!clipped) continue;
+    const tl = worldToScreen(clipped.x, clipped.y, m);
+    const sw = s(m, clipped.w);
+    const sh = s(m, clipped.h);
+    ctx.fillStyle = OBSTACLE_WALL_BASE;
+    ctx.fillRect(tl.x, tl.y, sw, sh);
+  }
+  for (const r of rects) {
+    if (obstacleTopEdgeCovered(r, rects)) continue;
+    const clipped = clipObstacleToPlaySurface(r);
+    if (!clipped) continue;
+    const tl = worldToScreen(clipped.x, clipped.y, m);
+    const sw = s(m, clipped.w);
+    const sh = s(m, clipped.h);
+    const band = Math.min(sh * 0.22, s(m, 6));
+    ctx.fillStyle = OBSTACLE_WALL_TOP;
+    ctx.fillRect(tl.x, tl.y, sw, band);
+  }
+}
+
+function drawObstaclePillar(ctx: CanvasRenderingContext2D, m: RenderMetrics, r: Rect): void {
+  const clipped = clipObstacleToPlaySurface(r);
+  if (!clipped) return;
+  const rad = clipped.w / 2;
+  const cx = clipped.x + rad;
+  const cy = clipped.y + rad;
+  const p = worldToScreen(cx, cy, m);
+  const sr = s(m, rad);
+  ctx.fillStyle = OBSTACLE_WALL_BASE;
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y, sr, sr * 0.95, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = OBSTACLE_WALL_TOP;
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y - sr * 0.22, sr * 0.88, sr * 0.32, 0, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 function drawLimbBar(
@@ -1025,14 +1085,11 @@ export function renderFrame(
 
   drawMeadow(ctx, layout, m);
 
-  for (const ob of state.obstacles) {
-    const clipped = clipObstacleToPlaySurface(ob);
-    if (!clipped) continue;
-    const tl = worldToScreen(clipped.x, clipped.y, m);
-    ctx.fillStyle = '#5c5c66';
-    ctx.fillRect(tl.x, tl.y, s(m, clipped.w), s(m, clipped.h));
-    ctx.fillStyle = '#7e7e88';
-    ctx.fillRect(tl.x, tl.y, s(m, clipped.w), s(m, clipped.h * 0.3));
+  for (const group of ARENA_OBSTACLE_WALLS) {
+    drawObstacleWallGroup(ctx, m, group);
+  }
+  for (const pillar of ARENA_OBSTACLE_PILLARS) {
+    drawObstaclePillar(ctx, m, pillar);
   }
 
   drawEntityShadows(ctx, m, state);

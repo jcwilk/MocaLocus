@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { MAGMA_SLAM_RADIUS, ARENA_OBSTACLES } from '../src/types.ts';
+import { MAGMA_SLAM_RADIUS } from '../src/types.ts';
 import {
   createInitialState,
   emptyInput,
   setPartyCompanionStance,
   stepSimulation,
 } from '../src/sim.ts';
+import { LEGACY_ARENA_OBSTACLES } from './fixtures/legacyArenaObstacles.ts';
 
 function slamReachable(boss: { x: number; y: number }, hero: { x: number; y: number }): boolean {
   return Math.hypot(boss.x - hero.x, boss.y + 28 - hero.y) <= MAGMA_SLAM_RADIUS + 4;
@@ -16,6 +17,7 @@ function simulateBossRoute(
   seconds = 12,
 ): { maxStill: number; reversals: number; slam: boolean } {
   const s = createInitialState();
+  s.obstacles = [...LEGACY_ARENA_OBSTACLES];
   s.phase = 'playing';
   s.paused = false;
   s.boss.alive = true;
@@ -67,8 +69,8 @@ function heroSpots(): { x: number; y: number; tag: string }[] {
     { x: 906, y: 114, tag: 'corner-tr' },
     { x: 96, y: 180, tag: 'corner-tl' },
   ];
-  for (let oi = 0; oi < ARENA_OBSTACLES.length; oi++) {
-    const o = ARENA_OBSTACLES[oi]!;
+  for (let oi = 0; oi < LEGACY_ARENA_OBSTACLES.length; oi++) {
+    const o = LEGACY_ARENA_OBSTACLES[oi]!;
     const cx = o.x + o.w / 2;
     const cy = o.y + o.h / 2;
     const pad = 28;

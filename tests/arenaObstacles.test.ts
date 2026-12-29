@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ARENA, ARENA_OBSTACLES } from '../src/types.ts';
+import { PLAY_FIELD_WALK_BOUNDS } from '../src/playField.ts';
+import { ARENA_OBSTACLES } from '../src/types.ts';
 
 function clipObstacleToPlaySurface(ob: (typeof ARENA_OBSTACLES)[0]) {
-  const minX = ARENA.pad;
-  const maxX = ARENA.w - ARENA.pad;
-  const minY = ARENA.pad + 60;
-  const maxY = ARENA.groundY;
+  const minX = PLAY_FIELD_WALK_BOUNDS.minX;
+  const maxX = PLAY_FIELD_WALK_BOUNDS.maxX;
+  const minY = PLAY_FIELD_WALK_BOUNDS.minY;
+  const maxY = PLAY_FIELD_WALK_BOUNDS.maxY;
   const x = Math.max(ob.x, minX);
   const y = Math.max(ob.y, minY);
   const x2 = Math.min(ob.x + ob.w, maxX);
@@ -16,10 +17,10 @@ function clipObstacleToPlaySurface(ob: (typeof ARENA_OBSTACLES)[0]) {
 
 describe('arena scenery clip', () => {
   it('clips every obstacle inside the play surface bounds', () => {
-    const minX = ARENA.pad;
-    const maxX = ARENA.w - ARENA.pad;
-    const minY = ARENA.pad + 60;
-    const maxY = ARENA.groundY;
+    const minX = PLAY_FIELD_WALK_BOUNDS.minX;
+    const maxX = PLAY_FIELD_WALK_BOUNDS.maxX;
+    const minY = PLAY_FIELD_WALK_BOUNDS.minY;
+    const maxY = PLAY_FIELD_WALK_BOUNDS.maxY;
     for (const ob of ARENA_OBSTACLES) {
       const c = clipObstacleToPlaySurface(ob);
       expect(c).not.toBeNull();

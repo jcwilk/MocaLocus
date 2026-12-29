@@ -21,6 +21,7 @@ import {
   simTickToDetonation,
   stepSimulation,
 } from '../src/sim.ts';
+import { LEGACY_ARENA_OBSTACLES } from './fixtures/legacyArenaObstacles.ts';
 
 describe('companion stance defaults & queue', () => {
   it('starts every fight in Aggressive stance (DR-201)', () => {
@@ -177,6 +178,7 @@ describe('companion KO & damage', () => {
 describe('spread spacing in live combat', () => {
   it('maintains spread minimums while engaging the boss', () => {
     const s = createInitialState();
+    s.obstacles = [...LEGACY_ARENA_OBSTACLES];
     s.phase = 'playing';
     s.paused = true;
     setPartyCompanionStance(s, 'spread');
@@ -222,6 +224,7 @@ describe('spread spacing in live combat', () => {
 describe('spread spacing', () => {
   it('keeps companions at least SPREAD_MIN_* from hero and each other', () => {
     const s = createInitialState();
+    s.obstacles = [...LEGACY_ARENA_OBSTACLES];
     s.phase = 'playing';
     s.paused = true;
     setPartyCompanionStance(s, 'spread');

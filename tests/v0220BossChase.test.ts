@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { feetOverlapObstacle } from '../src/combat.ts';
 import { createInitialState, emptyInput, stepSimulation } from '../src/sim.ts';
+import { LEGACY_ARENA_OBSTACLES } from './fixtures/legacyArenaObstacles.ts';
 import { ARENA, MAGMA_SLAM_RADIUS } from '../src/types.ts';
 
 function slamReachable(boss: { x: number; y: number }, hero: { x: number; y: number }): boolean {
@@ -58,6 +59,7 @@ describe('v0.2.20 boss chase pathing', () => {
     s.boss.state = 'windup';
     s.boss.windupTimer = 1.2;
     s.boss.windupTotal = 1.4;
+    s.obstacles = [...LEGACY_ARENA_OBSTACLES];
     s.boss.x = 597;
     s.boss.y = 325;
     expect(feetOverlapObstacle(s.boss.x, s.boss.y, s.boss.bodyR, s.obstacles)).toBe(
