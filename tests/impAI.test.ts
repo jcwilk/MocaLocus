@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  IMP_CHARGE_SECONDS,
   IMP_LUNGE_RANGE,
   IMP_RETREAT_DIST,
   pickImpTarget,
@@ -100,6 +101,31 @@ describe('imp AI state machine', () => {
     expect(d).toBeGreaterThanOrEqual(IMP_RETREAT_DIST.min - 4);
   });
 
+  it('uses a ~0.35 s charge window with per-imp variation', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    s.hero.x = 500;
+    s.hero.y = 360;
+    const deps = {
+      obstacles: s.obstacles,
+      bodiesFor: () => [],
+      bounds: { minX: 40, maxX: 920, minY: 100, maxY: ARENA.groundY },
+    };
+  for (const imp of s.imps) {
+      initImpAiFields(imp, s.imps.indexOf(imp));
+      imp.lungeCooldown = 0;
+      imp.x = s.hero.x - IMP_LUNGE_RANGE.stand;
+      imp.y = s.hero.y + s.imps.indexOf(imp) * 8;
+      imp.aiPhase = 'approach';
+    }
+    stepImpAi(s.imps[0]!, s, 1 / 60, deps, 0);
+    for (const imp of s.imps) {
+      if (imp.aiPhase !== 'charge') continue;
+      expect(imp.chargeTotal).toBeGreaterThanOrEqual(IMP_CHARGE_SECONDS.min - 0.001);
+      expect(imp.chargeTotal).toBeLessThanOrEqual(IMP_CHARGE_SECONDS.max + 0.001);
+    }
+  });
+
   it('fast jab cancels an imp charge in live sim', () => {
     const s = createInitialState();
     s.phase = 'playing';
@@ -108,8 +134,8 @@ describe('imp AI state machine', () => {
     imp.y = s.hero.y;
     imp.aiPhase = 'charge';
     imp.charging = true;
-    imp.chargeTimer = 0.4;
-    imp.chargeTotal = 0.7;
+    imp.chargeTimer = 0.2;
+    imp.chargeTotal = 0.35;
     s.hero.facing = 'right';
     s.hero.recharge = 10;
     s.hero.swingActive = true;

@@ -31,7 +31,7 @@ import {
   type MinimalLimbPose,
 } from './animation.ts';
 import { artifactPoseActive, artifactPoseHides } from './artifactPose.ts';
-import { impChargePoseLean } from './impAI.ts';
+import { impChargeLimbTuck, impChargePoseLean } from './impAI.ts';
 import { playSurfaceScreenRect } from './humanoidRenderGeometry.ts';
 import {
   PAUSED_ACTION_IDS,
@@ -349,13 +349,6 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
   const hop = Math.sin(imp.hopPhase) * s(m, 3);
   ctx.save();
   if (imp.hitFlash > 0) ctx.globalAlpha = 0.35 + 0.65 * Math.abs(Math.sin(t * 40));
-  if (imp.aiPhase === 'charge' || imp.aiPhase === 'lunge' || imp.charging) {
-    ctx.strokeStyle = `rgba(255, 120, 60, ${0.55 + 0.25 * Math.sin(t * 10)})`;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y + hop, s(m, 16), 0, Math.PI * 2);
-    ctx.stroke();
-  }
   if (imp.armorBreakFlash > 0) {
     ctx.strokeStyle = `rgba(255, 240, 120, ${imp.armorBreakFlash * 2.2})`;
     ctx.lineWidth = 4;
@@ -370,6 +363,7 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
   const tremble = imp.hitReactionTimer > 0 ? impFlinchTremble(Math.floor(imp.hitReactionTimer * 60)) : 0;
   const inLungeMotion = imp.aiPhase === 'lunge' || (imp.charging && imp.animKind === 'lunge');
   const inChargeWindup = imp.aiPhase === 'charge';
+  const chargeTuck = inChargeWindup ? impChargeLimbTuck(imp) : null;
   const lungePose =
     inLungeMotion || inChargeWindup
       ? {
@@ -379,10 +373,18 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
             : imp.animFrame < 5
               ? 2
               : -Math.min(12, (imp.animFrame - 5) * 0.8),
-          legDegL: inChargeWindup ? 170 : imp.animFrame < 5 ? 165 : 178,
-          legDegR: inChargeWindup ? 190 : imp.animFrame < 5 ? 195 : 182,
-          armDeg: inChargeWindup ? -52 : imp.animFrame < 5 ? -40 : 55,
-          weaponDeg: inChargeWindup ? -48 : imp.animFrame < 5 ? -35 : 50,
+          legDegL: chargeTuck
+            ? chargeTuck.legDegL
+            : imp.animFrame < 5
+              ? 165
+              : 178,
+          legDegR: chargeTuck
+            ? chargeTuck.legDegR
+            : imp.animFrame < 5
+              ? 195
+              : 182,
+          armDeg: chargeTuck ? chargeTuck.armDeg : imp.animFrame < 5 ? -40 : 55,
+          weaponDeg: chargeTuck ? chargeTuck.weaponDeg : imp.animFrame < 5 ? -35 : 50,
         }
       : heroWalkPose(imp.facing, Math.floor(imp.hopPhase * 10));
   const impVisualPose =

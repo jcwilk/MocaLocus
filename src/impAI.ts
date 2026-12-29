@@ -14,7 +14,8 @@ export type ImpAiPhase = 'approach' | 'charge' | 'lunge' | 'retreat' | 'recharge
 
 export const IMP_LUNGE_RANGE = { min: 18, max: 38, stand: 30 } as const;
 export const IMP_RETREAT_DIST = { min: 60, max: 90 } as const;
-export const IMP_CHARGE_SECONDS = { min: 0.6, max: 0.8 } as const;
+/** Short windup (Nathan v0.2.16): ~0.35 s with small per-imp variation. */
+export const IMP_CHARGE_SECONDS = { min: 0.32, max: 0.38 } as const;
 export const IMP_RECHARGE_SECONDS = { min: 0.8, max: 1.4 } as const;
 
 export interface MoveBounds {
@@ -118,9 +119,26 @@ export function impChargeWindupFraction(imp: Imp): number {
   return 1 - Math.max(0, imp.chargeTimer) / imp.chargeTotal;
 }
 
+/** Slight feet-anchor dip during charge (no deep crouch). */
 export function impChargePoseLean(imp: Imp): number {
   const t = impChargeWindupFraction(imp);
-  return -2 - t * 6;
+  return 0.5 + t * 1.5;
+}
+
+/** Subtle limb tuck during charge windup. */
+export function impChargeLimbTuck(imp: Imp): {
+  armDeg: number;
+  weaponDeg: number;
+  legDegL: number;
+  legDegR: number;
+} {
+  const t = impChargeWindupFraction(imp);
+  return {
+    armDeg: -22 - t * 10,
+    weaponDeg: -18 - t * 8,
+    legDegL: 176 - t * 4,
+    legDegR: 184 + t * 4,
+  };
 }
 
 export function beginImpRetreat(imp: Imp, fromTarget: ImpTarget): void {
