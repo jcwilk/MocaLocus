@@ -238,14 +238,23 @@ function drawObstacleWallGroup(ctx: CanvasRenderingContext2D, m: RenderMetrics, 
 const RUBBLE_FILL = '#686870';
 
 function rubbleChunkLayout(r: Rect): Rect[] {
-  const bx = r.x;
-  const by = r.y + r.h * 0.72;
-  const bw = r.w;
-  const bh = r.h * 0.22;
+  const short = Math.min(r.w, r.h);
+  const chunkH = short * 0.32;
+  const chunkW = short * 0.42;
+  if (r.h >= r.w) {
+    const span = r.h * 0.48;
+    const y0 = r.y + r.h - span;
+    return [
+      { x: r.x + r.w * 0.12, y: y0, w: r.w * 0.76, h: chunkH },
+      { x: r.x + r.w * 0.08, y: y0 + span * 0.38, w: r.w * 0.84, h: chunkH * 0.9 },
+      { x: r.x + r.w * 0.18, y: y0 + span * 0.72, w: r.w * 0.64, h: chunkH },
+    ];
+  }
+  const yBase = r.y + r.h - chunkH * 1.05;
   return [
-    { x: bx + bw * 0.08, y: by, w: bw * 0.35, h: bh * 0.55 },
-    { x: bx + bw * 0.42, y: by + bh * 0.12, w: bw * 0.28, h: bh * 0.48 },
-    { x: bx + bw * 0.62, y: by + bh * 0.02, w: bw * 0.3, h: bh * 0.5 },
+    { x: r.x + r.w * 0.06, y: yBase, w: r.w * 0.3, h: chunkH },
+    { x: r.x + r.w * 0.36, y: yBase + chunkH * 0.12, w: r.w * 0.28, h: chunkH * 0.88 },
+    { x: r.x + r.w * 0.64, y: yBase, w: r.w * 0.3, h: chunkH },
   ];
 }
 
@@ -1108,10 +1117,12 @@ export function renderFrame(
 
   drawMeadow(ctx, layout, m);
 
+  const standingWalls: Rect[] = [];
   for (const r of state.obstacles) {
     if (isArenaObstaclePillar(r)) drawObstaclePillar(ctx, m, r);
-    else drawObstacleWallGroup(ctx, m, [r]);
+    else standingWalls.push(r);
   }
+  if (standingWalls.length > 0) drawObstacleWallGroup(ctx, m, standingWalls);
   for (const pile of state.rubble) {
     drawRubblePile(ctx, m, pile);
   }

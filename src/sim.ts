@@ -861,10 +861,12 @@ export function resolveMagmaBurst(state: SimState): void {
     return;
   }
 
+  const coverOx = state.boss.x;
+  const coverOy = state.boss.y;
   const heroDist = dist(state.hero, { x: cx, y: cy });
   const heroCovered =
     heroDist <= MAGMA_SLAM_RADIUS &&
-    attackLineBlockedByObstacles(cx, cy, state.hero.x, state.hero.y, standingForCover);
+    attackLineBlockedByObstacles(coverOx, coverOy, state.hero.x, state.hero.y, standingForCover);
   if (heroDist <= MAGMA_SLAM_RADIUS && !entitySettling(state.hero) && !heroCovered) {
     const dmg = 34;
     state.hero.hp = Math.max(0, state.hero.hp - dmg);
@@ -888,7 +890,7 @@ export function resolveMagmaBurst(state: SimState): void {
     const cd = dist(comp, { x: cx, y: cy });
     const covered =
       cd <= MAGMA_SLAM_RADIUS &&
-      attackLineBlockedByObstacles(cx, cy, comp.x, comp.y, standingForCover);
+      attackLineBlockedByObstacles(coverOx, coverOy, comp.x, comp.y, standingForCover);
     if (cd <= MAGMA_SLAM_RADIUS && !entitySettling(comp) && !covered) {
       const dmg = COMPANION_DAMAGE.magmaSlam;
       comp.hp = Math.max(0, comp.hp - dmg);

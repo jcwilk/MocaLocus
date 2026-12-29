@@ -70,10 +70,31 @@ describe('v0.2.23 cover and smashable obstacles', () => {
     expect(sweepOpen.hero.hp).toBeLessThan(hpSweepOpen);
   });
 
+  it('slam cover uses boss feet; slam range stays at boss.y + 28 above a horizontal wall', () => {
+    const ledge: Rect = { x: 440, y: 305, w: 100, h: 18 };
+    const s = slamFight();
+    s.obstacles = [ledge];
+    s.boss.x = 490;
+    s.boss.y = 285;
+    s.hero.x = 590;
+    s.hero.y = 290;
+    const hpOpen = s.hero.hp;
+    resolveMagmaBurst(s);
+    expect(s.hero.hp).toBeLessThan(hpOpen);
+
+    const below = slamFight();
+    below.obstacles = [ledge];
+    below.boss.x = 490;
+    below.boss.y = 285;
+    below.hero.x = 490;
+    below.hero.y = 350;
+    const hpBelow = below.hero.hp;
+    resolveMagmaBurst(below);
+    expect(below.hero.hp).toBe(hpBelow);
+  });
+
   it('slam smashes wall then second slam damages; sweep and interrupted slam smash nothing extra', () => {
-    const cx = 520;
-    const cy = 320 + 28;
-    expect(attackLineBlockedByObstacles(cx, cy, 390, 318, [TEST_WALL])).toBe(true);
+    expect(attackLineBlockedByObstacles(520, 320, 390, 318, [TEST_WALL])).toBe(true);
 
     const first = slamFight();
     first.hero.x = 390;
