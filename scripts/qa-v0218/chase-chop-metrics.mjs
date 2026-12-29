@@ -8,8 +8,9 @@ const TAG = process.env.METRICS_TAG || 'after';
 
 async function chaseAttempt(h, attempt) {
   const { page, sleep, holdDir, releaseAll, attack, G } = h;
-  await page.evaluate((startDmg, n) => {
-    window.__CHASE_START_DMG = startDmg;
+  const startDmg = await page.evaluate(() => window.__RWU__.state.stats.damageTaken);
+  await page.evaluate((n) => {
+    window.__CHASE_START_DMG = window.__RWU__.state.stats.damageTaken;
     const s = window.__RWU__.state;
     s.phase = 'playing';
     s.paused = false;
@@ -31,7 +32,7 @@ async function chaseAttempt(h, attempt) {
     s.hero.recharge = s.hero.rechargeMax;
     s.hero.postChopSlowTimeLeft = 0;
     s.hero.swingActive = false;
-  }, await page.evaluate(() => window.__RWU__.state.stats.damageTaken), attempt);
+  }, attempt);
 
   let escaped = false;
   let sawRetreat = false;
