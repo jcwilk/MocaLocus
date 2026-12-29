@@ -75,6 +75,9 @@ import {
   swingDamage,
   swingHitReaction,
   swingPushPower,
+  feetOverlapObstacle,
+  nudgeFeetOutOfObstacles,
+  pushFeetFromFacingClipped,
   trySlideMove,
   WALK_SPEED,
   WALK_SPOT_ARRIVAL_RADIUS,
@@ -94,7 +97,6 @@ import {
   heroChopConnectsToImp,
   pickHeroCloseSwingFacing,
 } from './heroCloseMelee.ts';
-import { nudgeImpOutOfObstacles } from './impAI.ts';
 
 const IMP_IDS = ['imp0', 'imp1', 'imp2'] as const;
 
@@ -271,64 +273,20 @@ function tickDamageNumbers(entity: {
   tickHurtTint(entity);
 }
 
-function pushFromFacing(
-  entity: { x: number; y: number },
-  facing: Hero['facing'],
-  power: number,
-): void {
-  switch (facing) {
-    case 'left':
-      entity.x -= power;
-      break;
-    case 'right':
-      entity.x += power;
-      break;
-    case 'up':
-      entity.y -= power;
-      break;
-    case 'down':
-      entity.y += power;
-      break;
-  }
-}
-
-function impOverlapsObstacle(imp: Imp, obstacles: typeof ARENA_OBSTACLES): boolean {
-  for (const o of obstacles) {
-    if (
-      imp.x >= o.x - imp.bodyR &&
-      imp.x <= o.x + o.w + imp.bodyR &&
-      imp.y >= o.y - imp.bodyR &&
-      imp.y <= o.y + o.h + imp.bodyR
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function pushImpFromFacingClipped(
+function pushKnockbackClipped(
   state: SimState,
-  imp: Imp,
+  target: { id: string; x: number; y: number; bodyR: number },
   facing: Hero['facing'],
   power: number,
 ): void {
-  const bounds = moveBounds;
-  let remaining = power;
-  while (remaining > 0.5) {
-    const step = Math.min(remaining, 4);
-    const px = imp.x;
-    const py = imp.y;
-    pushFromFacing(imp, facing, step);
-    if (impOverlapsObstacle(imp, state.obstacles)) {
-      imp.x = px;
-      imp.y = py;
-      break;
-    }
-    remaining -= step;
-  }
-  nudgeImpOutOfObstacles(imp, state.obstacles, bounds);
-  imp.x = Math.min(bounds.maxX - imp.bodyR, Math.max(bounds.minX + imp.bodyR, imp.x));
-  imp.y = Math.min(bounds.maxY - imp.bodyR, Math.max(bounds.minY + imp.bodyR, imp.y));
+  pushFeetFromFacingClipped(
+    target,
+    facing,
+    power,
+    state.obstacles,
+    actorsBlockingMover(state, target.id),
+    moveBounds,
+  );
 }
 
 /** Collision actors for a mover; only the hero passes through party and enemies. */
@@ -558,6 +516,7 @@ export function createInitialState(): SimState {
       alternateTargetId: null,
       alternateTargetUntil: 0,
       postChopSlowTimeLeft: 0,
+      approachNoGainSince: 0,
     };
     initImpAiFields(imp, i);
     return imp;
@@ -782,11 +741,7 @@ function applyMeleeToTarget(
   }
   if (full) {
     const knock = swingPushPower(recharge, rechargeMax);
-    if ('hopPhase' in target) {
-      pushImpFromFacingClipped(state, target as Imp, attackerFacing, knock);
-    } else {
-      pushFromFacing(target, attackerFacing, knock);
-    }
+    pushKnockbackClipped(state, target, attackerFacing, knock);
   }
   spawnParticle(state, target.x, target.y - 16, 'spark', 42, 5);
   if (target.hp <= 0) {
@@ -1342,6 +1297,9 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       );
       boss.x = moved.x;
       boss.y = moved.y;
+      if (feetOverlapObstacle(boss.x, boss.y, boss.bodyR, state.obstacles)) {
+        nudgeFeetOutOfObstacles(boss, state.obstacles, moveBounds);
+      }
       clampBossFeetForVisual(boss);
     } else if (boss.state === 'windup') {
       boss.windupTimer -= dt;

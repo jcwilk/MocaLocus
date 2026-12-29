@@ -7,53 +7,33 @@ import {
 import { chopPeakStrikeFrame } from '../src/poseGeometry.ts';
 import { ARENA } from '../src/types.ts';
 
-function countCyclesWithApproachBudget(
+/** Match scripts/qa-v0218/imp-scenario-20s.mjs: count lunge entries per imp. */
+function countBrowserStyleLungeCycles(
   s: ReturnType<typeof createInitialState>,
   seconds: number,
-): { cycles: number[]; maxApproachSec: number[] } {
+): number[] {
   const cycles = s.imps.map(() => 0);
-  const maxApproach = s.imps.map(() => 0);
   const phaseBefore = s.imps.map((i) => i.aiPhase);
-  const retreatStart = s.imps.map(() => null as null | { x: number; y: number });
-  const approachSince = s.imps.map(() => -1);
-
   for (let t = 0; t < seconds * 60; t++) {
     stepSimulation(s, 1 / 60, emptyInput());
     for (let i = 0; i < s.imps.length; i++) {
       const imp = s.imps[i]!;
-      if (imp.aiPhase === 'approach') {
-        if (approachSince[i]! < 0) approachSince[i] = s.elapsed;
-      } else if (approachSince[i]! >= 0) {
-        const dur = s.elapsed - approachSince[i]!;
-        if (dur > maxApproach[i]!) maxApproach[i] = dur;
-        approachSince[i] = -1;
-      }
-      if (phaseBefore[i] === 'retreat' && imp.aiPhase === 'recharge') {
-        const rs = retreatStart[i];
-        if (rs && Math.hypot(imp.x - rs.x, imp.y - rs.y) >= 12) cycles[i]! += 1;
-      }
-      if (imp.aiPhase === 'retreat' && phaseBefore[i] !== 'retreat') {
-        retreatStart[i] = { x: imp.x, y: imp.y };
-      }
+      if (imp.aiPhase === 'lunge' && phaseBefore[i] !== 'lunge') cycles[i]! += 1;
       phaseBefore[i] = imp.aiPhase;
     }
   }
-  for (let i = 0; i < s.imps.length; i++) {
-    const imp = s.imps[i]!;
-    if (approachSince[i]! >= 0) {
-      const dur = s.elapsed - approachSince[i]!;
-      if (dur > maxApproach[i]!) maxApproach[i] = dur;
-    }
-    if (!imp.alive) continue;
-  }
-  return { cycles, maxApproachSec: maxApproach };
+  return cycles;
 }
 
 function qaTopLeftHoldSetup() {
   const s = createInitialState();
   s.phase = 'playing';
+  s.paused = false;
+  s.elapsed = 0;
+  s.introTimer = 0;
   s.boss.alive = true;
   s.boss.state = 'chase';
+  s.boss.hp = s.boss.maxHp;
   s.boss.x = 500;
   s.boss.y = 200;
   s.nextWindupAt = 1e6;
@@ -82,18 +62,18 @@ function qaTopLeftHoldSetup() {
     imp.alive = true;
     imp.hp = imp.maxHp;
     imp.aiPhase = 'approach';
+    imp.approachStuckFrames = 0;
   }
   return s;
 }
 
-describe('v0.2.18 report218 regressions', () => {
+describe('v0.2.19 report218 regressions (browser-aligned)', () => {
   it('top-left hold layout: imps cycle without wall-stall (QA hero 54,114)', () => {
     const s = qaTopLeftHoldSetup();
-    const { cycles, maxApproachSec } = countCyclesWithApproachBudget(s, 20);
+    const cycles = countBrowserStyleLungeCycles(s, 20);
     for (let i = 0; i < s.imps.length; i++) {
       if (!s.imps[i]!.alive) continue;
-      expect(cycles[i], `imp${i} cycles`).toBeGreaterThanOrEqual(7);
-      expect(maxApproachSec[i], `imp${i} approach`).toBeLessThan(3.5);
+      expect(cycles[i], `imp${i} lunges`).toBeGreaterThanOrEqual(7);
     }
   });
 

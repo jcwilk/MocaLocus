@@ -166,6 +166,8 @@ export interface Imp extends EntityBase {
   retreatTangentSign: number;
   approachStuckSince: number;
   approachStuckAnchorDist: number;
+  /** Elapsed time when approach makes no goal progress (detours do not reset this). */
+  approachNoGainSince: number;
   /** Seconds (state.elapsed) until committed sidestep/detour expires. */
   approachDetourUntil: number;
   approachDetourDirX: number;
@@ -285,7 +287,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.18';
+export const VERSION = 'v0.2.19';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {

@@ -222,6 +222,13 @@ function beginApproachDetour(
   imp.approachDetourUntil = state.elapsed + durationSec;
 }
 
+function preserveApproachSwitchClockBeforeDetour(imp: Imp, state: SimState): void {
+  if (imp.approachNoGainSince <= 0) {
+    imp.approachNoGainSince =
+      imp.approachStuckSince > 0 ? imp.approachStuckSince : state.elapsed;
+  }
+}
+
 function maybeSwitchUnreachableTarget(
   state: SimState,
   imp: Imp,
@@ -229,14 +236,15 @@ function maybeSwitchUnreachableTarget(
   dTarget: number,
 ): void {
   if (impInLungeBand(dTarget)) return;
-  if (imp.approachStuckSince <= 0) return;
-  if (state.elapsed - imp.approachStuckSince < IMP_APPROACH_TARGET_SWITCH_SEC) return;
+  if (imp.approachNoGainSince <= 0) return;
+  if (state.elapsed - imp.approachNoGainSince < IMP_APPROACH_TARGET_SWITCH_SEC) return;
   const alt = pickAlternateImpTarget(state, imp, [target.id]);
   if (!alt) return;
   lockImpAlternateTarget(state, imp, alt, 1.6);
   imp.approachDetourUntil = 0;
   imp.approachWaypointActive = false;
   imp.approachStuckSince = state.elapsed;
+  imp.approachNoGainSince = state.elapsed;
   imp.retreatHeadingSlot += 1;
 }
 
@@ -1077,9 +1085,11 @@ export function stepImpAi(
         if (imp.approachStuckSince <= 0) {
           imp.approachStuckSince = state.elapsed;
           imp.approachStuckAnchorDist = standDist;
+          imp.approachNoGainSince = state.elapsed;
         } else if (standDist <= imp.approachStuckAnchorDist - 3) {
           imp.approachStuckSince = state.elapsed;
           imp.approachStuckAnchorDist = standDist;
+          imp.approachNoGainSince = state.elapsed;
         } else if (
           imp.postChopSlowTimeLeft <= 0 &&
           state.elapsed - imp.approachStuckSince >= 0.75
@@ -1091,6 +1101,7 @@ export function stepImpAi(
             deps,
             0.35 + (impIndex % 2) * 0.1,
           );
+          preserveApproachSwitchClockBeforeDetour(imp, state);
           imp.approachStuckSince = state.elapsed;
           if (dTarget > IMP_LUNGE_RANGE.max + 8) {
             const alt = pickAlternateImpTarget(state, imp, [target.id]);
@@ -1204,9 +1215,11 @@ export function stepImpAi(
       if (imp.approachStuckSince <= 0) {
         imp.approachStuckSince = state.elapsed;
         imp.approachStuckAnchorDist = goalDistBefore;
+        imp.approachNoGainSince = state.elapsed;
       } else if (goalDistBefore <= imp.approachStuckAnchorDist - 4) {
         imp.approachStuckSince = state.elapsed;
         imp.approachStuckAnchorDist = goalDistBefore;
+        imp.approachNoGainSince = state.elapsed;
       } else if (imp.postChopSlowTimeLeft > 0) {
         imp.approachStuckSince = state.elapsed;
       } else if (state.elapsed - imp.approachStuckSince >= 1) {
@@ -1218,6 +1231,7 @@ export function stepImpAi(
             const alt = pickAlternateImpTarget(state, imp, [target.id]);
             if (alt) lockImpAlternateTarget(state, imp, alt, 1.4);
           }
+          preserveApproachSwitchClockBeforeDetour(imp, state);
           imp.approachStuckSince = state.elapsed;
           imp.approachStuckAnchorDist = dist(imp.x, imp.y, finalGoal.x, finalGoal.y);
         }
@@ -1294,6 +1308,7 @@ export function initImpAiFields(imp: Imp, index: number): void {
   imp.approachStuckFrames = 0;
   imp.approachStuckSince = 0;
   imp.approachStuckAnchorDist = 0;
+  imp.approachNoGainSince = 0;
   imp.approachStuckBestDist = 0;
   imp.approachDetourUntil = 0;
   imp.approachDetourDirX = 0;
