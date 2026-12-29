@@ -317,23 +317,6 @@ export type TacticalCompanionSelection = 'all' | string;
 /** Logical arena coordinates (native 16:9, no canvas stretch in sim). */
 export const ARENA = { w: 960, h: 540, groundY: 400, pad: 40 };
 
-export const ARENA_OBSTACLES: Rect[] = [
-  { x: 150, y: 170, w: 130, h: 18 },
-  { x: 150, y: 188, w: 18, h: 62 },
-  { x: 680, y: 170, w: 130, h: 18 },
-  { x: 792, y: 188, w: 18, h: 62 },
-  { x: 330, y: 205, w: 18, h: 75 },
-  { x: 612, y: 205, w: 18, h: 75 },
-  { x: 230, y: 346, w: 110, h: 18 },
-  { x: 620, y: 346, w: 110, h: 18 },
-  { x: 425, y: 185, w: 22, h: 22 },
-  { x: 513, y: 185, w: 22, h: 22 },
-  { x: 105, y: 320, w: 22, h: 22 },
-  { x: 833, y: 320, w: 22, h: 22 },
-  { x: 382, y: 340, w: 20, h: 20 },
-  { x: 558, y: 340, w: 20, h: 20 },
-];
-
 /** Wall segments drawn as unified shapes (L pockets are two rects each). */
 export const ARENA_OBSTACLE_WALLS: Rect[][] = [
   [
@@ -358,6 +341,8 @@ export const ARENA_OBSTACLE_PILLARS: Rect[] = [
   { x: 382, y: 340, w: 20, h: 20 },
   { x: 558, y: 340, w: 20, h: 20 },
 ];
+
+export const ARENA_OBSTACLES: Rect[] = [...ARENA_OBSTACLE_WALLS.flat(), ...ARENA_OBSTACLE_PILLARS];
 
 export const COMBAT = {
   heroHp: 160,

@@ -198,6 +198,21 @@ function clipObstacleToPlaySurface(ob: Rect): Rect | null {
 const OBSTACLE_WALL_BASE = '#6e6e78';
 const OBSTACLE_WALL_TOP = '#8c8c98';
 
+function obstacleRectsOverlapX(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x;
+}
+
+/** Another segment in the group sits on or across this rect's top edge (L joint, etc.). */
+function obstacleTopEdgeCovered(r: Rect, group: Rect[]): boolean {
+  const top = r.y;
+  for (const o of group) {
+    if (o === r) continue;
+    if (!obstacleRectsOverlapX(o, r)) continue;
+    if (o.y <= top && o.y + o.h >= top) return true;
+  }
+  return false;
+}
+
 function drawObstacleWallGroup(ctx: CanvasRenderingContext2D, m: RenderMetrics, rects: Rect[]): void {
   for (const r of rects) {
     const clipped = clipObstacleToPlaySurface(r);
@@ -209,6 +224,7 @@ function drawObstacleWallGroup(ctx: CanvasRenderingContext2D, m: RenderMetrics, 
     ctx.fillRect(tl.x, tl.y, sw, sh);
   }
   for (const r of rects) {
+    if (obstacleTopEdgeCovered(r, rects)) continue;
     const clipped = clipObstacleToPlaySurface(r);
     if (!clipped) continue;
     const tl = worldToScreen(clipped.x, clipped.y, m);
