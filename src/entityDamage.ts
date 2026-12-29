@@ -28,15 +28,14 @@ export function mergeDamageNumber(
   isCrit: boolean,
 ): void {
   const add = Math.round(amount);
-  const stacked = entity.damageNumber ? parseStackedDamage(entity.damageNumber.text) : null;
-  const text =
-    stacked !== null && entity.damageNumber
-      ? String(Math.round(stacked + add))
-      : String(add);
-  const crit =
-    stacked !== null && entity.damageNumber
-      ? entity.damageNumber.isCrit || isCrit
-      : isCrit;
+  const active = entity.damageNumber;
+  const stacked = active ? parseStackedDamage(active.text) : null;
+  const canMerge =
+    stacked !== null &&
+    active &&
+    (active.phase === 'bounce' || active.phase === 'rest');
+  const text = canMerge ? String(Math.round(stacked! + add)) : String(add);
+  const crit = canMerge && active ? active.isCrit || isCrit : isCrit;
   entity.damageNumber = {
     text,
     frame: 0,

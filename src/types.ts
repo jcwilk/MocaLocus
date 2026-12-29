@@ -22,6 +22,9 @@ export type BossState =
   | 'windup'
   | 'detonate'
   | 'stagger'
+  | 'sweepWindup'
+  | 'sweepStrike'
+  | 'sweepRecover'
   | 'dead';
 
 export type FormationRole = 'front' | 'flank' | 'back';
@@ -117,6 +120,15 @@ export interface Companion extends EntityBase {
   approachSide: number;
   /** Reserved spread slot (0..2) around current target; -1 = unassigned. */
   spreadSlot: number;
+  sweepDodgePhase: 'idle' | 'pending' | 'moving' | 'return';
+  sweepDodgeReactAt: number;
+  sweepDodgeThreatDir: Facing4 | null;
+  sweepDodgeGoalX: number;
+  sweepDodgeGoalY: number;
+  /** Frames with near-zero dodge displacement while escaping a sweep. */
+  sweepDodgeBlockedSteps: number;
+  /** Accumulated travel while sweepDodgePhase === "moving" this sweep. */
+  sweepDodgeTravel: number;
 }
 
 export interface Imp extends EntityBase {
@@ -128,6 +140,24 @@ export interface Imp extends EntityBase {
   chargeTotal: number;
   animFrame: number;
   animKind: 'idle' | 'hop' | 'lunge' | 'bite';
+  aiPhase: 'approach' | 'charge' | 'lunge' | 'retreat' | 'recharge';
+  targetId: string | null;
+  lungeDirX: number;
+  lungeDirY: number;
+  lungeHitIds: Set<string>;
+  rechargeTimer: number;
+  retreatTimeLeft: number;
+  retreatStuckFrames: number;
+  retreatHeadingSlot: number;
+  approachStuckFrames: number;
+  approachStuckBestDist: number;
+  approachWaypointActive: boolean;
+  approachWaypointX: number;
+  approachWaypointY: number;
+  retreatStartX: number;
+  retreatStartY: number;
+  retreatStartDistFromTarget: number;
+  lungeDirLocked: boolean;
 }
 
 export interface Boss extends EntityBase {
@@ -144,6 +174,15 @@ export interface Boss extends EntityBase {
   sweepHeroX: number;
   sweepHeroY: number;
   sweepVisible: boolean;
+  /** Seconds left of post-interrupt vulnerability while still chasing. */
+  vulnerableTimer: number;
+  quickSweepDir: Facing4;
+  quickSweepTimer: number;
+  quickSweepPhaseTotal: number;
+  quickSweepPhaseT: number;
+  quickSweepHitIds: Set<string>;
+  quickSweepStrikeResolved: boolean;
+  quickSweepThreatenedSpreadIds: Set<string>;
 }
 
 export interface Particle {
@@ -165,6 +204,38 @@ export interface RunStats {
   blocks: number;
   damageTaken: number;
   healsUsed: number;
+  quickSweeps: number;
+  quickSweepPartyHits: number;
+  spreadSweepThreats: number;
+  spreadSweepAvoided: number;
+  spreadSweepCompHits: number;
+  spreadSweepFailLog: SpreadSweepFailEntry[];
+}
+
+export type SpreadSweepFailReason =
+  | 'reaction_too_late'
+  | 'sidestep_too_slow'
+  | 'wrong_direction'
+  | 'blocked_body'
+  | 'blocked_obstacle'
+  | 'blocked_arena_edge'
+  | 'busy_in_swing'
+  | 'never_started_dodge'
+  | 'lost_dodge_state'
+  | 'unknown';
+
+export interface SpreadSweepFailEntry {
+  companionId: string;
+  reason: SpreadSweepFailReason;
+  dir: Facing4;
+  elapsed: number;
+}
+
+export interface QuickSweepLogEntry {
+  elapsed: number;
+  dir: Facing4;
+  partyHits: number;
+  damage: number;
 }
 
 export interface QueuedAction {
@@ -189,6 +260,8 @@ export interface SimState {
   statsSeed: number;
   pendingExecuteQueue: boolean;
   nextWindupAt: number;
+  nextQuickSweepAt: number;
+  quickSweepLog: QuickSweepLogEntry[];
   magmaBurstTimer: number;
   screenShake: number;
   version: string;
@@ -196,7 +269,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.14-spread-slots-camera';
+export const VERSION = 'v0.2.16-boss-quick-sweep';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {
@@ -238,7 +311,7 @@ export const COMBAT = {
   armorBreakDamageMult: 1.35,
   chopMoveSpeedRatio: 0.5,
   heavyKnockbackPx: 18,
-  lightFlinchPx: 3,
+  lightFlinchPx: 0,
   bossHp: 440,
   impHp: 55,
   bodyHero: 14,

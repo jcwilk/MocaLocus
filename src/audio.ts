@@ -76,3 +76,9 @@ export function sfxPause(): void {
 export function sfxMagma(): void {
   tone(90, 0.2, 'sawtooth', 0.12);
 }
+
+/** Boss directional claw sweep (quick, not magma). */
+export function sfxBossSweep(): void {
+  tone(340, 0.06, 'triangle', 0.07);
+  tone(520, 0.09, 'sawtooth', 0.05);
+}

@@ -1,20 +1,20 @@
 import type { MinimalLimbPose } from './animation.ts';
 import { HUMANOID_DRAW, limbEndFromDeg } from './poseGeometry.ts';
 
-const FRAME_INSET = 3;
-
-/** Inner play surface in screen pixels — matches `drawArenaFrameOutline`. */
+/** Inner play surface in screen pixels — inset past the wooden frame stroke. */
 export function playSurfaceScreenRect(draw: {
   drawX: number;
   drawY: number;
   drawW: number;
   drawH: number;
+  scale: number;
 }): { x: number; y: number; w: number; h: number } {
+  const inset = Math.max(3, Math.round(draw.scale * 3.2));
   return {
-    x: draw.drawX + FRAME_INSET,
-    y: draw.drawY + FRAME_INSET,
-    w: draw.drawW - FRAME_INSET * 2,
-    h: draw.drawH - FRAME_INSET * 2,
+    x: draw.drawX + inset,
+    y: draw.drawY + inset,
+    w: draw.drawW - inset * 2,
+    h: draw.drawH - inset * 2,
   };
 }
 

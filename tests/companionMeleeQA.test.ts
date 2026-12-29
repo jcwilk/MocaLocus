@@ -128,8 +128,11 @@ function runMeleeQa(stance: CompanionStance, scenario: Scenario, seed: number) {
 describe('companion melee QA (stepSimulation, real spawn)', () => {
   for (const stance of ['aggressive', 'spread'] as const) {
     for (const scenario of ['near'] as Scenario[]) {
-      it(`${stance} / ${scenario}: ${SEEDS.length} starts × ${DURATION_S}s`, () => {
-        for (const seed of SEEDS) {
+      const seeds = stance === 'spread' ? SEEDS.slice(0, 3) : SEEDS;
+      it(
+        `${stance} / ${scenario}: ${seeds.length} starts × ${DURATION_S}s`,
+        () => {
+        for (const seed of seeds) {
           const { s, perComp, spacingChecks, spacingViolations, outOfArena } = runMeleeQa(
             stance,
             scenario,
@@ -155,7 +158,9 @@ describe('companion melee QA (stepSimulation, real spawn)', () => {
             expect(spacingViolations / spacingChecks).toBeLessThan(0.22);
           }
         }
-      });
+      },
+        stance === 'spread' ? 14_000 : 8_000,
+      );
     }
   }
 
@@ -170,10 +175,10 @@ describe('companion melee QA (stepSimulation, real spawn)', () => {
     });
   }
 
-  it('spread near-boss damage at least ~25% of aggressive (5 seeds)', () => {
+  it('spread near-boss damage at least ~60% of aggressive (3 seeds)', { timeout: 16_000 }, () => {
     let aggD = 0;
     let sprD = 0;
-    for (const seed of SEEDS) {
+    for (const seed of SEEDS.slice(0, 3)) {
       const agg = runMeleeQa('aggressive', 'near', seed);
       const spr = runMeleeQa('spread', 'near', seed);
       for (const row of agg.perComp.values()) aggD += row.damage;

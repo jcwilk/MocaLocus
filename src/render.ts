@@ -31,6 +31,12 @@ import {
   type MinimalLimbPose,
 } from './animation.ts';
 import { artifactPoseActive, artifactPoseHides } from './artifactPose.ts';
+import {
+  bossQuickSweepClawPose,
+  bossQuickSweepHitRect,
+  isBossQuickSweepState,
+} from './bossQuickSweep.ts';
+import { impChargeLimbTuck, impChargePoseLean } from './impAI.ts';
 import { playSurfaceScreenRect } from './humanoidRenderGeometry.ts';
 import {
   PAUSED_ACTION_IDS,
@@ -313,7 +319,7 @@ function drawHero(
   if (artifactPoseHides('hero')) return;
   const h = state.hero;
   const p = worldToScreen(h.x, h.y - 14, m);
-  const hurtBlink = h.iFrames > 0 || h.hitReactionTimer > 0;
+  const hurtBlink = h.iFrames > 0 || h.hitReactionTimer > 0 || h.hurtTintFrames > 0;
   let pose =
     h.swingActive
       ? heroChopPose(h.facing, h.swingFrame)
@@ -348,13 +354,6 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
   const hop = Math.sin(imp.hopPhase) * s(m, 3);
   ctx.save();
   if (imp.hitFlash > 0) ctx.globalAlpha = 0.35 + 0.65 * Math.abs(Math.sin(t * 40));
-  if (imp.charging) {
-    ctx.strokeStyle = `rgba(255, 120, 60, ${0.55 + 0.25 * Math.sin(t * 10)})`;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y + hop, s(m, 16), 0, Math.PI * 2);
-    ctx.stroke();
-  }
   if (imp.armorBreakFlash > 0) {
     ctx.strokeStyle = `rgba(255, 240, 120, ${imp.armorBreakFlash * 2.2})`;
     ctx.lineWidth = 4;
@@ -367,15 +366,30 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
       ? impFlinchSquash(Math.floor(Math.max(imp.hitReactionTimer, imp.hurtTintFrames / 60) * 60))
       : 0;
   const tremble = imp.hitReactionTimer > 0 ? impFlinchTremble(Math.floor(imp.hitReactionTimer * 60)) : 0;
+  const inLungeMotion = imp.aiPhase === 'lunge' || (imp.charging && imp.animKind === 'lunge');
+  const inChargeWindup = imp.aiPhase === 'charge';
+  const chargeTuck = inChargeWindup ? impChargeLimbTuck(imp) : null;
   const lungePose =
-    imp.charging && imp.animKind === 'lunge'
+    inLungeMotion || inChargeWindup
       ? {
           ...heroIdlePose(),
-          torsoOy: imp.animFrame < 5 ? 2 : -Math.min(12, (imp.animFrame - 5) * 0.8),
-          legDegL: imp.animFrame < 5 ? 165 : 178,
-          legDegR: imp.animFrame < 5 ? 195 : 182,
-          armDeg: imp.animFrame < 5 ? -40 : 55,
-          weaponDeg: imp.animFrame < 5 ? -35 : 50,
+          torsoOy: inChargeWindup
+            ? impChargePoseLean(imp)
+            : imp.animFrame < 5
+              ? 2
+              : -Math.min(12, (imp.animFrame - 5) * 0.8),
+          legDegL: chargeTuck
+            ? chargeTuck.legDegL
+            : imp.animFrame < 5
+              ? 165
+              : 178,
+          legDegR: chargeTuck
+            ? chargeTuck.legDegR
+            : imp.animFrame < 5
+              ? 195
+              : 182,
+          armDeg: chargeTuck ? chargeTuck.armDeg : imp.animFrame < 5 ? -40 : 55,
+          weaponDeg: chargeTuck ? chargeTuck.weaponDeg : imp.animFrame < 5 ? -35 : 50,
         }
       : heroWalkPose(imp.facing, Math.floor(imp.hopPhase * 10));
   const impVisualPose =
@@ -402,11 +416,15 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   const b = state.boss;
   if (!b.alive) return;
   const p = worldToScreen(b.x, b.y - 22, m);
+  const inQuickSweep = isBossQuickSweepState(b.state);
   const pulse = b.state === 'windup' ? 0.06 * Math.sin(t * 14) : 0;
   ctx.save();
   if (b.hitFlash > 0) ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(t * 36));
-  const claw =
-    b.state === 'windup' ? bossClawPose(b.ringProgress) : bossClawPose(0);
+  const claw = inQuickSweep
+    ? bossQuickSweepClawPose(b.quickSweepDir, b.state, b.quickSweepPhaseT)
+    : b.state === 'windup'
+      ? bossClawPose(b.ringProgress)
+      : bossClawPose(0);
   ctx.translate(p.x + s(m, claw.torsoLeanX), p.y + s(m, claw.torsoOy));
   const bossTint = hurtTintStyle(b.hurtTintFrames);
   const bw = s(m, 44 + pulse * 12);
@@ -445,6 +463,35 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
     ctx.strokeStyle = `rgba(255, 235, 100, ${b.armorBreakFlash * 2})`;
     ctx.lineWidth = 5;
     ctx.strokeRect(p.x - s(m, 38), p.y - s(m, 34), s(m, 76), s(m, 62));
+  }
+  if (inQuickSweep) {
+    const hub = worldToScreen(b.x, b.y + 14, m);
+    const rect = bossQuickSweepHitRect(b.x, b.y, b.quickSweepDir);
+    const tl = worldToScreen(rect.x, rect.y, m);
+    const br = worldToScreen(rect.x + rect.w, rect.y + rect.h, m);
+    const alpha =
+      b.state === 'sweepWindup'
+        ? 0.22 + b.quickSweepPhaseT * 0.25
+        : b.state === 'sweepStrike'
+          ? 0.55
+          : 0.15;
+    ctx.strokeStyle = `rgba(140, 210, 255, ${alpha})`;
+    ctx.lineWidth = b.state === 'sweepStrike' ? 4 : 2;
+    ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    if (b.state === 'sweepStrike') {
+      ctx.strokeStyle = `rgba(200, 235, 255, ${0.35 + 0.4 * b.quickSweepPhaseT})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      const midX = (tl.x + br.x) / 2;
+      const midY = (tl.y + br.y) / 2;
+      ctx.moveTo(hub.x, hub.y);
+      if (b.quickSweepDir === 'left' || b.quickSweepDir === 'right') {
+        ctx.lineTo(midX, midY);
+      } else {
+        ctx.lineTo(midX, b.quickSweepDir === 'up' ? tl.y : br.y);
+      }
+      ctx.stroke();
+    }
   }
   if (b.state === 'windup') {
     const ringP = worldToScreen(b.x, b.y + 20, m);
@@ -984,12 +1031,6 @@ export function renderFrame(
   ctx.rect(arenaClip.x, arenaClip.y, arenaClip.w, arenaClip.h);
   ctx.clip();
 
-  ctx.save();
-  const playClip = playSurfaceScreenRect(m);
-  ctx.beginPath();
-  ctx.rect(playClip.x, playClip.y, playClip.w, playClip.h);
-  ctx.clip();
-
   drawMeadow(ctx, m);
   for (const ob of state.obstacles) {
     const clipped = clipObstacleToPlaySurface(ob);
@@ -1000,7 +1041,12 @@ export function renderFrame(
     ctx.fillStyle = '#7e7e88';
     ctx.fillRect(tl.x, tl.y, s(m, clipped.w), s(m, clipped.h * 0.3));
   }
-  drawArenaFrameOutline(ctx, m);
+
+  ctx.save();
+  const playClip = playSurfaceScreenRect(m);
+  ctx.beginPath();
+  ctx.rect(playClip.x, playClip.y, playClip.w, playClip.h);
+  ctx.clip();
 
   drawEntityShadows(ctx, m, state);
   drawCompanionStanceOverlays(ctx, m, layout, state, t);
@@ -1045,6 +1091,7 @@ export function renderFrame(
   if (state.debugHitboxes) drawHitboxDebug(ctx, m, state);
 
   ctx.restore();
+  drawArenaFrameOutline(ctx, m);
   ctx.restore();
   ctx.restore();
   drawHud(ctx, state, layout, t, touchStickVisual);

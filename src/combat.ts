@@ -213,7 +213,7 @@ function circleRectOverlap(cx: number, cy: number, r: number, rect: Rect): boole
   return dx * dx + dy * dy < r * r;
 }
 
-function circlesOverlap(
+export function circlesOverlap(
   ax: number,
   ay: number,
   ar: number,
@@ -252,6 +252,11 @@ export function trySlideMove(
   bounds: MoveBounds,
   selfId: string,
 ): { x: number; y: number } {
+  const startX = x;
+  const startY = y;
+  const intent = Math.hypot(dx, dy);
+  if (intent < 1e-5) return { x, y };
+
   const tryPos = (tx: number, ty: number): { x: number; y: number } | null => {
     const cx = Math.min(bounds.maxX - bodyR, Math.max(bounds.minX + bodyR, tx));
     const cy = Math.min(bounds.maxY - bodyR, Math.max(bounds.minY + bodyR, ty));
@@ -265,11 +270,35 @@ export function trySlideMove(
     return { x: cx, y: cy };
   };
 
-  let pos = tryPos(x + dx, y + dy);
-  if (pos) return pos;
-  pos = tryPos(x + dx, y);
-  if (pos) return pos;
-  pos = tryPos(x, y + dy);
+  const minProgress = Math.min(0.2, intent * 0.15);
+  const pickBest = (candidates: { tx: number; ty: number }[]): { x: number; y: number } | null => {
+    let best: { x: number; y: number; d: number } | null = null;
+    for (const c of candidates) {
+      const pos = tryPos(c.tx, c.ty);
+      if (!pos) continue;
+      const d = Math.hypot(pos.x - startX, pos.y - startY);
+      if (d < minProgress) continue;
+      if (!best || d > best.d) best = { x: pos.x, y: pos.y, d };
+    }
+    return best ? { x: best.x, y: best.y } : null;
+  };
+
+  const ux = dx / intent;
+  const uy = dy / intent;
+  const perpX = -uy;
+  const perpY = ux;
+  const slide = intent * 0.55;
+  const diagonal = intent * 0.82;
+  const pos =
+    pickBest([
+      { tx: x + dx, ty: y + dy },
+      { tx: x + dx, ty: y },
+      { tx: x, ty: y + dy },
+      { tx: x + ux * diagonal + perpX * slide, ty: y + uy * diagonal + perpY * slide },
+      { tx: x + ux * diagonal - perpX * slide, ty: y + uy * diagonal - perpY * slide },
+      { tx: x + perpX * slide, ty: y + perpY * slide },
+      { tx: x - perpX * slide, ty: y - perpY * slide },
+    ]) ?? pickBest([{ tx: x + dx * 0.35, ty: y + dy * 0.35 }]);
   if (pos) return pos;
   return { x, y };
 }

@@ -15,6 +15,15 @@ import {
   enforcePartySoftSeparation,
   planCompanionMelee,
 } from './companionMelee.ts';
+import {
+  isBossQuickSweepState,
+  stepBossQuickSweep,
+  tryStartBossQuickSweep,
+} from './bossQuickSweep.ts';
+import {
+  applySpreadSweepDodgeSlide,
+  spreadSweepDodgeStep,
+} from './companionSpreadSweepDodge.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
 import { applyEntityDamage } from './entityDamage.ts';
@@ -29,7 +38,6 @@ import {
   VERSION,
   type Boss,
   type Companion,
-  BODY_HURTBOXES,
   type CompanionStance,
   type DamageNumber,
   type Hero,
@@ -49,7 +57,6 @@ import {
   damageWithArmorBreak,
   axisVelocity,
   classifyHitReaction,
-  bodiesOverlap,
   facingFromAxes,
   heroSwingMoveInputLocked,
   isDamageNumberSettling,
@@ -68,10 +75,14 @@ import {
   type ActorBody,
 } from './combat.ts';
 import {
-  heroChopHitFrame,
-  HERO_FLINCH,
-  IMP_LUNGE,
-} from './animation.ts';
+  beginImpRetreat,
+  enforceImpSoftSeparation,
+  initImpAiFields,
+  pickImpTarget,
+  stepImpAi,
+  type ImpAiDeps,
+} from './impAI.ts';
+import { heroChopHitFrame, HERO_FLINCH } from './animation.ts';
 
 const IMP_IDS = ['imp0', 'imp1', 'imp2'] as const;
 
@@ -133,6 +144,13 @@ function companionDefaults(
     | 'recoverTime'
     | 'approachSide'
     | 'spreadSlot'
+    | 'sweepDodgePhase'
+    | 'sweepDodgeReactAt'
+    | 'sweepDodgeThreatDir'
+    | 'sweepDodgeGoalX'
+    | 'sweepDodgeGoalY'
+    | 'sweepDodgeBlockedSteps'
+    | 'sweepDodgeTravel'
   >,
 ): Companion {
   return {
@@ -154,6 +172,13 @@ function companionDefaults(
     recoverTime: 0,
     approachSide: partial.role === 'front' ? 0 : partial.role === 'flank' ? 2 : 4,
     spreadSlot: -1,
+    sweepDodgePhase: 'idle',
+    sweepDodgeReactAt: 0,
+    sweepDodgeThreatDir: null,
+    sweepDodgeGoalX: partial.x,
+    sweepDodgeGoalY: partial.y,
+    sweepDodgeBlockedSteps: 0,
+    sweepDodgeTravel: 0,
   };
 }
 
@@ -253,15 +278,26 @@ function pushFromFacing(
   }
 }
 
-/** Collision actors for a mover; hero passes through allies and enemies cleanly. */
+/** Collision actors for a mover; only the hero passes through party and enemies. */
 function actorsBlockingMover(state: SimState, selfId: string): ActorBody[] {
   if (selfId === state.hero.id) return [];
   const out: ActorBody[] = [];
+  const moverIsImp = state.imps.some((i) => i.alive && i.id === selfId);
+  if (moverIsImp && state.hero.alive) {
+    out.push({
+      id: state.hero.id,
+      x: state.hero.x,
+      y: state.hero.y,
+      r: state.hero.bodyR,
+    });
+  }
   if (state.boss.alive && state.boss.id !== selfId) {
     out.push({ id: state.boss.id, x: state.boss.x, y: state.boss.y, r: state.boss.bodyR });
   }
   for (const c of state.companions) {
-    if (c.alive && c.id !== selfId) out.push({ id: c.id, x: c.x, y: c.y, r: c.bodyR });
+    if (c.alive && !c.ko && c.id !== selfId) {
+      out.push({ id: c.id, x: c.x, y: c.y, r: c.bodyR });
+    }
   }
   for (const imp of state.imps) {
     if (imp.alive && imp.id !== selfId) out.push({ id: imp.id, x: imp.x, y: imp.y, r: imp.bodyR });
@@ -400,6 +436,7 @@ export function createInitialState(): SimState {
     ringProgress: 0,
     staggerTimer: 0,
     vulnerable: false,
+    vulnerableTimer: 0,
     stompPhase: 0,
     interrupted: false,
     facing: 'down',
@@ -407,32 +444,61 @@ export function createInitialState(): SimState {
     sweepHeroX: hero.x,
     sweepHeroY: hero.y,
     sweepVisible: false,
+    quickSweepDir: 'right',
+    quickSweepTimer: 0,
+    quickSweepPhaseTotal: 0,
+    quickSweepPhaseT: 0,
+    quickSweepHitIds: new Set(),
+    quickSweepStrikeResolved: false,
+    quickSweepThreatenedSpreadIds: new Set(),
   };
 
-  const imps: Imp[] = IMP_IDS.map((id, i) => ({
-    id,
-    x: ARENA.w * 0.28 + (i % 2) * ARENA.w * 0.44,
-    y: ARENA.groundY - 70 - Math.floor(i / 2) * 36,
-    hp: COMBAT.impHp,
-    maxHp: COMBAT.impHp,
-    alive: true,
-    bodyR: COMBAT.bodyImp,
-    damageNumber: null,
-    hitReaction: 'none',
-    hitReactionTimer: 0,
-    hitFlash: 0,
-    hurtTintFrames: 0,
-    armorBreakTimer: 0,
-    armorBreakFlash: 0,
-    hopPhase: i * 0.7,
-    lungeCooldown: 0.8 + i * 0.2,
-    facing: 'down',
-    charging: false,
-    chargeTimer: 0,
-    chargeTotal: COMBAT.impChargeDuration,
-    animFrame: 0,
-    animKind: 'idle',
-  }));
+  const imps: Imp[] = IMP_IDS.map((id, i) => {
+    const imp: Imp = {
+      id,
+      x: ARENA.w * 0.28 + (i % 2) * ARENA.w * 0.44,
+      y: ARENA.groundY - 70 - Math.floor(i / 2) * 36,
+      hp: COMBAT.impHp,
+      maxHp: COMBAT.impHp,
+      alive: true,
+      bodyR: COMBAT.bodyImp,
+      damageNumber: null,
+      hitReaction: 'none',
+      hitReactionTimer: 0,
+      hitFlash: 0,
+      hurtTintFrames: 0,
+      armorBreakTimer: 0,
+      armorBreakFlash: 0,
+      hopPhase: i * 0.7,
+      lungeCooldown: 0.8 + i * 0.2,
+      facing: 'down',
+      charging: false,
+      chargeTimer: 0,
+      chargeTotal: COMBAT.impChargeDuration,
+      animFrame: 0,
+      animKind: 'idle',
+      aiPhase: 'approach',
+      targetId: null,
+      lungeDirX: 0,
+      lungeDirY: 0,
+      lungeHitIds: new Set(),
+      rechargeTimer: 0,
+      retreatTimeLeft: 0,
+      retreatStuckFrames: 0,
+      retreatHeadingSlot: 0,
+      approachStuckFrames: 0,
+      approachStuckBestDist: 0,
+      approachWaypointActive: false,
+      approachWaypointX: 0,
+      approachWaypointY: 0,
+      retreatStartX: 0,
+      retreatStartY: 0,
+      retreatStartDistFromTarget: 0,
+      lungeDirLocked: false,
+    };
+    initImpAiFields(imp, i);
+    return imp;
+  });
 
   return {
     phase: 'splash',
@@ -452,12 +518,20 @@ export function createInitialState(): SimState {
       blocks: 0,
       damageTaken: 0,
       healsUsed: 0,
+      quickSweeps: 0,
+      quickSweepPartyHits: 0,
+      spreadSweepThreats: 0,
+      spreadSweepAvoided: 0,
+      spreadSweepCompHits: 0,
+      spreadSweepFailLog: [],
     },
     particles: [],
     obstacles: [...ARENA_OBSTACLES],
     statsSeed: 1,
     pendingExecuteQueue: false,
     nextWindupAt: TIMING.firstWindupAt,
+    nextQuickSweepAt: 2.75,
+    quickSweepLog: [],
     magmaBurstTimer: 0,
     screenShake: 0,
     version: VERSION,
@@ -547,42 +621,32 @@ function tickHeroRecharge(hero: Hero): void {
   }
 }
 
-function cancelImpCharge(state: SimState, imp: Imp, fromJab: boolean): void {
-  if (!imp.charging) return;
-  imp.charging = false;
+function cancelImpCharge(state: SimState, imp: Imp, _fromJab: boolean): void {
+  if (imp.aiPhase !== 'charge' && !imp.charging) return;
+  const target = pickImpTarget(state, imp);
+  if (target) beginImpRetreat(imp, target);
+  else imp.aiPhase = 'recharge';
   imp.chargeTimer = 0;
   imp.lungeCooldown = 0.85;
   imp.hitFlash = 0.25;
-  spawnDamageNumber(imp, fromJab ? 'STOP!' : 'BREAK', false);
   spawnParticle(state, imp.x, imp.y - 10, 'spark', 210, 10);
 }
 
-function staggerBossFromInterrupt(state: SimState, label: string): void {
+function interruptBossWindupFromJab(state: SimState): void {
   const boss = state.boss;
   if (boss.state !== 'windup') return;
-  boss.state = 'stagger';
-  boss.staggerTimer = TIMING.staggerDuration;
-  boss.vulnerable = true;
+  boss.state = 'chase';
   boss.windupTimer = 0;
-  boss.interrupted = true;
   boss.ringProgress = 0;
   boss.sweepVisible = false;
   state.stats.interrupts += 1;
-  spawnDamageNumber(boss, label, false);
-  spawnParticle(state, boss.x, boss.y - 20, 'spark', 45, 20);
-  state.screenShake = 0.25;
+  spawnParticle(state, boss.x, boss.y - 20, 'spark', 45, 12);
 }
 
 function applyArmorBreakFromFullChop(state: SimState, target: Imp | Boss): void {
   target.armorBreakTimer = COMBAT.armorBreakDuration;
   target.armorBreakFlash = 0.35;
   spawnParticle(state, target.x, target.y - 18, 'shatter', 48, 14);
-}
-
-function resetHeroRechargeFromEnemyHit(hero: Hero): void {
-  if (hero.swingActive) return;
-  hero.recharge = 0;
-  hero.rechargeReadyFlash = 0;
 }
 
 function applyMeleeToTarget(
@@ -617,17 +681,22 @@ function applyMeleeToTarget(
   swingHits.add(hitId);
 
   if (partialBossInterrupt) {
-    staggerBossFromInterrupt(state, 'JAB!');
+    interruptBossWindupFromJab(state);
   }
 
-  if (!full && 'charging' in target && target.charging) {
-    cancelImpCharge(state, target, true);
+  if (!full && 'hopPhase' in target) {
+  const impTarget = target as Imp;
+    if (impTarget.aiPhase === 'charge' || impTarget.charging) {
+      cancelImpCharge(state, impTarget, true);
+    }
   }
 
   let dmg = swingDamage(attackerStrength, recharge, rechargeMax);
   dmg = damageWithArmorBreak(dmg, target.armorBreakTimer);
   if (full && target === state.boss && state.boss.vulnerable) dmg *= COMBAT.vulnerableMult;
-  const willApplyDamage = full || !('charging' in target) || !target.charging;
+  const impCharging =
+    'hopPhase' in target && (target.aiPhase === 'charge' || target.charging);
+  const willApplyDamage = full || !impCharging;
   if (willApplyDamage) {
     const isCrit =
       swingAllowsCrit(recharge, rechargeMax) && seededUnit(state.statsSeed++) < COMBAT.critChance;
@@ -640,14 +709,13 @@ function applyMeleeToTarget(
     }
   }
   const reaction = swingHitReaction(recharge, rechargeMax);
+  const fast = !full;
   if (target === state.boss) {
-    applyBossHitFeel(target, reaction);
+    applyBossHitFeel(target, reaction, { movementLock: false });
   } else if ('hopPhase' in target) {
-    applyImpHitFeel(target, reaction);
+    applyImpHitFeel(target, reaction, { movementLock: !fast });
   }
   if (full) {
-    pushFromFacing(target, attackerFacing, swingPushPower(recharge, rechargeMax));
-  } else if (reaction === 'flinch') {
     pushFromFacing(target, attackerFacing, swingPushPower(recharge, rechargeMax));
   }
   spawnParticle(state, target.x, target.y - 16, 'spark', 42, 5);
@@ -738,7 +806,11 @@ function resolveMagmaBurst(state: SimState): void {
     state.stats.damageTaken += dmg;
     spawnDamageNumber(state.hero, `-${dmg}`, false);
     state.hero.hitReaction = classifyHitReaction(dmg, state.hero.maxHp);
-    state.hero.hitReactionTimer = 0.35;
+    state.hero.hitReactionTimer =
+      state.hero.hitReaction === 'knockback' || state.hero.hitReaction === 'knockdown'
+        ? 0.35
+        : 0;
+    state.hero.hurtTintFrames = 3;
     state.hero.hitFlash = 0.35;
     if (state.hero.hp <= 0) {
       state.hero.alive = false;
@@ -755,7 +827,8 @@ function resolveMagmaBurst(state: SimState): void {
       spawnDamageNumber(comp, `-${dmg}`, false);
       comp.hitFlash = 0.35;
       comp.hitReaction = 'flinch';
-      comp.hitReactionTimer = 0.25;
+      comp.hitReactionTimer = 0;
+      comp.hurtTintFrames = 3;
       if (comp.hp <= 0) koCompanion(comp);
     }
   }
@@ -920,7 +993,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
   };
 
-  if (hero.hitReaction !== 'none') {
+  if (hero.hitReaction !== 'none' || hero.hurtTintFrames > 0) {
     hero.flinchAnimFrame = Math.min(
       HERO_FLINCH.totalFrames - 1,
       hero.flinchAnimFrame + 1,
@@ -1066,6 +1139,20 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         comp.attackCooldown = comp.role === 'front' ? 1.35 : comp.role === 'flank' ? 0.95 : 1.55;
         onCompanionSwingEnded(comp, comp.stance);
       }
+      if (comp.stance === 'spread' && isBossQuickSweepState(state.boss.state)) {
+        const dodgeStep = spreadSweepDodgeStep(state, comp, dt);
+        if (dodgeStep && comp.sweepDodgePhase === 'moving') {
+          let bodies = actorsBlockingMover(state, comp.id);
+          const companionIds = new Set(state.companions.map((c) => c.id));
+          bodies = bodies.filter(
+            (b) =>
+              b.id !== state.boss.id &&
+              b.id !== state.hero.id &&
+              !companionIds.has(b.id),
+          );
+          applySpreadSweepDodgeSlide(comp, dodgeStep, state.obstacles, bodies, moveBounds);
+        }
+      }
       clampCompanionFeet(comp);
       pushCompanionOutOfBossBody(state, comp);
       comp.actionBusy = isCompanionActionBusy(comp);
@@ -1073,7 +1160,8 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     }
 
     comp.attackCooldown -= dt;
-    const step = planCompanionMelee(state, comp, comp.stance, dt);
+    const dodgeStep = spreadSweepDodgeStep(state, comp, dt);
+    const step = dodgeStep ?? planCompanionMelee(state, comp, comp.stance, dt);
     if (step.facing) comp.facing = step.facing;
     let bodies = actorsBlockingMover(state, comp.id);
     if (
@@ -1085,19 +1173,26 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       const companionIds = new Set(state.companions.map((c) => c.id));
       bodies = bodies.filter((b) => b.id !== state.boss.id && !companionIds.has(b.id));
     }
-    const moved = trySlideMove(
-      comp.x,
-      comp.y,
-      step.dx,
-      step.dy,
-      comp.bodyR,
-      state.obstacles,
-      bodies,
-      moveBounds,
-      comp.id,
-    );
-    comp.x = moved.x;
-    comp.y = moved.y;
+    if (comp.sweepDodgePhase === 'moving') {
+      bodies = bodies.filter((b) => b.id !== state.hero.id);
+    }
+    if (comp.sweepDodgePhase === 'moving' && dodgeStep) {
+      applySpreadSweepDodgeSlide(comp, step, state.obstacles, bodies, moveBounds);
+    } else {
+      const moved = trySlideMove(
+        comp.x,
+        comp.y,
+        step.dx,
+        step.dy,
+        comp.bodyR,
+        state.obstacles,
+        bodies,
+        moveBounds,
+        comp.id,
+      );
+      comp.x = moved.x;
+      comp.y = moved.y;
+    }
     clampCompanionFeet(comp);
     pushCompanionOutOfBossBody(state, comp);
     comp.animPhase += dt * 3;
@@ -1114,106 +1209,32 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (!comp.ko && comp.alive) pushCompanionOutOfBossBody(state, comp);
   }
 
-  for (const imp of state.imps) {
+  const impDeps: ImpAiDeps = {
+    obstacles: state.obstacles,
+    bodiesFor: (id) => actorsBlockingMover(state, id),
+    bounds: moveBounds,
+  };
+  for (let impIndex = 0; impIndex < state.imps.length; impIndex++) {
+    const imp = state.imps[impIndex]!;
     if (!imp.alive) continue;
     imp.hopPhase += dt * 6;
     imp.lungeCooldown -= dt;
-    if (!entitySettling(hero)) {
-      const toHero = norm({ x: hero.x - imp.x, y: hero.y - imp.y });
-      const bodies = actorsBlockingMover(state, imp.id);
-      const moved = trySlideMove(
-        imp.x,
-        imp.y,
-        toHero.x * WALK_SPEED * 0.65,
-        toHero.y * WALK_SPEED * 0.85,
-        imp.bodyR,
-        state.obstacles,
-        bodies,
-        moveBounds,
-        imp.id,
-      );
-      imp.x = moved.x;
-      imp.y = moved.y;
-      imp.facing = facingFromAxes(toHero.x, toHero.y, imp.facing);
-      if (
-        !imp.charging &&
-        imp.lungeCooldown <= 0 &&
-        dist(imp, hero) < 38 &&
-        dist(imp, hero) > 18
-      ) {
-        imp.charging = true;
-        imp.animKind = 'lunge';
-        imp.animFrame = 0;
-        imp.chargeTimer = IMP_LUNGE.totalFrames / 60;
-        imp.lungeCooldown = 0.4;
-      }
-      if (imp.charging) {
-        imp.animFrame += 1;
-        if (imp.animFrame > 5 && imp.animFrame <= IMP_LUNGE.totalFrames) {
-          const travelFrames = IMP_LUNGE.totalFrames - 5;
-          const stepDist = IMP_LUNGE.travelDots / travelFrames;
-          imp.x += toHero.x * stepDist;
-          imp.y += toHero.y * stepDist;
-        }
-        if (imp.animFrame >= IMP_LUNGE.totalFrames) {
-          imp.charging = false;
-          imp.animKind = 'idle';
-          imp.lungeCooldown = 1.15;
-          if (
-            !entitySettling(hero) &&
-            bodiesOverlap(
-              imp.x,
-              imp.y,
-              BODY_HURTBOXES.imp,
-              hero.x,
-              hero.y,
-              BODY_HURTBOXES.hero,
-            )
-          ) {
-            const dmg = 6;
-            hero.hp = Math.max(0, hero.hp - dmg);
-            state.stats.damageTaken += dmg;
-            spawnDamageNumber(hero, `-${dmg}`, false);
-            hero.hitReaction = classifyHitReaction(dmg, hero.maxHp);
-            hero.hitReactionTimer = 0.2;
-            hero.hitFlash = 0.35;
-            resetHeroRechargeFromEnemyHit(hero);
-            if (hero.hp <= 0) {
-              state.hero.alive = false;
-              state.phase = 'defeat';
-            }
-          }
-          for (const comp of state.companions) {
-            if (comp.ko || !comp.alive || entitySettling(comp)) continue;
-            if (
-              bodiesOverlap(
-                imp.x,
-                imp.y,
-                BODY_HURTBOXES.imp,
-                comp.x,
-                comp.y,
-                BODY_HURTBOXES.companion,
-              )
-            ) {
-              const cdmg = COMPANION_DAMAGE.impLunge;
-              comp.hp = Math.max(0, comp.hp - cdmg);
-              spawnDamageNumber(comp, `-${cdmg}`, false);
-              comp.hitFlash = 0.3;
-              if (comp.hp <= 0) koCompanion(comp);
-            }
-          }
-        }
-      }
-    }
+    if (!imp.lungeHitIds) imp.lungeHitIds = new Set();
+    stepImpAi(imp, state, dt, impDeps, impIndex);
     if (imp.hp <= 0) {
       imp.hp = 0;
       imp.alive = false;
     }
   }
+  enforceImpSoftSeparation(state, moveBounds);
 
   const boss = state.boss;
   if (boss.alive) {
     boss.stompPhase += dt * 4;
+    if (boss.vulnerableTimer > 0) {
+      boss.vulnerableTimer = Math.max(0, boss.vulnerableTimer - dt);
+      if (boss.vulnerableTimer <= 0) boss.vulnerable = false;
+    }
     if (boss.state === 'stagger') {
       boss.staggerTimer -= dt;
       if (boss.staggerTimer <= 0) {
@@ -1222,7 +1243,11 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         scheduleNextWindup(state);
       }
     }
-    if (boss.state === 'chase') {
+    if (isBossQuickSweepState(boss.state)) {
+      stepBossQuickSweep(state, dt);
+      clampBossFeetForVisual(boss);
+    } else if (boss.state === 'chase') {
+      tryStartBossQuickSweep(state);
       const toHero = norm({ x: hero.x - boss.x, y: hero.y + 16 - boss.y });
       const bodies = actorsBlockingMover(state, boss.id);
       const moved = trySlideMove(

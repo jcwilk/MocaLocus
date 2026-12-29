@@ -18,6 +18,20 @@ describe('DR-216/217 hurt flash', () => {
     applyImpHitFeel(imp, 'flinch');
     expect(imp.hurtTintFrames).toBe(HURT_TINT_FRAMES);
     expect(imp.hitReaction).toBe('flinch');
+    expect(imp.hitReactionTimer).toBe(0);
+  });
+
+  it('fast flinch can skip movement lock', () => {
+    const imp = {
+      hitReaction: 'none' as const,
+      hitReactionTimer: 0,
+      hitFlash: 0,
+      hurtTintFrames: 0,
+    };
+    applyImpHitFeel(imp, 'flinch', { movementLock: false });
+    expect(imp.hurtTintFrames).toBe(HURT_TINT_FRAMES);
+    expect(imp.hitReaction).toBe('flinch');
+    expect(imp.hitReactionTimer).toBe(0);
   });
 
   it('boss wind-up gets tint without long pose interrupt', () => {

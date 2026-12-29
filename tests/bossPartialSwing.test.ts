@@ -41,6 +41,7 @@ describe('boss partial swings (DR-217 / DR-219)', () => {
     s.hero.swingFrame = CHOP_STRIKE_FRAME;
     for (const imp of s.imps) imp.alive = false;
     stepSimulation(s, 1 / 60, emptyInput());
-    expect(boss.state).toBe('stagger');
+    expect(boss.state).toBe('chase');
+    expect(boss.vulnerable).toBe(false);
   });
 });
