@@ -77,6 +77,19 @@ export function applyArtifactScene(state: SimState, id: string): void {
       state.paused = false;
       for (let i = 0; i < 420; i++) stepSimulation(state, 1 / 60, emptyInput());
       break;
+    case 'midfight': {
+      state.boss.alive = true;
+      state.boss.x = hero.x + 120;
+      state.boss.y = hero.y - 8;
+      state.boss.state = 'chase';
+      const imp = state.imps[0]!;
+      imp.alive = true;
+      imp.x = hero.x + 55;
+      imp.y = hero.y + 12;
+      hero.facing = 'right';
+      hero.state = 'move';
+      break;
+    }
     case 'spread-midfight': {
       state.paused = true;
       setPartyCompanionStance(state, 'spread');
@@ -96,7 +109,7 @@ export function applyArtifactScene(state: SimState, id: string): void {
     case 'hurt-imp': {
       const imp = state.imps[0]!;
       imp.alive = true;
-      imp.x = hero.x + 36;
+      imp.x = hero.x + 20;
       imp.y = hero.y;
       imp.hurtTintFrames = HURT_TINT_FRAMES;
       imp.hitReaction = 'flinch';
@@ -121,7 +134,7 @@ export function applyArtifactScene(state: SimState, id: string): void {
       hero.recharge = 12;
       const imp = state.imps[0]!;
       imp.alive = true;
-      imp.x = hero.x + 34;
+      imp.x = hero.x + 20;
       imp.y = hero.y;
       imp.damageNumber = { text: '8', frame: 6, phase: 'bounce', isCrit: false, armorBreakTint: false };
       break;
@@ -132,7 +145,7 @@ export function applyArtifactScene(state: SimState, id: string): void {
       hero.swingActive = false;
       const imp = state.imps[0]!;
       imp.alive = true;
-      imp.x = hero.x + 34;
+      imp.x = hero.x + 20;
       imp.y = hero.y;
       imp.damageNumber = { text: '32', frame: 6, phase: 'bounce', isCrit: false, armorBreakTint: false };
       break;

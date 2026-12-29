@@ -14,10 +14,16 @@ import {
   HERO_CHOP,
   POSE_STEP_FRAMES,
   heroChopHitFrame,
-  heroChopPose,
   rechargeDurationFrames as somRechargeDurationFrames,
   type MinimalLimbPose,
 } from './animation.ts';
+import {
+  bladeHitsDrawnBody,
+  heroWeaponChainWorld,
+  HUMANOID_DRAW,
+  isChopSwingFrameActive,
+  segmentAabb,
+} from './poseGeometry.ts';
 
 export const WALK_SPEED = 2;
 export const FIXED_HZ = 60;
@@ -103,45 +109,30 @@ export function heroWeaponRect(
   return hitboxForFacing(feetX, feetY - 4, facing, reach, thickness);
 }
 
-function limbEndLocal(x: number, y: number, deg: number, len: number): { x: number; y: number } {
-  const r = (deg * Math.PI) / 180;
-  return { x: x + Math.cos(r) * len, y: y + Math.sin(r) * len };
-}
-
-/** Blade AABB aligned to drawn weapon arm + line (matches `drawHumanoidPose`). */
+/** Blade AABB shared with renderer (`poseGeometry`). */
 export function heroBladeRectForPose(
   feetX: number,
   feetY: number,
+  facing: Facing4,
   pose: MinimalLimbPose,
 ): Rect {
-  const torsoX = feetX + pose.torsoLeanX;
-  const torsoY = feetY - 14 + pose.torsoOy;
-  const bw = 12;
-  const bh = 16;
-  const shoulderY = -bh / 2 + 3;
-  const weaponShoulderX = bw / 2 - 1;
-  const hand = limbEndLocal(
-    torsoX + weaponShoulderX,
-    torsoY + shoulderY,
-    pose.armDeg,
-    7,
+  const chain = heroWeaponChainWorld(feetX, feetY, pose, facing);
+  return segmentAabb(
+    chain.hand.x,
+    chain.hand.y,
+    chain.tip.x,
+    chain.tip.y,
+    HUMANOID_DRAW.bladeThick,
   );
-  const tip = limbEndLocal(hand.x, hand.y, pose.weaponDeg, 14);
-  const thick = 9;
-  const minX = Math.min(hand.x, tip.x) - thick / 2;
-  const maxX = Math.max(hand.x, tip.x) + thick / 2;
-  const minY = Math.min(hand.y, tip.y) - thick / 2;
-  const maxY = Math.max(hand.y, tip.y) + thick / 2;
-  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
 export function heroWeaponRectForPose(
   feetX: number,
   feetY: number,
-  _facing: Facing4,
+  facing: Facing4,
   pose: MinimalLimbPose,
 ): Rect {
-  return heroBladeRectForPose(feetX, feetY, pose);
+  return heroBladeRectForPose(feetX, feetY, facing, pose);
 }
 
 export function heroHurtboxForPose(
@@ -162,10 +153,17 @@ export function heroChopHitsEntity(
   targetY: number,
   hurtbox: BodyHurtbox,
 ): boolean {
-  const pose = heroChopPose(facing, swingFrame);
-  const weapon = heroWeaponRectForPose(feetX, feetY, facing, pose);
-  const hurt = bodyHurtboxRect(targetX, targetY, hurtbox);
-  return rectsOverlap(weapon, hurt);
+  if (!isChopSwingFrameActive(swingFrame)) return false;
+  const kind = hurtbox === BODY_HURTBOXES.boss ? 'boss' : 'imp';
+  return bladeHitsDrawnBody(
+    feetX,
+    feetY,
+    facing,
+    swingFrame,
+    targetX,
+    targetY,
+    kind,
+  );
 }
 
 export function entityHurtbox(

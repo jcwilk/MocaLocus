@@ -2,7 +2,7 @@ import {
   applyCompanionStrikeDamage,
   applySpreadCombatNudge,
   enforceSpreadFormation,
-  spreadSpacingSatisfied,
+  pushCompanionOutOfBossBody,
   COMPANION_DAMAGE,
   COMPANION_STRIKE,
   companionCanStrike,
@@ -15,6 +15,7 @@ import {
   tryApplyQueuedStance,
 } from './companions.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
+import { bladeHitsDrawnBody } from './poseGeometry.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import { applyBossHitFeel, applyImpHitFeel, tickHurtTint } from './hitFeel.ts';
 import {
@@ -47,14 +48,11 @@ import {
   damageWithArmorBreak,
   axisVelocity,
   classifyHitReaction,
-  bodyHurtboxRect,
   bodiesOverlap,
   facingFromAxes,
   heroSwingMoveInputLocked,
-  heroWeaponRectForPose,
   isDamageNumberSettling,
   isFullRechargeSwing,
-  rectsOverlap,
   rechargeDurationFrames,
   seededUnit,
   stepDamageNumber,
@@ -70,7 +68,6 @@ import {
 } from './combat.ts';
 import {
   heroChopHitFrame,
-  heroChopPose,
   HERO_FLINCH,
   IMP_LUNGE,
 } from './animation.ts';
@@ -490,15 +487,6 @@ export function applyTacticalCompanionStance(
   return targets.length > 0;
 }
 
-function hurtboxKindForTarget(
-  target: Hero | Imp | Boss,
-  state: SimState,
-): keyof typeof BODY_HURTBOXES {
-  if (target === state.hero) return 'hero';
-  if (target === state.boss) return 'boss';
-  return 'imp';
-}
-
 function koCompanion(comp: Companion): void {
   comp.hp = 0;
   comp.ko = true;
@@ -591,23 +579,29 @@ function applyMeleeToTarget(
   swingHits: Set<string>,
 ): boolean {
   if (!target.alive || swingHits.has(hitId)) return false;
-  const pose = heroChopPose(attackerFacing, state.hero.swingFrame);
-  const weapon = heroWeaponRectForPose(state.hero.x, state.hero.y, attackerFacing, pose);
-  const hurtKind = hurtboxKindForTarget(target, state);
-  const hurt = bodyHurtboxRect(target.x, target.y, BODY_HURTBOXES[hurtKind]);
-  if (!rectsOverlap(weapon, hurt)) return false;
+  const hx = state.hero.x;
+  const hy = state.hero.y;
+  const frame = state.hero.swingFrame;
+  const connects =
+    target === state.boss
+      ? bladeHitsDrawnBody(hx, hy, attackerFacing, frame, target.x, target.y, 'boss')
+      : 'hopPhase' in target
+        ? bladeHitsDrawnBody(hx, hy, attackerFacing, frame, target.x, target.y, 'imp')
+        : false;
+  if (!connects) return false;
 
   const full = isFullRechargeSwing(recharge, rechargeMax);
-  if (!full && target === state.boss) {
-    if (state.boss.state !== 'windup' || !bossInterruptWindowOpen(state.boss.ringProgress)) {
-      return false;
-    }
-    swingHits.add(hitId);
-    staggerBossFromInterrupt(state, 'JAB!');
-    return true;
-  }
+  const partialBossInterrupt =
+    !full &&
+    target === state.boss &&
+    state.boss.state === 'windup' &&
+    bossInterruptWindowOpen(state.boss.ringProgress);
 
   swingHits.add(hitId);
+
+  if (partialBossInterrupt) {
+    staggerBossFromInterrupt(state, 'JAB!');
+  }
 
   if (!full && 'charging' in target && target.charging) {
     cancelImpCharge(state, target, true);
@@ -1068,11 +1062,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     comp.attackCooldown -= dt;
     let bodies = actorsBlockingMover(state, comp.id);
     if (comp.stance === 'spread') {
-      bodies = bodies.filter((b) => {
-        if (state.companions.some((c) => c.id === b.id)) return false;
-        if (b.id === state.boss.id && !spreadSpacingSatisfied(state, comp)) return false;
-        return true;
-      });
+      bodies = bodies.filter((b) => !state.companions.some((c) => c.id === b.id));
     }
     const intent = companionMoveIntent(state, comp, comp.stance, target);
     if (intent.dx !== 0 || intent.dy !== 0) {
@@ -1091,6 +1081,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     );
     comp.x = moved.x;
     comp.y = moved.y;
+    pushCompanionOutOfBossBody(state, comp);
     comp.animPhase += dt * 3;
 
     if (companionCanStrike(state, comp, comp.stance, target)) {
@@ -1202,7 +1193,6 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   const boss = state.boss;
   if (boss.alive) {
     boss.stompPhase += dt * 4;
-    tickDamageNumbers(boss);
     if (boss.state === 'stagger') {
       boss.staggerTimer -= dt;
       if (boss.staggerTimer <= 0) {

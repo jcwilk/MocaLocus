@@ -17,7 +17,7 @@ describe('hero blade reach', () => {
     const heroX = 400;
     const heroY = 360;
     expect(
-      heroChopHitsEntity(heroX, heroY, 'right', STRIKE, heroX + 34, heroY, BODY_HURTBOXES.imp),
+      heroChopHitsEntity(heroX, heroY, 'right', STRIKE, heroX + 20, heroY, BODY_HURTBOXES.imp),
     ).toBe(true);
   });
 

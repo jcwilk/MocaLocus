@@ -1,10 +1,13 @@
 import {
+  ARENA,
   BODY_HURTBOXES,
   BOSS_ENCOUNTER,
   MAGMA_SLAM_RADIUS,
   type Facing4,
+  type Rect,
   type SimState,
 } from './types.ts';
+import { humanoidWeaponChainLocal, limbEndFromDeg } from './poseGeometry.ts';
 import {
   bossInterruptWindowOpen,
   bodyHurtboxRect,
@@ -157,14 +160,26 @@ function facingEyeOffset(facing: Facing4, m: RenderMetrics): { ex: number; ey: n
   }
 }
 
-function limbEnd(
-  cx: number,
-  cy: number,
-  deg: number,
-  len: number,
-): { x: number; y: number } {
-  const rad = (deg * Math.PI) / 180;
-  return { x: cx + Math.sin(rad) * len, y: cy - Math.cos(rad) * len };
+function limbEnd(cx: number, cy: number, deg: number, len: number): { x: number; y: number } {
+  return limbEndFromDeg(cx, cy, deg, len);
+}
+
+function hurtTintStyle(frames: number): string | null {
+  if (frames <= 0) return null;
+  return frames % 2 === 1 ? 'rgba(255, 248, 248, 0.72)' : 'rgba(255, 72, 72, 0.55)';
+}
+
+function clipObstacleToPlaySurface(ob: Rect): Rect | null {
+  const minX = ARENA.pad;
+  const maxX = ARENA.w - ARENA.pad;
+  const minY = ARENA.pad + 60;
+  const maxY = ARENA.groundY;
+  const x = Math.max(ob.x, minX);
+  const y = Math.max(ob.y, minY);
+  const x2 = Math.min(ob.x + ob.w, maxX);
+  const y2 = Math.min(ob.y + ob.h, maxY);
+  if (x2 <= x || y2 <= y) return null;
+  return { x, y, w: x2 - x, h: y2 - y };
 }
 
 function drawLimbBar(
@@ -193,7 +208,7 @@ function drawHumanoidPose(
   bodyColor: string,
   accent: string,
   pose: MinimalLimbPose,
-  opts: { weapon?: boolean; squash?: number; tremble?: number },
+  opts: { weapon?: boolean; squash?: number; tremble?: number; hurtTintFrames?: number },
 ): void {
   const shake = opts.tremble ? s(m, opts.tremble) : 0;
   ctx.translate(s(m, pose.torsoOx + pose.torsoLeanX + shake), s(m, pose.torsoOy));
@@ -201,13 +216,14 @@ function drawHumanoidPose(
   const bh = s(m, 16 - (opts.squash ?? 0));
   const headR = s(m, 6);
   const shoulderY = -bh / 2 + s(m, 3);
+  const tint = hurtTintStyle(opts.hurtTintFrames ?? 0);
 
-  ctx.fillStyle = bodyColor;
+  ctx.fillStyle = tint ?? bodyColor;
   ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
   ctx.save();
   ctx.translate(0, -bh / 2 - headR + 2);
   ctx.rotate((pose.headTiltDeg * Math.PI) / 180);
-  ctx.fillStyle = '#e8c8a0';
+  ctx.fillStyle = tint ?? '#e8c8a0';
   ctx.beginPath();
   ctx.arc(0, 0, headR, 0, Math.PI * 2);
   ctx.fill();
@@ -219,15 +235,24 @@ function drawHumanoidPose(
   ctx.fill();
   ctx.restore();
 
-  drawLimbBar(ctx, m, -bw / 4, shoulderY + s(m, 2), pose.legDegL, 8, accent);
-  drawLimbBar(ctx, m, bw / 4, shoulderY + s(m, 2), pose.legDegR, 8, accent);
-  drawLimbBar(ctx, m, -bw / 2 + s(m, 1), shoulderY, pose.offArmDeg, 5, accent);
+  drawLimbBar(ctx, m, -bw / 4, shoulderY + s(m, 2), pose.legDegL, 8, tint ?? accent);
+  drawLimbBar(ctx, m, bw / 4, shoulderY + s(m, 2), pose.legDegR, 8, tint ?? accent);
+  drawLimbBar(ctx, m, -bw / 2 + s(m, 1), shoulderY, pose.offArmDeg, 5, tint ?? accent);
   const weaponShoulderX = bw / 2 - s(m, 1);
-  drawLimbBar(ctx, m, weaponShoulderX, shoulderY, pose.armDeg, 7, bodyColor);
+  drawLimbBar(
+    ctx,
+    m,
+    facing === 'left' ? -(bw / 2 - s(m, 1)) : weaponShoulderX,
+    shoulderY,
+    pose.armDeg,
+    7,
+    tint ?? bodyColor,
+  );
 
   if (opts.weapon) {
-    const hand = limbEnd(weaponShoulderX, shoulderY, pose.armDeg, s(m, 7));
-    const tip = limbEnd(hand.x, hand.y, pose.weaponDeg, s(m, 13));
+    const chain = humanoidWeaponChainLocal(pose, facing);
+    const hand = { x: s(m, chain.hand.x), y: s(m, chain.hand.y) };
+    const tip = { x: s(m, chain.tip.x), y: s(m, chain.tip.y) };
     ctx.strokeStyle = '#d8c880';
     ctx.lineWidth = Math.max(2.5, s(m, 3));
     ctx.beginPath();
@@ -313,11 +338,11 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
         }
       : heroWalkPose(imp.facing, Math.floor(imp.hopPhase * 10));
   ctx.translate(p.x, p.y + hop);
-  drawHurtTintOverlay(ctx, m, imp.hurtTintFrames);
   drawHumanoidPose(ctx, m, imp.facing, '#7a4a9a', '#5a3080', lungePose, {
     weapon: false,
     squash,
     tremble,
+    hurtTintFrames: imp.hurtTintFrames,
   });
   ctx.fillStyle = '#c490e0';
   ctx.beginPath();
@@ -337,18 +362,18 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   const claw =
     b.state === 'windup' ? bossClawPose(b.ringProgress) : bossClawPose(0);
   ctx.translate(p.x + s(m, claw.torsoLeanX), p.y + s(m, claw.torsoOy));
-  drawHurtTintOverlay(ctx, m, b.hurtTintFrames);
+  const bossTint = hurtTintStyle(b.hurtTintFrames);
   const bw = s(m, 44 + pulse * 12);
   const bh = s(m, 50 + pulse * 10);
-  ctx.fillStyle = '#5a5a62';
+  ctx.fillStyle = bossTint ?? '#5a5a62';
   ctx.beginPath();
   ctx.roundRect(-bw / 2, -bh * 0.35, bw, bh * 0.75, s(m, 6));
   ctx.fill();
-  ctx.fillStyle = '#7a3530';
+  ctx.fillStyle = bossTint ?? '#7a3530';
   ctx.beginPath();
   ctx.arc(0, -bh * 0.55, s(m, 16), 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#e8c0a0';
+  ctx.fillStyle = bossTint ?? '#e8c0a0';
   ctx.fillRect(-s(m, 5), -bh * 0.62, s(m, 10), s(m, 4));
   const eye = facingEyeOffset(b.facing, m);
   ctx.fillStyle = '#ff4040';
@@ -356,11 +381,11 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   ctx.arc(eye.ex - s(m, 3), -bh * 0.58 + eye.ey, s(m, 3), 0, Math.PI * 2);
   ctx.arc(eye.ex + s(m, 3), -bh * 0.58 + eye.ey, s(m, 3), 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#4a4a52';
+  ctx.fillStyle = bossTint ?? '#4a4a52';
   ctx.fillRect(-bw / 2 - s(m, 8), -s(m, 4), s(m, 10), s(m, 22));
   const shoulderY = -bh * 0.35 + s(m, 4);
-  drawLimbBar(ctx, m, -bw / 2 - s(m, 4), shoulderY, claw.armDeg, 16, '#3a3a42');
-  drawLimbBar(ctx, m, bw / 2 - s(m, 2), shoulderY, claw.offArmDeg, 14, '#3a3a42');
+  drawLimbBar(ctx, m, -bw / 2 - s(m, 4), shoulderY, claw.armDeg, 16, bossTint ?? '#3a3a42');
+  drawLimbBar(ctx, m, bw / 2 - s(m, 2), shoulderY, claw.offArmDeg, 14, bossTint ?? '#3a3a42');
   const clawHand = limbEnd(-bw / 2 - s(m, 4), shoulderY, claw.armDeg, s(m, 16));
   const clawTip = limbEnd(clawHand.x, clawHand.y, claw.weaponDeg, s(m, claw.weaponOx < -20 ? 18 : 12));
   ctx.strokeStyle = '#8a3030';
@@ -463,57 +488,40 @@ function drawCompanion(
   }
 }
 
-function drawHurtTintOverlay(ctx: CanvasRenderingContext2D, m: RenderMetrics, frames: number): void {
-  if (frames <= 0) return;
-  const pulse = frames % 2 === 1;
-  ctx.fillStyle = pulse ? 'rgba(255, 248, 248, 0.55)' : 'rgba(255, 70, 70, 0.42)';
-  ctx.fillRect(-s(m, 16), -s(m, 18), s(m, 32), s(m, 30));
-}
-
 function drawCompanionStanceOverlays(
   ctx: CanvasRenderingContext2D,
   m: RenderMetrics,
-  layout: HudLayout,
+  _layout: HudLayout,
   state: SimState,
   t: number,
 ): void {
-  const portrait = layout.canvas.h > layout.canvas.w;
   const live = state.companions.filter((c) => !c.ko && c.alive);
-  const minGapPx = portrait ? 32 : 24;
-  const entries = live.map((c) => ({
-    c,
-    bodyP: worldToScreen(c.x, c.y - 14, m),
-  }));
-  entries.sort((a, b) => a.bodyP.x - b.bodyP.x);
-  const placed: { x: number; y: number; r: number }[] = [];
+  const roleDx = { front: 10, flank: -10, back: 4 } as const;
+  const anchors = live.map((c) => {
+    const feet = worldToScreen(c.x, c.y, m);
+    return { c, x: feet.x + roleDx[c.role], y: feet.y - 5 };
+  });
 
-  for (let i = 0; i < entries.length; i++) {
-    const { c, bodyP } = entries[i]!;
-    let iconR = Math.max(portrait ? 7 : 9, s(m, portrait ? 7 : 9));
-    if (portrait && live.length > 2) iconR = Math.max(6, iconR * 0.85);
-    let ix = bodyP.x;
-    let iy = bodyP.y - (portrait ? 54 : 38) - i * (portrait ? 16 : 10);
-    if (i > 0) ix = Math.max(ix, placed[i - 1]!.x + minGapPx);
-    for (let pass = 0; pass < 6; pass++) {
-      let bumped = false;
-      for (const p of placed) {
-        const d = Math.hypot(ix - p.x, iy - p.y);
-        const need = iconR + p.r + 6;
-        if (d < need && d > 0.01) {
-          iy -= need - d + 4;
-          bumped = true;
-        }
+  for (let i = 0; i < anchors.length; i++) {
+    const a = anchors[i]!;
+    let ix = a.x;
+    let iy = a.y;
+    const iconR = Math.max(5, s(m, 5.5));
+    for (let j = 0; j < i; j++) {
+      const o = anchors[j]!;
+      const d = Math.hypot(ix - o.x, iy - o.y);
+      if (d < iconR * 2 + 4 && d > 0.01) {
+        ix = o.x + (ix > o.x ? iconR * 2 + 4 : -(iconR * 2 + 4));
       }
-      if (!bumped) break;
     }
-    placed.push({ x: ix, y: iy, r: iconR });
+    const c = a.c;
     const iconY = iy;
     const activeStance = c.stance;
     const queued = c.queuedStance;
     const glyph = STANCE_ICON[activeStance];
 
     ctx.save();
-    ctx.font = `bold ${Math.max(11, s(m, 11))}px sans-serif`;
+    ctx.font = `bold ${Math.max(8, s(m, 8))}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
@@ -935,11 +943,13 @@ export function renderFrame(
 
   drawMeadow(ctx, m);
   for (const ob of state.obstacles) {
-    const tl = worldToScreen(ob.x, ob.y, m);
+    const clipped = clipObstacleToPlaySurface(ob);
+    if (!clipped) continue;
+    const tl = worldToScreen(clipped.x, clipped.y, m);
     ctx.fillStyle = '#5c5c66';
-    ctx.fillRect(tl.x, tl.y, s(m, ob.w), s(m, ob.h));
+    ctx.fillRect(tl.x, tl.y, s(m, clipped.w), s(m, clipped.h));
     ctx.fillStyle = '#7e7e88';
-    ctx.fillRect(tl.x, tl.y, s(m, ob.w), s(m, ob.h * 0.3));
+    ctx.fillRect(tl.x, tl.y, s(m, clipped.w), s(m, clipped.h * 0.3));
   }
 
   for (const c of state.companions) drawCompanion(ctx, m, c);

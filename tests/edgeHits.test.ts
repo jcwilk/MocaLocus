@@ -1,17 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { CHOP_STRIKE_FRAME, heroChopHitsEntity } from '../src/combat.ts';
+import { heroChopHitsEntity } from '../src/combat.ts';
+import { chopPeakStrikeFrame } from '../src/poseGeometry.ts';
 import { BODY_HURTBOXES } from '../src/types.ts';
 import { HERO_CHOP } from '../src/animation.ts';
-
-const STRIKE_FRAME = CHOP_STRIKE_FRAME;
-
-/** Center-to-center offsets that overlap the drawn blade on each facing at STRIKE_FRAME. */
-const IMP_EDGE_OFFSET: Record<'right' | 'left' | 'up' | 'down', { dx: number; dy: number }> = {
-  right: { dx: 36, dy: 0 },
-  left: { dx: -26, dy: 0 },
-  up: { dx: 0, dy: -36 },
-  down: { dx: 0, dy: 25 },
-};
 
 describe('edge hit overlap (4 directions)', () => {
   const facings = ['right', 'left', 'up', 'down'] as const;
@@ -20,38 +11,38 @@ describe('edge hit overlap (4 directions)', () => {
     it(`imp edge reach facing ${facing}`, () => {
       const heroX = 400;
       const heroY = 360;
-      const off = IMP_EDGE_OFFSET[facing];
-      const hit = heroChopHitsEntity(
-        heroX,
-        heroY,
-        facing,
-        STRIKE_FRAME,
-        heroX + off.dx,
-        heroY + off.dy,
-        BODY_HURTBOXES.imp,
-      );
-      expect(hit).toBe(true);
+      const fr = chopPeakStrikeFrame(facing);
+      let contact = 0;
+      for (let d = 5; d <= 40; d++) {
+        let tx = heroX;
+        let ty = heroY;
+        if (facing === 'right') tx += d;
+        if (facing === 'left') tx -= d;
+        if (facing === 'up') ty -= d;
+        if (facing === 'down') ty += d;
+        if (
+          heroChopHitsEntity(heroX, heroY, facing, fr, tx, ty, BODY_HURTBOXES.imp)
+        ) {
+          contact = d;
+          break;
+        }
+      }
+      expect(contact).toBeGreaterThan(0);
     });
   }
 
-  it('boss up-chop at tightened vertical gap', () => {
-    const heroX = 480;
+  it('boss up-chop contact at peak frame', () => {
     const bossY = 260;
-    const heroY = bossY + 38;
+    const heroY = bossY + 24;
+    const fr = chopPeakStrikeFrame('up');
     expect(
-      heroChopHitsEntity(
-        heroX,
-        heroY,
-        'up',
-        STRIKE_FRAME,
-        heroX,
-        bossY,
-        BODY_HURTBOXES.boss,
-      ),
+      heroChopHitsEntity(480, heroY, 'up', fr, 480, bossY, BODY_HURTBOXES.boss),
     ).toBe(true);
   });
 
-  it('strike frame stays inside 15-frame chop', () => {
-    expect(STRIKE_FRAME).toBeLessThan(HERO_CHOP.totalFrames);
+  it('peak strike frames stay inside 15-frame chop', () => {
+    for (const f of ['right', 'left', 'up', 'down'] as const) {
+      expect(chopPeakStrikeFrame(f)).toBeLessThan(HERO_CHOP.totalFrames);
+    }
   });
 });

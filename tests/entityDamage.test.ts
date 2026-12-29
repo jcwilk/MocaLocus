@@ -30,7 +30,7 @@ describe('immediate entity damage (interim rule)', () => {
     const s = createInitialState();
     s.phase = 'playing';
     const imp = s.imps[0]!;
-    imp.x = s.hero.x + 32;
+    imp.x = s.hero.x + 20;
     imp.y = s.hero.y;
     imp.damageNumber = {
       text: '3',

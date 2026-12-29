@@ -14,6 +14,8 @@ import {
 } from './combat.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import { applyBossHitFeel, applyImpHitFeel } from './hitFeel.ts';
+import { bossVisualBounds } from './bossVisual.ts';
+import { bossDrawnBodyRects, rectsOverlap as geomRectsOverlap } from './poseGeometry.ts';
 import { BODY_HURTBOXES, type Boss, type Imp } from './types.ts';
 
 export const COMPANION_STRIKE = {
@@ -158,6 +160,57 @@ function spreadIdlePoint(hero: { x: number; y: number }, role: Companion['role']
   return { x: hero.x + dx, y: hero.y + dy };
 }
 
+function spreadBossRingRadius(boss: Boss): number {
+  const b = bossVisualBounds(boss);
+  const halfW = (b.maxX - b.minX) / 2;
+  const halfH = (b.maxY - b.minY) / 2;
+  return Math.max(halfW, halfH) + 16;
+}
+
+export function companionOverlapsBossBody(comp: Companion, boss: Boss): boolean {
+  if (!boss.alive) return false;
+  const pad = comp.bodyR + 1;
+  const feet = { x: comp.x, y: comp.y, w: pad * 2, h: pad * 2 };
+  feet.x -= pad;
+  feet.y -= pad;
+  return bossDrawnBodyRects(boss).some((r) => geomRectsOverlap(feet, r));
+}
+
+/** Push companion feet out of the boss drawn body (solid for spread). */
+export function pushCompanionOutOfBossBody(state: SimState, comp: Companion): void {
+  const boss = state.boss;
+  if (!boss.alive || comp.ko) return;
+  for (let pass = 0; pass < 6; pass++) {
+    if (!companionOverlapsBossBody(comp, boss)) return;
+    const rects = bossDrawnBodyRects(boss);
+    let bestPushX = 0;
+    let bestPushY = 0;
+    let bestDepth = 0;
+    for (const r of rects) {
+      const cx = Math.max(r.x, Math.min(comp.x, r.x + r.w));
+      const cy = Math.max(r.y, Math.min(comp.y, r.y + r.h));
+      const dx = comp.x - cx;
+      const dy = comp.y - cy;
+      const dist = Math.hypot(dx, dy) || 0.001;
+      const need = comp.bodyR + 3;
+      if (dist < need) {
+        const depth = need - dist;
+        if (depth > bestDepth) {
+          bestDepth = depth;
+          bestPushX = (dx / dist) * depth;
+          bestPushY = (dy / dist) * depth;
+        }
+      }
+    }
+    if (bestDepth < 0.01) {
+      comp.x += comp.x < boss.x ? -8 : 8;
+      continue;
+    }
+    comp.x += bestPushX;
+    comp.y += bestPushY;
+  }
+}
+
 /** Distinct melee ring slot around a live target (spread combat). */
 export function spreadEngagePoint(
   state: SimState,
@@ -166,8 +219,11 @@ export function spreadEngagePoint(
 ): { x: number; y: number } {
   const hero = state.hero;
   const roleAngle = spreadRoleAngle(comp.role);
-  let wx = target.x + Math.cos(roleAngle) * SPREAD_ATTACK_RING;
-  let wy = target.y + Math.sin(roleAngle) * SPREAD_ATTACK_RING;
+  const boss =
+    state.boss.alive && target.id === state.boss.id ? state.boss : null;
+  const ring = boss ? spreadBossRingRadius(boss) : SPREAD_ATTACK_RING;
+  let wx = target.x + Math.cos(roleAngle) * ring;
+  let wy = target.y + Math.sin(roleAngle) * ring;
   const hd = Math.hypot(wx - hero.x, wy - hero.y);
   if (hd < SPREAD_MIN_HERO_DIST && hd > 0.05) {
     const scale = SPREAD_MIN_HERO_DIST / hd;
@@ -242,6 +298,11 @@ export function enforceSpreadFormation(state: SimState): void {
       }
     }
   }
+  for (const comp of state.companions) {
+    if (!comp.ko && comp.alive && comp.stance === 'spread') {
+      pushCompanionOutOfBossBody(state, comp);
+    }
+  }
 }
 
 /** Separation nudge while spread companions attack (even mid-swing). */
@@ -270,6 +331,7 @@ export function applySpreadCombatNudge(state: SimState, comp: Companion): void {
     comp.x += (sepX / len) * Math.min(5, len);
     comp.y += (sepY / len) * Math.min(5, len);
   }
+  pushCompanionOutOfBossBody(state, comp);
 }
 
 export function spreadSpacingSatisfied(state: SimState, comp: Companion): boolean {
@@ -397,6 +459,13 @@ export function companionCanStrike(
   if (stance === 'hold' && dist(target, state.hero) > COMPANION_HOLD_HERO_MELEE) return false;
   if (stance === 'spread' && !spreadSpacingSatisfied(state, comp)) return false;
   if (stance !== 'aggressive' && isInBossDanger(state.boss, comp.x, comp.y)) return false;
+  if (
+    state.boss.alive &&
+    target.id === state.boss.id &&
+    companionOverlapsBossBody(comp, state.boss)
+  ) {
+    return false;
+  }
   return dist(comp, target) < COMPANION_MELEE_RANGE;
 }
 
