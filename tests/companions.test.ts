@@ -55,6 +55,16 @@ describe('companion stance defaults & queue', () => {
     );
   });
 
+  it('applies stance to a single selected companion when not All', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    s.paused = true;
+    s.tacticalCompanionSelection = 'comp-flank';
+    setPartyCompanionStance(s, 'hold');
+    expect(s.companions.find((c) => c.id === 'comp-flank')!.stance).toBe('hold');
+    expect(s.companions.find((c) => c.id === 'comp-front')!.stance).toBe('aggressive');
+  });
+
   it('tracks actionBusy during swing recovery', () => {
     const c = createInitialState().companions[0]!;
     expect(isCompanionActionBusy(c)).toBe(false);

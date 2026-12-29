@@ -58,10 +58,50 @@ describe('60 Hz movement', () => {
 });
 
 describe('4-way facing', () => {
-  it('prioritizes horizontal facing on diagonals', () => {
-    expect(facingFromAxes(2, 2, 'up')).toBe('right');
-    expect(facingFromAxes(-2, 2, 'down')).toBe('left');
+  it('keeps prior facing when it matches a diagonal component, else dominant axis', () => {
+    expect(facingFromAxes(2, 2, 'right')).toBe('right');
+    expect(facingFromAxes(2, 2, 'down')).toBe('down');
+    expect(facingFromAxes(-2, 2, 'down')).toBe('down');
+    expect(facingFromAxes(-2, -2, 'left')).toBe('left');
+    expect(facingFromAxes(3, 1, 'up')).toBe('right');
     expect(facingFromAxes(0, 2, 'right')).toBe('down');
+  });
+});
+
+describe('body hurtboxes', () => {
+  it('registers hits when weapon box overlaps hurtbox, not only anchor point', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    s.hero.x = 400;
+    s.hero.y = 360;
+    s.hero.facing = 'right';
+    s.hero.recharge = s.hero.rechargeMax;
+    const imp = s.imps[0]!;
+    imp.x = s.hero.x + 40;
+    imp.y = s.hero.y;
+    imp.damageNumber = null;
+    const hp0 = imp.hp;
+    s.hero.swingActive = true;
+    s.hero.swingHitIds = new Set();
+    s.hero.swingFrame = DEED_STRIKES.windupEnd;
+    stepSimulation(s, 1 / 60, emptyInput());
+    expect(imp.hp).toBeLessThan(hp0);
+  });
+
+  it('boss hurtbox accepts edge hits away from feet anchor', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    s.hero.facing = 'right';
+    s.hero.recharge = s.hero.rechargeMax;
+    s.hero.x = s.boss.x - 48;
+    s.hero.y = s.boss.y - 8;
+    s.boss.damageNumber = null;
+    const hp0 = s.boss.hp;
+    s.hero.swingActive = true;
+    s.hero.swingHitIds = new Set();
+    s.hero.swingFrame = DEED_STRIKES.windupEnd;
+    stepSimulation(s, 1 / 60, emptyInput());
+    expect(s.boss.hp).toBeLessThan(hp0);
   });
 });
 

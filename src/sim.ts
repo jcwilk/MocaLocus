@@ -1,10 +1,10 @@
 import {
   applyCompanionStrikeDamage,
   COMPANION_DAMAGE,
-  COMPANION_MELEE_RANGE,
   COMPANION_STRIKE,
   companionCanStrike,
   companionMoveIntent,
+  companionStrikeHitsTarget,
   enemyById,
   isCompanionActionBusy,
   pickCompanionTarget,
@@ -21,9 +21,11 @@ import {
   VERSION,
   type Boss,
   type Companion,
+  BODY_HURTBOXES,
   type CompanionStance,
   type DamageNumber,
   type Hero,
+  type TacticalCompanionSelection,
   type Imp,
   type Particle,
   type QueuedActionKind,
@@ -40,13 +42,14 @@ import {
   damageWithArmorBreak,
   axisVelocity,
   classifyHitReaction,
+  bodiesOverlap,
   facingFromAxes,
-  hitboxForFacing,
   heroSwingMoveInputLocked,
   isDamageNumberSettling,
   isFullRechargeSwing,
-  rectContainsPoint,
+  heroWeaponRect,
   seededUnit,
+  weaponOverlapsHurtbox,
   stepDamageNumber,
   swingAllowsCrit,
   swingDamage,
@@ -79,6 +82,8 @@ export interface SimInput {
   /** Clear walk-to-spot and stop movement (tap hero while moving). */
   clearWalkSpot: boolean;
   setCompanionStance: CompanionStance | null;
+  selectCompanion: TacticalCompanionSelection | null;
+  toggleHitboxes: boolean;
 }
 
 export const emptyInput = (): SimInput => ({
@@ -95,6 +100,8 @@ export const emptyInput = (): SimInput => ({
   walkSpotSet: null,
   clearWalkSpot: false,
   setCompanionStance: null,
+  selectCompanion: null,
+  toggleHitboxes: false,
 });
 
 function companionDefaults(
@@ -107,6 +114,8 @@ function companionDefaults(
     | 'targetId'
     | 'swingFrame'
     | 'swingActive'
+    | 'holdAnchorX'
+    | 'holdAnchorY'
   >,
 ): Companion {
   return {
@@ -118,6 +127,8 @@ function companionDefaults(
     targetId: null,
     swingFrame: 0,
     swingActive: false,
+    holdAnchorX: partial.x,
+    holdAnchorY: partial.y,
   };
 }
 
@@ -413,6 +424,8 @@ export function createInitialState(): SimState {
     magmaBurstTimer: 0,
     screenShake: 0,
     version: VERSION,
+    tacticalCompanionSelection: 'all',
+    debugHitboxes: false,
   };
 }
 
@@ -421,11 +434,46 @@ function resetCombat(state: SimState): void {
 }
 
 export function setPartyCompanionStance(state: SimState, stance: CompanionStance): boolean {
+  return applyTacticalCompanionStance(state, stance);
+}
+
+export function selectTacticalCompanion(
+  state: SimState,
+  id: TacticalCompanionSelection,
+): boolean {
   if (!state.paused || state.phase !== 'playing') return false;
-  for (const comp of state.companions) {
+  if (id !== 'all' && !state.companions.some((c) => c.id === id && !c.ko)) return false;
+  state.tacticalCompanionSelection = id;
+  return true;
+}
+
+export function applyTacticalCompanionStance(
+  state: SimState,
+  stance: CompanionStance,
+): boolean {
+  if (!state.paused || state.phase !== 'playing') return false;
+  const sel = state.tacticalCompanionSelection;
+  const targets =
+    sel === 'all'
+      ? state.companions.filter((c) => !c.ko)
+      : state.companions.filter((c) => c.id === sel && !c.ko);
+  for (const comp of targets) {
+    if (stance === 'hold') {
+      comp.holdAnchorX = comp.x;
+      comp.holdAnchorY = comp.y;
+    }
     requestCompanionStance(comp, stance);
   }
-  return true;
+  return targets.length > 0;
+}
+
+function hurtboxKindForTarget(
+  target: Hero | Imp | Boss,
+  state: SimState,
+): keyof typeof BODY_HURTBOXES {
+  if (target === state.hero) return 'hero';
+  if (target === state.boss) return 'boss';
+  return 'imp';
 }
 
 function koCompanion(comp: Companion): void {
@@ -520,14 +568,11 @@ function applyMeleeToTarget(
   swingHits: Set<string>,
 ): boolean {
   if (!target.alive || swingHits.has(hitId) || entitySettling(target)) return false;
-  const box = hitboxForFacing(
-    state.hero.x,
-    state.hero.y - 4,
-    attackerFacing,
-    36,
-    24,
-  );
-  if (!rectContainsPoint(box, target.x, target.y)) return false;
+  const weapon = heroWeaponRect(state.hero.x, state.hero.y, attackerFacing);
+  const hurtKind = hurtboxKindForTarget(target, state);
+  if (!weaponOverlapsHurtbox(weapon, target.x, target.y, BODY_HURTBOXES[hurtKind])) {
+    return false;
+  }
 
   const full = isFullRechargeSwing(recharge, rechargeMax);
   if (!full && target === state.boss) {
@@ -810,9 +855,12 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (input.shield) queueAction(state, 'shield');
     if (input.dodge) queueAction(state, 'dodge', state.dodgeAim ?? state.hero.dodgeDir);
     if (input.heal) queueAction(state, 'heal');
-    if (input.setCompanionStance) setPartyCompanionStance(state, input.setCompanionStance);
+    if (input.selectCompanion) selectTacticalCompanion(state, input.selectCompanion);
+    if (input.setCompanionStance) applyTacticalCompanionStance(state, input.setCompanionStance);
     return;
   }
+
+  if (input.toggleHitboxes) state.debugHitboxes = !state.debugHitboxes;
 
   if (state.pendingExecuteQueue) executeQueued(state);
 
@@ -967,7 +1015,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         if (
           ref &&
           entity &&
-          dist(comp, ref) < COMPANION_MELEE_RANGE + 6 &&
+          companionStrikeHitsTarget(comp, entity as Imp | Boss) &&
           !entitySettling(entity)
         ) {
           const dmg = applyCompanionStrikeDamage(state, comp, tgtId);
@@ -1048,7 +1096,17 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         if (imp.chargeTimer <= 0) {
           imp.charging = false;
           imp.lungeCooldown = 1.15;
-          if (!entitySettling(hero) && dist(imp, hero) < 34) {
+          if (
+            !entitySettling(hero) &&
+            bodiesOverlap(
+              imp.x,
+              imp.y,
+              BODY_HURTBOXES.imp,
+              hero.x,
+              hero.y,
+              BODY_HURTBOXES.hero,
+            )
+          ) {
             const dmg = 6;
             hero.hp = Math.max(0, hero.hp - dmg);
             state.stats.damageTaken += dmg;
@@ -1064,7 +1122,16 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
           }
           for (const comp of state.companions) {
             if (comp.ko || !comp.alive || entitySettling(comp)) continue;
-            if (dist(imp, comp) < 30) {
+            if (
+              bodiesOverlap(
+                imp.x,
+                imp.y,
+                BODY_HURTBOXES.imp,
+                comp.x,
+                comp.y,
+                BODY_HURTBOXES.companion,
+              )
+            ) {
               const cdmg = COMPANION_DAMAGE.impLunge;
               comp.hp = Math.max(0, comp.hp - cdmg);
               spawnDamageNumber(comp, `-${cdmg}`, false);

@@ -4,9 +4,11 @@ import {
   hitTest,
   actionIdFromHit,
   stanceIdFromHit,
+  companionSelectIdFromHit,
   type HudLayout,
 } from './ui.ts';
-import type { CompanionStance } from './types.ts';
+import { companionIdAtWorldPoint } from './companions.ts';
+import type { Companion, CompanionStance } from './types.ts';
 import { emptyInput, type SimInput } from './sim.ts';
 import {
   arenaCameraFromHero,
@@ -43,6 +45,7 @@ export class InputManager {
   private dodgeArena: { x: number; y: number } | null = null;
   private getPaused = (): boolean => false;
   private getPhase = (): GamePhase => 'splash';
+  private getCompanions = (): Companion[] => [];
   uiHitQueue: string[] = [];
 
   attach(canvas: HTMLCanvasElement): void {
@@ -76,6 +79,10 @@ export class InputManager {
   setGameStateAccessors(getPaused: () => boolean, getPhase: () => GamePhase): void {
     this.getPaused = getPaused;
     this.getPhase = getPhase;
+  }
+
+  setCompanionAccessor(getCompanions: () => Companion[]): void {
+    this.getCompanions = getCompanions;
   }
 
   setArenaCamera(camera: ArenaCamera): void {
@@ -168,6 +175,11 @@ export class InputManager {
     if (paused && this.getPhase() === 'playing') {
       const arena = screenToWorld(p.x, p.y, this.arenaViewport(layout));
       if (arena) {
+        const compId = companionIdAtWorldPoint(this.getCompanions(), arena.x, arena.y);
+        if (compId) {
+          this.uiHitQueue.push(`comp-sel-${compId}`);
+          return;
+        }
         this.pointerRoles.set(e.pointerId, 'dodge');
         this.dodgeArena = arena;
         try {
@@ -233,9 +245,12 @@ export class InputManager {
       if (action === 'heal') sim.heal = true;
       const stance = stanceIdFromHit(hit);
       if (stance) sim.setCompanionStance = stance as CompanionStance;
+      const compSel = companionSelectIdFromHit(hit);
+      if (compSel) sim.selectCompanion = compSel === 'all' ? 'all' : compSel;
     }
 
     const edge = (k: string) => this.edges.has(k);
+    if (edge('h') && phase === 'playing') sim.toggleHitboxes = true;
     if (edge('r')) sim.restart = true;
     if (edge('p') || edge('escape')) sim.togglePause = true;
     if (edge('enter')) sim.startPlay = true;

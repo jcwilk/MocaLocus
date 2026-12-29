@@ -1,13 +1,18 @@
 import {
   ARENA,
   MAGMA_SLAM_RADIUS,
-  type Boss,
   type Companion,
   type CompanionStance,
   type SimState,
   type Vec2,
 } from './types.ts';
-import { damageWithArmorBreak } from './combat.ts';
+import {
+  bodyHurtboxRect,
+  companionWeaponRect,
+  damageWithArmorBreak,
+  weaponOverlapsHurtbox,
+} from './combat.ts';
+import { BODY_HURTBOXES, type Boss, type Imp } from './types.ts';
 
 export const COMPANION_STRIKE = {
   windupEnd: 4,
@@ -145,9 +150,8 @@ export function companionMoveIntent(
     wantX = target.x;
     wantY = target.y;
   } else if (stance === 'hold') {
-    const angle = comp.role === 'flank' ? -0.9 : comp.role === 'back' ? 0.5 : 0;
-    wantX = hero.x + Math.cos(angle) * 28;
-    wantY = hero.y + 36 + Math.sin(angle) * 12;
+    wantX = comp.holdAnchorX;
+    wantY = comp.holdAnchorY;
   } else if (stance === 'spread') {
     wantX = hero.x + (comp.role === 'flank' ? -72 : comp.role === 'back' ? 12 : 56);
     wantY = hero.y + (comp.role === 'back' ? 78 : 18);
@@ -155,14 +159,16 @@ export function companionMoveIntent(
       if (other.id === comp.id || other.ko) continue;
       const d = dist(comp, other);
       if (d < SPREAD_MIN_PEER_DIST && d > 0.1) {
-        wantX += ((comp.x - other.x) / d) * 24;
-        wantY += ((comp.y - other.y) / d) * 24;
+        const push = (SPREAD_MIN_PEER_DIST - d) * 0.85;
+        wantX += ((comp.x - other.x) / d) * push;
+        wantY += ((comp.y - other.y) / d) * push;
       }
     }
     const hd = dist(comp, hero);
     if (hd < SPREAD_MIN_HERO_DIST && hd > 0.1) {
-      wantX += ((comp.x - hero.x) / hd) * 20;
-      wantY += ((comp.y - hero.y) / hd) * 20;
+      const push = (SPREAD_MIN_HERO_DIST - hd) * 0.7;
+      wantX += ((comp.x - hero.x) / hd) * push;
+      wantY += ((comp.y - hero.y) / hd) * push;
     }
   }
 
@@ -197,12 +203,45 @@ export function tryApplyQueuedStance(comp: Companion): void {
 
 export function requestCompanionStance(comp: Companion, stance: CompanionStance): void {
   if (comp.ko) return;
+  if (stance === 'hold') {
+    comp.holdAnchorX = comp.x;
+    comp.holdAnchorY = comp.y;
+  }
   if (isCompanionActionBusy(comp)) {
     comp.queuedStance = stance;
     return;
   }
   comp.stance = stance;
   comp.queuedStance = null;
+}
+
+export function companionIdAtWorldPoint(
+  companions: Companion[],
+  wx: number,
+  wy: number,
+): string | null {
+  for (const c of companions) {
+    if (c.ko || !c.alive) continue;
+    const box = bodyHurtboxRect(c.x, c.y, BODY_HURTBOXES.companion);
+    if (
+      wx >= box.x &&
+      wx <= box.x + box.w &&
+      wy >= box.y &&
+      wy <= box.y + box.h
+    ) {
+      return c.id;
+    }
+  }
+  return null;
+}
+
+export function companionStrikeHitsTarget(
+  comp: Companion,
+  target: Imp | Boss,
+): boolean {
+  const hurtKind = 'hopPhase' in target ? 'imp' : 'boss';
+  const weapon = companionWeaponRect(comp.x, comp.y, comp.facing);
+  return weaponOverlapsHurtbox(weapon, target.x, target.y, BODY_HURTBOXES[hurtKind]);
 }
 
 export function companionCanStrike(

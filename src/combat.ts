@@ -1,7 +1,9 @@
 import { worldToScreen, type ArenaViewport } from './viewport.ts';
 import {
+  BODY_HURTBOXES,
   BOSS_ENCOUNTER,
   COMBAT,
+  type BodyHurtbox,
   type DamageNumber,
   type Facing4,
   type HitReactionKind,
@@ -52,9 +54,81 @@ export function facingFromAxes(
   vy: number,
   prev: Facing4,
 ): Facing4 {
-  if (vx !== 0) return vx < 0 ? 'left' : 'right';
-  if (vy !== 0) return vy < 0 ? 'up' : 'down';
-  return prev;
+  if (vx === 0 && vy === 0) return prev;
+  if (vx === 0) return vy < 0 ? 'up' : 'down';
+  if (vy === 0) return vx < 0 ? 'left' : 'right';
+  const horiz: Facing4 = vx < 0 ? 'left' : 'right';
+  const vert: Facing4 = vy < 0 ? 'up' : 'down';
+  if (prev === horiz || prev === vert) return prev;
+  return Math.abs(vx) >= Math.abs(vy) ? horiz : vert;
+}
+
+export function bodyHurtboxRect(
+  feetX: number,
+  feetY: number,
+  box: BodyHurtbox,
+): Rect {
+  return {
+    x: feetX + box.ox - box.w / 2,
+    y: feetY + box.oy - box.h / 2,
+    w: box.w,
+    h: box.h,
+  };
+}
+
+export function rectsOverlap(a: Rect, b: Rect): boolean {
+  return (
+    a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+  );
+}
+
+export function heroWeaponRect(
+  feetX: number,
+  feetY: number,
+  facing: Facing4,
+  reach = 36,
+  thickness = 24,
+): Rect {
+  return hitboxForFacing(feetX, feetY - 4, facing, reach, thickness);
+}
+
+export function entityHurtbox(
+  kind: keyof typeof BODY_HURTBOXES,
+  feetX: number,
+  feetY: number,
+): Rect {
+  return bodyHurtboxRect(feetX, feetY, BODY_HURTBOXES[kind]);
+}
+
+export function weaponOverlapsHurtbox(
+  weapon: Rect,
+  feetX: number,
+  feetY: number,
+  hurtbox: BodyHurtbox,
+): boolean {
+  return rectsOverlap(weapon, bodyHurtboxRect(feetX, feetY, hurtbox));
+}
+
+export function companionWeaponRect(
+  feetX: number,
+  feetY: number,
+  facing: Facing4,
+): Rect {
+  return hitboxForFacing(feetX, feetY - 2, facing, 28, 18);
+}
+
+export function bodiesOverlap(
+  feetAX: number,
+  feetAY: number,
+  boxA: BodyHurtbox,
+  feetBX: number,
+  feetBY: number,
+  boxB: BodyHurtbox,
+): boolean {
+  return rectsOverlap(
+    bodyHurtboxRect(feetAX, feetAY, boxA),
+    bodyHurtboxRect(feetBX, feetBY, boxB),
+  );
 }
 
 function circleRectOverlap(cx: number, cy: number, r: number, rect: Rect): boolean {

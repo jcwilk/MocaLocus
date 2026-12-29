@@ -1,10 +1,26 @@
-import { BOSS_ENCOUNTER, MAGMA_SLAM_RADIUS, type SimState } from './types.ts';
-import { bossInterruptWindowOpen, DEED_STRIKES, damageNumberOffset } from './combat.ts';
+import {
+  BODY_HURTBOXES,
+  BOSS_ENCOUNTER,
+  MAGMA_SLAM_RADIUS,
+  type Facing4,
+  type SimState,
+} from './types.ts';
+import {
+  bossInterruptWindowOpen,
+  bodyHurtboxRect,
+  DEED_STRIKES,
+  damageNumberOffset,
+  heroWeaponRect,
+  isChopActiveFrame,
+} from './combat.ts';
 import {
   PAUSED_ACTION_IDS,
   PAUSED_ACTION_LABELS,
+  PAUSED_COMPANION_SELECT_IDS,
+  PAUSED_COMPANION_SELECT_LABELS,
   PAUSED_STANCE_IDS,
   PAUSED_STANCE_LABELS,
+  companionChipHighlight,
   partyStanceHighlight,
   resolveTacticalBannerRect,
   type HudLayout,
@@ -154,6 +170,90 @@ function drawAllFloatingText(ctx: CanvasRenderingContext2D, m: RenderMetrics, st
   for (const item of list) drawEntityDamage(ctx, m, item.x, item.y, item.dn);
 }
 
+function facingEyeOffset(facing: Facing4, m: RenderMetrics): { ex: number; ey: number } {
+  const step = s(m, 3);
+  switch (facing) {
+    case 'left':
+      return { ex: -step, ey: 0 };
+    case 'right':
+      return { ex: step, ey: 0 };
+    case 'up':
+      return { ex: 0, ey: -step };
+    case 'down':
+      return { ex: 0, ey: step };
+  }
+}
+
+function drawHumanoid(
+  ctx: CanvasRenderingContext2D,
+  m: RenderMetrics,
+  facing: Facing4,
+  bodyColor: string,
+  accent: string,
+  opts: { weapon?: boolean; legPhase?: number },
+): void {
+  const legSwing = opts.legPhase ? Math.sin(opts.legPhase) * s(m, 3) : 0;
+  const bw = s(m, 14);
+  const bh = s(m, 18);
+  const headR = s(m, 7);
+  const limbW = s(m, 4);
+  const limbH = s(m, 9);
+
+  ctx.fillStyle = bodyColor;
+  ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
+  ctx.fillStyle = '#e8c8a0';
+  ctx.beginPath();
+  ctx.arc(0, -bh / 2 - headR + 2, headR, 0, Math.PI * 2);
+  ctx.fill();
+
+  const eye = facingEyeOffset(facing, m);
+  ctx.fillStyle = '#1a1820';
+  ctx.beginPath();
+  ctx.arc(eye.ex - s(m, 2), -bh / 2 - headR + 2 + eye.ey - s(m, 1), s(m, 1.6), 0, Math.PI * 2);
+  ctx.arc(eye.ex + s(m, 2), -bh / 2 - headR + 2 + eye.ey - s(m, 1), s(m, 1.6), 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = accent;
+  ctx.fillRect(-bw / 2 - limbW, -s(m, 2), limbW, limbH);
+  ctx.fillRect(bw / 2, -s(m, 2), limbW, limbH);
+  ctx.fillRect(-bw / 4 - s(m, 2), bh / 2 - s(m, 2), limbW, limbH + legSwing);
+  ctx.fillRect(bw / 4 - s(m, 2), bh / 2 - s(m, 2), limbW, limbH - legSwing);
+
+  if (opts.weapon) {
+    ctx.save();
+    ctx.strokeStyle = '#c8b878';
+    ctx.fillStyle = '#a0a0a8';
+    ctx.lineWidth = Math.max(2, s(m, 2));
+    let wx = bw / 2 + s(m, 2);
+    let wy = -s(m, 4);
+    let rot = 0;
+    if (facing === 'left') {
+      wx = -bw / 2 - s(m, 14);
+      rot = Math.PI;
+    }
+    if (facing === 'up') {
+      wx = -s(m, 2);
+      wy = -bh / 2 - s(m, 16);
+      rot = -Math.PI / 2;
+    }
+    if (facing === 'down') {
+      wx = -s(m, 2);
+      wy = bh / 2 + s(m, 2);
+      rot = Math.PI / 2;
+    }
+    ctx.translate(wx, wy);
+    ctx.rotate(rot);
+    ctx.fillRect(0, -s(m, 2), s(m, 14), s(m, 4));
+    ctx.beginPath();
+    ctx.moveTo(s(m, 14), 0);
+    ctx.lineTo(s(m, 20), -s(m, 3));
+    ctx.lineTo(s(m, 20), s(m, 3));
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
 function drawHero(
   ctx: CanvasRenderingContext2D,
   m: RenderMetrics,
@@ -162,19 +262,16 @@ function drawHero(
 ): void {
   const h = state.hero;
   drawOvalShadow(ctx, m, h.x, h.y, 16);
-  const p = worldToScreen(h.x, h.y - 18, m);
+  const p = worldToScreen(h.x, h.y - 16, m);
   const hurtBlink = h.iFrames > 0 || h.hitReactionTimer > 0;
+  const legPhase = h.state === 'move' ? t * 14 : 0;
   ctx.save();
   if (hurtBlink && Math.floor(t * 28) % 2 === 0) ctx.globalAlpha = 0.38;
   ctx.translate(p.x, p.y);
-  const bodyW = s(m, 20);
-  const bodyH = s(m, 28);
-  ctx.fillStyle = '#3d6bb5';
-  ctx.fillRect(-bodyW / 2, -bodyH / 2, bodyW, bodyH);
-  ctx.fillStyle = '#e8c8a0';
-  ctx.beginPath();
-  ctx.arc(0, -bodyH / 2 - s(m, 8), s(m, 9), 0, Math.PI * 2);
-  ctx.fill();
+  drawHumanoid(ctx, m, h.facing, '#3d6bb5', '#2d5088', {
+    weapon: true,
+    legPhase,
+  });
   if (h.shieldActive > 0) {
     ctx.strokeStyle = 'rgba(120, 200, 255, 0.75)';
     ctx.lineWidth = 3;
@@ -185,7 +282,7 @@ function drawHero(
   if (h.rechargeReadyFlash > 0 && Math.floor(t * 20) % 2 === 0) {
     ctx.strokeStyle = 'rgba(255, 255, 180, 0.9)';
     ctx.lineWidth = 2;
-    ctx.strokeRect(-bodyW / 2 - 3, -bodyH / 2 - 3, bodyW + 6, bodyH + 6);
+    ctx.strokeRect(-s(m, 12), -s(m, 18), s(m, 24), s(m, 30));
   }
   ctx.restore();
   if (h.swingActive) {
@@ -214,13 +311,14 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
     ctx.arc(p.x, p.y + hop, s(m, 18), 0, Math.PI * 2);
     ctx.stroke();
   }
-  ctx.fillStyle = '#7a4a9a';
-  ctx.beginPath();
-  ctx.ellipse(p.x, p.y + hop, s(m, 11), s(m, 14), 0, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.translate(p.x, p.y + hop);
+  drawHumanoid(ctx, m, imp.facing, '#7a4a9a', '#5a3080', {
+    weapon: false,
+    legPhase: imp.hopPhase,
+  });
   ctx.fillStyle = '#c490e0';
   ctx.beginPath();
-  ctx.arc(p.x, p.y + hop - s(m, 12), s(m, 7), 0, Math.PI * 2);
+  ctx.arc(0, -s(m, 16), s(m, 3), 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -229,14 +327,32 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   const b = state.boss;
   if (!b.alive) return;
   drawOvalShadow(ctx, m, b.x, b.y, 28);
-  const p = worldToScreen(b.x, b.y - 38, m);
-  const pulse = b.state === 'windup' ? 0.08 * Math.sin(t * 14) : 0;
+  const p = worldToScreen(b.x, b.y - 30, m);
+  const pulse = b.state === 'windup' ? 0.06 * Math.sin(t * 14) : 0;
   ctx.save();
   if (b.hitFlash > 0) ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(t * 36));
+  ctx.translate(p.x, p.y);
+  const bw = s(m, 44 + pulse * 12);
+  const bh = s(m, 50 + pulse * 10);
   ctx.fillStyle = '#5a5a62';
-  ctx.fillRect(p.x - s(m, 34 + pulse * 20), p.y, s(m, 68), s(m, 52));
+  ctx.beginPath();
+  ctx.roundRect(-bw / 2, -bh * 0.35, bw, bh * 0.75, s(m, 6));
+  ctx.fill();
   ctx.fillStyle = '#7a3530';
-  ctx.fillRect(p.x - s(m, 12), p.y - s(m, 28), s(m, 24), s(m, 22));
+  ctx.beginPath();
+  ctx.arc(0, -bh * 0.55, s(m, 16), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#e8c0a0';
+  ctx.fillRect(-s(m, 5), -bh * 0.62, s(m, 10), s(m, 4));
+  const eye = facingEyeOffset(b.facing, m);
+  ctx.fillStyle = '#ff4040';
+  ctx.beginPath();
+  ctx.arc(eye.ex - s(m, 3), -bh * 0.58 + eye.ey, s(m, 3), 0, Math.PI * 2);
+  ctx.arc(eye.ex + s(m, 3), -bh * 0.58 + eye.ey, s(m, 3), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#4a4a52';
+  ctx.fillRect(-bw / 2 - s(m, 8), -s(m, 4), s(m, 10), s(m, 22));
+  ctx.fillRect(bw / 2 - s(m, 2), -s(m, 4), s(m, 10), s(m, 22));
   ctx.restore();
   if (b.armorBreakFlash > 0) {
     ctx.strokeStyle = `rgba(255, 235, 100, ${b.armorBreakFlash * 2})`;
@@ -277,8 +393,9 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
     }
   }
   if (b.vulnerable) {
+    const vp = worldToScreen(b.x, b.y - 30, m);
     ctx.strokeStyle = 'rgba(255, 220, 100, 0.7)';
-    ctx.strokeRect(p.x - s(m, 36), p.y - s(m, 32), s(m, 72), s(m, 58));
+    ctx.strokeRect(vp.x - s(m, 28), vp.y - s(m, 30), s(m, 56), s(m, 54));
   }
 }
 
@@ -310,8 +427,14 @@ function drawCompanion(
   if (!c.alive) return;
   drawOvalShadow(ctx, m, c.x, c.y, 10);
   const colors = { front: '#3a8a5a', flank: '#8a6a3a', back: '#4a6a8a' };
-  ctx.fillStyle = colors[c.role];
-  ctx.fillRect(p.x - s(m, 9), p.y - s(m, 12), s(m, 18), s(m, 22));
+  const accents = { front: '#2a6a42', flank: '#6a5030', back: '#3a5a72' };
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  drawHumanoid(ctx, m, c.facing, colors[c.role], accents[c.role], {
+    weapon: true,
+    legPhase: c.animPhase,
+  });
+  ctx.restore();
   if (c.swingActive) {
     ctx.strokeStyle = 'rgba(255, 240, 180, 0.75)';
     ctx.lineWidth = 2;
@@ -436,10 +559,24 @@ function drawHud(
   drawBtn(ctx, layout.muteBtn, '♪');
 
   if (layout.showPausedActions) {
+    for (const id of PAUSED_COMPANION_SELECT_IDS) {
+      const rect = layout.pausedCompanionSelect.find((r) => r.id === `comp-sel-${id}`);
+      if (!rect) continue;
+      drawCompanionChip(
+        ctx,
+        rect,
+        PAUSED_COMPANION_SELECT_LABELS[id],
+        companionChipHighlight(id, state.tacticalCompanionSelection),
+      );
+    }
     for (const id of PAUSED_STANCE_IDS) {
       const rect = layout.pausedStances.find((r) => r.id === `stance-${id}`);
       if (!rect) continue;
-      const hl = partyStanceHighlight(state.companions, id);
+      const hl = partyStanceHighlight(
+        state.companions,
+        id,
+        state.tacticalCompanionSelection,
+      );
       drawStanceBtn(ctx, rect, PAUSED_STANCE_LABELS[id], hl);
     }
     for (const id of PAUSED_ACTION_IDS) {
@@ -556,6 +693,76 @@ function drawBtn(ctx: CanvasRenderingContext2D, rect: { x: number; y: number; w:
   const fs = label.length > 6 ? 9 : 11;
   ctx.font = `600 ${fs}px "Cinzel", serif`;
   ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
+}
+
+function drawCompanionChip(
+  ctx: CanvasRenderingContext2D,
+  rect: { x: number; y: number; w: number; h: number },
+  label: string,
+  selected: boolean,
+): void {
+  ctx.fillStyle = selected ? 'rgba(72, 110, 150, 0.95)' : 'rgba(50, 38, 28, 0.92)';
+  roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 8);
+  ctx.fill();
+  ctx.strokeStyle = selected ? 'rgba(180, 230, 255, 0.9)' : 'rgba(200, 170, 120, 0.45)';
+  ctx.lineWidth = selected ? 2.5 : 1;
+  ctx.stroke();
+  ctx.fillStyle = '#f0e4d0';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '600 10px "Cinzel", serif';
+  ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
+}
+
+function drawHurtboxRect(
+  ctx: CanvasRenderingContext2D,
+  m: RenderMetrics,
+  box: { x: number; y: number; w: number; h: number },
+  color: string,
+): void {
+  const tl = worldToScreen(box.x, box.y, m);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(tl.x, tl.y, s(m, box.w), s(m, box.h));
+}
+
+function drawHitboxDebug(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimState): void {
+  const h = state.hero;
+  drawHurtboxRect(ctx, m, bodyHurtboxRect(h.x, h.y, BODY_HURTBOXES.hero), 'rgba(80, 220, 120, 0.9)');
+  for (const c of state.companions) {
+    if (!c.alive || c.ko) continue;
+    drawHurtboxRect(
+      ctx,
+      m,
+      bodyHurtboxRect(c.x, c.y, BODY_HURTBOXES.companion),
+      'rgba(120, 200, 255, 0.85)',
+    );
+  }
+  for (const imp of state.imps) {
+    if (!imp.alive) continue;
+    drawHurtboxRect(
+      ctx,
+      m,
+      bodyHurtboxRect(imp.x, imp.y, BODY_HURTBOXES.imp),
+      'rgba(220, 120, 255, 0.85)',
+    );
+  }
+  if (state.boss.alive) {
+    drawHurtboxRect(
+      ctx,
+      m,
+      bodyHurtboxRect(state.boss.x, state.boss.y, BODY_HURTBOXES.boss),
+      'rgba(255, 180, 80, 0.9)',
+    );
+  }
+  if (h.swingActive && isChopActiveFrame(h.swingFrame)) {
+    drawHurtboxRect(
+      ctx,
+      m,
+      heroWeaponRect(h.x, h.y, h.facing),
+      'rgba(255, 255, 80, 0.95)',
+    );
+  }
 }
 
 function drawStanceBtn(
@@ -685,6 +892,7 @@ export function renderFrame(
   }
 
   drawAllFloatingText(ctx, m, state);
+  if (state.debugHitboxes) drawHitboxDebug(ctx, m, state);
 
   ctx.restore();
   ctx.restore();

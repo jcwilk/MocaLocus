@@ -51,6 +51,10 @@ function main(): void {
   let state: SimState = createInitialState();
   let arenaCamera: ArenaCamera = arenaCameraFromHero(state.hero);
   inputMgr.setGameStateAccessors(() => state.paused, () => state.phase);
+  inputMgr.setCompanionAccessor(() => state.companions);
+  if (new URLSearchParams(window.location.search).has('hitboxes')) {
+    state.debugHitboxes = true;
+  }
   inputMgr.setArenaCamera(arenaCamera);
   let accum = 0;
   let last = performance.now();

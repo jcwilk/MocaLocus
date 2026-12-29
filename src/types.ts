@@ -100,6 +100,9 @@ export interface Companion extends EntityBase {
   targetId: string | null;
   swingFrame: number;
   swingActive: boolean;
+  /** Stable park spot while in Hold stance. */
+  holdAnchorX: number;
+  holdAnchorY: number;
 }
 
 export interface Imp extends EntityBase {
@@ -173,9 +176,28 @@ export interface SimState {
   magmaBurstTimer: number;
   screenShake: number;
   version: string;
+  tacticalCompanionSelection: TacticalCompanionSelection;
+  debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.3-companion-stances';
+export const VERSION = 'v0.2.4-hitboxes-facing';
+
+/** Feet-anchor hurtbox: size and center offset above (x, y). */
+export interface BodyHurtbox {
+  w: number;
+  h: number;
+  ox: number;
+  oy: number;
+}
+
+export const BODY_HURTBOXES = {
+  hero: { w: 8, h: 16, ox: 0, oy: -15 },
+  companion: { w: 10, h: 18, ox: 0, oy: -14 },
+  imp: { w: 20, h: 20, ox: 0, oy: -12 },
+  boss: { w: 52, h: 58, ox: 0, oy: -32 },
+} as const satisfies Record<string, BodyHurtbox>;
+
+export type TacticalCompanionSelection = 'all' | string;
 
 /** Logical arena coordinates (native 16:9, no canvas stretch in sim). */
 export const ARENA = { w: 960, h: 540, groundY: 400, pad: 40 };
