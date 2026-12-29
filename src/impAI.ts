@@ -66,9 +66,29 @@ export function nudgeImpOutOfObstacles(imp: Imp, obstacles: Rect[], bounds: Move
       let dy = imp.y - ny;
       let d = Math.hypot(dx, dy);
       if (d < 1e-4) {
-        dx = imp.x - (o.x + o.w / 2);
-        dy = imp.y - (o.y + o.h / 2);
-        d = Math.hypot(dx, dy) || 1;
+        const left = imp.x - (o.x - imp.bodyR);
+        const right = o.x + o.w + imp.bodyR - imp.x;
+        const top = imp.y - (o.y - imp.bodyR);
+        const bottom = o.y + o.h + imp.bodyR - imp.y;
+        const minEdge = Math.min(left, right, top, bottom);
+        if (minEdge === left) {
+          imp.x = o.x - imp.bodyR - 0.5;
+          moved = true;
+          continue;
+        }
+        if (minEdge === right) {
+          imp.x = o.x + o.w + imp.bodyR + 0.5;
+          moved = true;
+          continue;
+        }
+        if (minEdge === top) {
+          imp.y = o.y - imp.bodyR - 0.5;
+          moved = true;
+          continue;
+        }
+        imp.y = o.y + o.h + imp.bodyR + 0.5;
+        moved = true;
+        continue;
       }
       const pen = imp.bodyR - d + 0.6;
       imp.x += (dx / d) * pen;
@@ -113,6 +133,31 @@ function pickAlternateImpTarget(state: SimState, imp: Imp): ImpTarget | null {
     }
   }
   return best;
+}
+
+function targetFromId(state: SimState, id: string): ImpTarget | null {
+  if (id === state.hero.id && state.hero.alive) {
+    return { id: state.hero.id, x: state.hero.x, y: state.hero.y, isHero: true };
+  }
+  for (const c of state.companions) {
+    if (c.id === id && !c.ko && c.alive) {
+      return { id: c.id, x: c.x, y: c.y, isHero: false };
+    }
+  }
+  return null;
+}
+
+export function resolveImpTarget(state: SimState, imp: Imp): ImpTarget | null {
+  if (imp.alternateTargetId && state.elapsed < imp.alternateTargetUntil) {
+    const locked = targetFromId(state, imp.alternateTargetId);
+    if (locked) return locked;
+  }
+  return pickImpTarget(state, imp);
+}
+
+export function lockImpAlternateTarget(state: SimState, imp: Imp, target: ImpTarget, holdSec = 1.2): void {
+  imp.alternateTargetId = target.id;
+  imp.alternateTargetUntil = state.elapsed + holdSec;
 }
 
 export function pickImpTarget(state: SimState, imp: Imp): ImpTarget | null {
@@ -639,7 +684,17 @@ export function enforceImpSoftSeparation(
   for (const imp of live) nudgeImpOutOfObstacles(imp, obstacles, bounds);
   const hero = state.hero;
   if (hero.alive) {
-    for (const imp of live) nudgeImpOffActor(imp, hero.x, hero.y, hero.bodyR);
+    for (const imp of live) {
+      const dHero = dist(imp.x, imp.y, hero.x, hero.y);
+      if (
+        imp.aiPhase === 'approach' &&
+        dHero > 4 &&
+        dHero < IMP_LUNGE_RANGE.min + 4
+      ) {
+        continue;
+      }
+      nudgeImpOffActor(imp, hero.x, hero.y, hero.bodyR);
+    }
   }
   for (const imp of live) {
     for (const c of state.companions) {
@@ -681,7 +736,7 @@ export function stepImpAi(
 ): void {
   if (!imp.alive) return;
   nudgeImpOutOfObstacles(imp, deps.obstacles, deps.bounds);
-  const target = pickImpTarget(state, imp);
+  const target = resolveImpTarget(state, imp);
   if (!target) {
     imp.aiPhase = 'approach';
     imp.charging = false;
@@ -820,10 +875,94 @@ export function stepImpAi(
     }
     case 'approach':
     default: {
+      if (state.elapsed < imp.approachDetourUntil) {
+        moveImp(imp, imp.approachDetourDirX, imp.approachDetourDirY, WALK_SPEED * 0.9, deps);
+        break;
+      }
       if (dTarget < IMP_LUNGE_RANGE.min) {
-        const ang = imp.hopPhase + impIndex * 0.8;
-        moveImp(imp, Math.cos(ang), Math.sin(ang), WALK_SPEED * 0.95, deps);
-        imp.approachStuckFrames = 0;
+        const ringPt = {
+          x: target.x - toTarget.x * IMP_LUNGE_RANGE.stand,
+          y: target.y - toTarget.y * IMP_LUNGE_RANGE.stand,
+        };
+        const standDist = dist(imp.x, imp.y, ringPt.x, ringPt.y);
+        if (state.elapsed < imp.approachDetourUntil) {
+          moveImp(imp, imp.approachDetourDirX, imp.approachDetourDirY, WALK_SPEED * 0.92, deps);
+          break;
+        }
+        if (imp.approachStuckSince <= 0) {
+          imp.approachStuckSince = state.elapsed;
+          imp.approachStuckAnchorDist = standDist;
+        } else if (standDist <= imp.approachStuckAnchorDist - 3) {
+          imp.approachStuckSince = state.elapsed;
+          imp.approachStuckAnchorDist = standDist;
+        } else if (state.elapsed - imp.approachStuckSince >= 0.75) {
+          const perp = { x: -toTarget.y, y: toTarget.x };
+          const slot = imp.retreatHeadingSlot % 2 === 0 ? 1 : -1;
+          imp.approachDetourDirX = perp.x * slot;
+          imp.approachDetourDirY = perp.y * slot;
+          imp.approachDetourUntil = state.elapsed + 0.35 + (impIndex % 2) * 0.1;
+          imp.approachStuckSince = state.elapsed;
+          if (dTarget > IMP_LUNGE_RANGE.max + 8) {
+            const alt = pickAlternateImpTarget(state, imp);
+            if (alt) lockImpAlternateTarget(state, imp, alt, 1.3);
+          }
+          moveImp(imp, imp.approachDetourDirX, imp.approachDetourDirY, WALK_SPEED * 0.9, deps);
+          break;
+        }
+        let away = norm(imp.x - target.x, imp.y - target.y);
+        if (Math.hypot(away.x, away.y) < 0.05) {
+          away = { x: imp.retreatHeadingSlot % 2 === 0 ? 1 : -1, y: 0 };
+        }
+        if (dTarget < IMP_LUNGE_RANGE.min - 1) {
+          const step = Math.min(WALK_SPEED * 0.98, IMP_SEPARATION_MAX_STEP);
+          const minX = deps.bounds.minX + imp.bodyR;
+          const maxX = deps.bounds.maxX - imp.bodyR;
+          const minY = deps.bounds.minY + imp.bodyR;
+          const maxY = deps.bounds.maxY - imp.bodyR;
+          let dx = away.x * step;
+          let dy = away.y * step;
+          if (imp.y >= maxY - 0.05 && dy > 0) {
+            dy = 0;
+            dx = Math.sign(away.x || -1) * step * 1.15;
+          }
+          if (imp.y <= minY + 0.05 && dy < 0) {
+            dy = 0;
+            dx = Math.sign(away.x || 1) * step * 1.15;
+          }
+          let nx = imp.x + dx;
+          let ny = imp.y + dy;
+          if (nx < minX + 0.05) {
+            nx = minX;
+            ny -= step * 1.05;
+          }
+          if (nx > maxX - 0.05) {
+            nx = maxX;
+            ny -= step * 1.05;
+          }
+          if (ny > maxY) {
+            ny = maxY;
+          }
+          if (ny < minY) {
+            ny = minY;
+          }
+          imp.x = nx;
+          imp.y = ny;
+          break;
+        }
+        if (target.isHero && state.hero.alive) {
+          nudgeImpOffActor(imp, state.hero.x, state.hero.y, COMBAT.bodyHero);
+        }
+        const block = obstacleBlockingPath(imp, ringPt.x, ringPt.y, deps.obstacles);
+        if (block) {
+          const sign = imp.retreatHeadingSlot % 2 === 0 ? 1 : -1;
+          const slide = { x: -toTarget.y * sign, y: toTarget.x * sign };
+          imp.approachDetourDirX = slide.x;
+          imp.approachDetourDirY = slide.y;
+          imp.approachDetourUntil = state.elapsed + 0.4;
+          moveImp(imp, slide.x, slide.y, WALK_SPEED * 0.88, deps);
+        } else {
+          moveImp(imp, ringPt.x - imp.x, ringPt.y - imp.y, WALK_SPEED * 0.8, deps);
+        }
         break;
       }
       if (
@@ -888,8 +1027,11 @@ export function stepImpAi(
           moveImp(imp, perp.x * slot, perp.y * slot, WALK_SPEED * 0.85, deps);
           if (dTarget > IMP_LUNGE_RANGE.max + 18) {
             const alt = pickAlternateImpTarget(state, imp);
-            if (alt) imp.targetId = alt.id;
+            if (alt) lockImpAlternateTarget(state, imp, alt, 1.4);
           }
+          imp.approachDetourUntil = state.elapsed + 0.35 + (impIndex % 3) * 0.05;
+          imp.approachDetourDirX = perp.x * slot;
+          imp.approachDetourDirY = perp.y * slot;
           imp.approachStuckSince = state.elapsed;
           imp.approachStuckAnchorDist = dist(imp.x, imp.y, finalGoal.x, finalGoal.y);
         }
@@ -966,6 +1108,11 @@ export function initImpAiFields(imp: Imp, index: number): void {
   imp.approachStuckSince = 0;
   imp.approachStuckAnchorDist = 0;
   imp.approachStuckBestDist = 0;
+  imp.approachDetourUntil = 0;
+  imp.approachDetourDirX = 0;
+  imp.approachDetourDirY = 0;
+  imp.alternateTargetId = null;
+  imp.alternateTargetUntil = 0;
   imp.approachWaypointActive = false;
   imp.approachWaypointX = 0;
   imp.approachWaypointY = 0;

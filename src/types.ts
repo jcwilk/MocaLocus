@@ -164,6 +164,12 @@ export interface Imp extends EntityBase {
   retreatTangentSign: number;
   approachStuckSince: number;
   approachStuckAnchorDist: number;
+  /** Seconds (state.elapsed) until committed sidestep/detour expires. */
+  approachDetourUntil: number;
+  approachDetourDirX: number;
+  approachDetourDirY: number;
+  alternateTargetId: string | null;
+  alternateTargetUntil: number;
 }
 
 export interface Boss extends EntityBase {
@@ -275,7 +281,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.18-post-chop-slowdown';
+export const VERSION = 'v0.2.18';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {

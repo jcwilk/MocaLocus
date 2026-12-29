@@ -108,11 +108,11 @@ export function spreadSweepLateralEscapePoint(
   const lat = lateralEscapeDir(dir);
   const sign: 1 | -1 =
     (compX - bossX) * lat.x + (compY - bossY) * lat.y >= 0 ? 1 : -1;
-  return {
-    x: bossX + lat.x * SWEEP_LATERAL_CLEAR * sign,
-    y: bossY + lat.y * SWEEP_LATERAL_CLEAR * sign,
-    side: sign,
-  };
+  const offset = SWEEP_LATERAL_CLEAR * sign;
+  if (dir === 'left' || dir === 'right') {
+    return { x: compX, y: bossY + lat.y * offset, side: sign };
+  }
+  return { x: bossX + lat.x * offset, y: compY, side: sign };
 }
 
 export function pickSpreadSweepEscapeGoal(
@@ -166,22 +166,42 @@ export function pickSpreadSweepEscapeGoal(
   return nudge;
 }
 
+function segmentBlockedByObstacles(
+  obstacles: SimState['obstacles'],
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  bodyR: number,
+): boolean {
+  const steps = Math.max(6, Math.ceil(Math.hypot(bx - ax, by - ay) / 8));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const px = ax + (bx - ax) * t;
+    const py = ay + (by - ay) * t;
+    if (pointBlockedByObstacle(obstacles, px, py, bodyR)) return true;
+  }
+  return false;
+}
+
 function resolveLateralEscapeGoal(
   state: SimState,
   comp: Companion,
   dir: Facing4,
 ): { x: number; y: number } {
   const boss = state.boss;
-  const lat = lateralEscapeDir(dir);
   const latPt = spreadSweepLateralEscapePoint(boss.x, boss.y, dir, comp.x, comp.y);
+  const lat = lateralEscapeDir(dir);
   const alt = {
-    x: boss.x + lat.x * SWEEP_LATERAL_CLEAR * -latPt.side,
-    y: boss.y + lat.y * SWEEP_LATERAL_CLEAR * -latPt.side,
+    x: dir === 'left' || dir === 'right' ? comp.x : boss.x + lat.x * SWEEP_LATERAL_CLEAR * -latPt.side,
+    y: dir === 'up' || dir === 'down' ? comp.y : boss.y + lat.y * SWEEP_LATERAL_CLEAR * -latPt.side,
   };
   const tryGoal = (x: number, y: number) => {
     const p = clampPoint(x, y, comp.bodyR);
     if (!inArena(p.x, p.y, comp.bodyR)) return null;
-    if (pointBlockedByObstacle(state.obstacles, p.x, p.y, comp.bodyR)) return null;
+    if (segmentBlockedByObstacles(state.obstacles, comp.x, comp.y, p.x, p.y, comp.bodyR)) {
+      return null;
+    }
     if (!feetClearOfSweep(boss.x, boss.y, dir, p.x, p.y)) return null;
     return p;
   };

@@ -8,7 +8,7 @@ import { VERSION } from '../src/types.ts';
 
 describe('v0.2.18 regression', () => {
   it('version label matches post-chop slowdown release', () => {
-    expect(VERSION).toBe('v0.2.18-post-chop-slowdown');
+    expect(VERSION).toBe('v0.2.18');
   });
 
   it('post-chop slow never drops below configured floor', () => {

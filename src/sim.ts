@@ -26,7 +26,6 @@ import {
 } from './companionSpreadSweepDodge.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
-import { circlesOverlap } from './combat.ts';
 import {
   armHeroPostChopSlow,
   heroWalkSpeedMultiplier,
@@ -89,6 +88,11 @@ import {
   type ImpAiDeps,
 } from './impAI.ts';
 import { heroChopHitFrame, HERO_FLINCH } from './animation.ts';
+import {
+  heroChopConnectsToImp,
+  pickHeroCloseSwingFacing,
+} from './heroCloseMelee.ts';
+import { nudgeImpOutOfObstacles } from './impAI.ts';
 
 const IMP_IDS = ['imp0', 'imp1', 'imp2'] as const;
 
@@ -282,6 +286,45 @@ function pushFromFacing(
       entity.y += power;
       break;
   }
+}
+
+function impOverlapsObstacle(imp: Imp, obstacles: typeof ARENA_OBSTACLES): boolean {
+  for (const o of obstacles) {
+    if (
+      imp.x >= o.x - imp.bodyR &&
+      imp.x <= o.x + o.w + imp.bodyR &&
+      imp.y >= o.y - imp.bodyR &&
+      imp.y <= o.y + o.h + imp.bodyR
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function pushImpFromFacingClipped(
+  state: SimState,
+  imp: Imp,
+  facing: Hero['facing'],
+  power: number,
+): void {
+  const bounds = moveBounds;
+  let remaining = power;
+  while (remaining > 0.5) {
+    const step = Math.min(remaining, 4);
+    const px = imp.x;
+    const py = imp.y;
+    pushFromFacing(imp, facing, step);
+    if (impOverlapsObstacle(imp, state.obstacles)) {
+      imp.x = px;
+      imp.y = py;
+      break;
+    }
+    remaining -= step;
+  }
+  nudgeImpOutOfObstacles(imp, state.obstacles, bounds);
+  imp.x = Math.min(bounds.maxX - imp.bodyR, Math.max(bounds.minX + imp.bodyR, imp.x));
+  imp.y = Math.min(bounds.maxY - imp.bodyR, Math.max(bounds.minY + imp.bodyR, imp.y));
 }
 
 /** Collision actors for a mover; only the hero passes through party and enemies. */
@@ -505,6 +548,11 @@ export function createInitialState(): SimState {
       retreatTangentSign: 1,
       approachStuckSince: 0,
       approachStuckAnchorDist: 0,
+      approachDetourUntil: 0,
+      approachDetourDirX: 0,
+      approachDetourDirY: 0,
+      alternateTargetId: null,
+      alternateTargetUntil: 0,
     };
     initImpAiFields(imp, i);
     return imp;
@@ -604,16 +652,7 @@ function tryStartHeroSwing(state: SimState, hero: Hero): void {
   hero.walkSpotTarget = null;
   hero.vx = 0;
   hero.vy = 0;
-  for (const imp of state.imps) {
-    if (!imp.alive) continue;
-    if (
-      circlesOverlap(hero.x, hero.y, hero.bodyR, imp.x, imp.y, imp.bodyR) ||
-      Math.hypot(hero.x - imp.x, hero.y - imp.y) < hero.bodyR + imp.bodyR + 4
-    ) {
-      hero.facing = facingFromAxes(imp.x - hero.x, imp.y - hero.y, hero.facing);
-      break;
-    }
-  }
+  hero.facing = pickHeroCloseSwingFacing(state, hero);
   hero.swingFrame = 0;
   hero.swingActive = true;
   hero.swingHitIds = new Set();
@@ -684,20 +723,11 @@ function applyMeleeToTarget(
   const hx = state.hero.x;
   const hy = state.hero.y;
   const frame = state.hero.swingFrame;
-  let swingFacing = attackerFacing;
-  if ('hopPhase' in target) {
-    if (
-      circlesOverlap(hx, hy, state.hero.bodyR, target.x, target.y, target.bodyR) ||
-      Math.hypot(hx - target.x, hy - target.y) < state.hero.bodyR + target.bodyR + 4
-    ) {
-      swingFacing = facingFromAxes(target.x - hx, target.y - hy, swingFacing);
-    }
-  }
   const connects =
     target === state.boss
       ? bladeHitsDrawnBody(hx, hy, attackerFacing, frame, target.x, target.y, 'boss')
       : 'hopPhase' in target
-        ? bladeHitsDrawnBody(hx, hy, swingFacing, frame, target.x, target.y, 'imp')
+        ? heroChopConnectsToImp(hx, hy, attackerFacing, frame, state.hero, target)
         : false;
   if (!connects) return false;
 
@@ -746,7 +776,12 @@ function applyMeleeToTarget(
     applyImpHitFeel(target, reaction, { movementLock: !fast });
   }
   if (full) {
-    pushFromFacing(target, attackerFacing, swingPushPower(recharge, rechargeMax));
+    const knock = swingPushPower(recharge, rechargeMax);
+    if ('hopPhase' in target) {
+      pushImpFromFacingClipped(state, target as Imp, attackerFacing, knock);
+    } else {
+      pushFromFacing(target, attackerFacing, knock);
+    }
   }
   spawnParticle(state, target.x, target.y - 16, 'spark', 42, 5);
   if (target.hp <= 0) {
