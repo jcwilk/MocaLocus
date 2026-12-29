@@ -303,6 +303,148 @@ export function trySlideMove(
   return { x, y };
 }
 
+export function feetOverlapObstacle(
+  x: number,
+  y: number,
+  bodyR: number,
+  obstacles: Rect[],
+): boolean {
+  for (const o of obstacles) {
+    if (circleRectOverlap(x, y, bodyR, o)) return true;
+  }
+  return false;
+}
+
+/** Slide feet out of scenery without a visible jump. */
+export function nudgeFeetOutOfObstacles(
+  entity: { x: number; y: number; bodyR: number },
+  obstacles: Rect[],
+  bounds: MoveBounds,
+): void {
+  for (let iter = 0; iter < 6; iter++) {
+    let moved = false;
+    for (const o of obstacles) {
+      if (!circleRectOverlap(entity.x, entity.y, entity.bodyR, o)) continue;
+      const nx = Math.max(o.x, Math.min(entity.x, o.x + o.w));
+      const ny = Math.max(o.y, Math.min(entity.y, o.y + o.h));
+      let dx = entity.x - nx;
+      let dy = entity.y - ny;
+      let d = Math.hypot(dx, dy);
+      if (d < 1e-4) {
+        const left = entity.x - (o.x - entity.bodyR);
+        const right = o.x + o.w + entity.bodyR - entity.x;
+        const top = entity.y - (o.y - entity.bodyR);
+        const bottom = o.y + o.h + entity.bodyR - entity.y;
+        const minEdge = Math.min(left, right, top, bottom);
+        if (minEdge === left) {
+          entity.x = o.x - entity.bodyR - 0.5;
+          moved = true;
+          continue;
+        }
+        if (minEdge === right) {
+          entity.x = o.x + o.w + entity.bodyR + 0.5;
+          moved = true;
+          continue;
+        }
+        if (minEdge === top) {
+          entity.y = o.y - entity.bodyR - 0.5;
+          moved = true;
+          continue;
+        }
+        entity.y = o.y + o.h + entity.bodyR + 0.5;
+        moved = true;
+        continue;
+      }
+      const pen = entity.bodyR - d + 0.6;
+      entity.x += (dx / d) * pen;
+      entity.y += (dy / d) * pen;
+      moved = true;
+    }
+    entity.x = Math.min(bounds.maxX - entity.bodyR, Math.max(bounds.minX + entity.bodyR, entity.x));
+    entity.y = Math.min(bounds.maxY - entity.bodyR, Math.max(bounds.minY + entity.bodyR, entity.y));
+    if (!moved) break;
+  }
+}
+
+export function facingPushDelta(facing: Facing4, step: number): { dx: number; dy: number } {
+  switch (facing) {
+    case 'left':
+      return { dx: -step, dy: 0 };
+    case 'right':
+      return { dx: step, dy: 0 };
+    case 'up':
+      return { dx: 0, dy: -step };
+    case 'down':
+      return { dx: 0, dy: step };
+    default:
+      return { dx: 0, dy: 0 };
+  }
+}
+
+/** Knockback that respects arena bounds, obstacles, and other actors. */
+export function pushFeetFromFacingClipped(
+  entity: { id: string; x: number; y: number; bodyR: number },
+  facing: Facing4,
+  power: number,
+  obstacles: Rect[],
+  actors: ActorBody[],
+  bounds: MoveBounds,
+): void {
+  let remaining = power;
+  while (remaining > 0.2) {
+    const step = Math.min(remaining, 3.5);
+    const { dx, dy } = facingPushDelta(facing, step);
+    const landed = trySlideMove(
+      entity.x,
+      entity.y,
+      dx,
+      dy,
+      entity.bodyR,
+      obstacles,
+      actors,
+      bounds,
+      entity.id,
+    );
+    entity.x = landed.x;
+    entity.y = landed.y;
+    remaining -= step;
+  }
+  nudgeFeetOutOfObstacles(entity, obstacles, bounds);
+}
+
+export function pushFeetByDeltaClipped(
+  entity: { id: string; x: number; y: number; bodyR: number },
+  dirX: number,
+  dirY: number,
+  power: number,
+  obstacles: Rect[],
+  actors: ActorBody[],
+  bounds: MoveBounds,
+): void {
+  const len = Math.hypot(dirX, dirY) || 1;
+  const ux = dirX / len;
+  const uy = dirY / len;
+  let remaining = power;
+  while (remaining > 0.2) {
+    const step = Math.min(remaining, 3.5);
+    const landed = trySlideMove(
+      entity.x,
+      entity.y,
+      ux * step,
+      uy * step,
+      entity.bodyR,
+      obstacles,
+      actors,
+      bounds,
+      entity.id,
+    );
+    entity.x = landed.x;
+    entity.y = landed.y;
+    remaining -= step;
+  }
+  nudgeFeetOutOfObstacles(entity, obstacles, bounds);
+}
+
 export function rechargeDurationFrames(agility: number): number {
   return somRechargeDurationFrames(agility);
 }

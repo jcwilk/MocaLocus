@@ -153,13 +153,15 @@ function impInLungeBand(dTarget: number): boolean {
   return dTarget >= IMP_LUNGE_RANGE.min && dTarget <= IMP_LUNGE_RANGE.max + 5;
 }
 
-function probeImpStep(
+function probeImpTowardGoal(
   imp: Imp,
   dirX: number,
   dirY: number,
   speed: number,
   deps: ImpAiDeps,
-): number {
+  goalX: number,
+  goalY: number,
+): { move: number; score: number } {
   const mult = impWalkSpeedMultiplier(imp);
   const step = speed * mult;
   const n = norm(dirX, dirY);
@@ -174,14 +176,20 @@ function probeImpStep(
     deps.bounds,
     imp.id,
   );
-  return dist(imp.x, imp.y, landed.x, landed.y);
+  const move = dist(imp.x, imp.y, landed.x, landed.y);
+  const dBefore = dist(imp.x, imp.y, goalX, goalY);
+  const dAfter = dist(landed.x, landed.y, goalX, goalY);
+  const score = move + Math.max(0, dBefore - dAfter) * 2.25;
+  return { move, score };
 }
 
-/** Perpendicular or toward open arena — only directions that actually move against walls/obstacles. */
+/** Perpendicular or toward open arena — prefer steps that close on the approach goal, not just the longest probe. */
 function pickValidApproachDetour(
   imp: Imp,
   toTargetUnit: { x: number; y: number },
   deps: ImpAiDeps,
+  goalX: number,
+  goalY: number,
 ): { x: number; y: number } {
   const speed = WALK_SPEED * 0.88;
   const perp = { x: -toTargetUnit.y, y: toTargetUnit.x };
@@ -196,16 +204,37 @@ function pickValidApproachDetour(
     toTargetUnit,
     { x: toCenter.x * 0.65 + perp.x * signA * 0.35, y: toCenter.y * 0.65 + perp.y * signA * 0.35 },
   ];
+  let nearObs: { x: number; y: number } | null = null;
+  let nearObsD = Infinity;
+  for (const o of deps.obstacles) {
+    const ox = o.x + o.w * 0.5;
+    const oy = o.y + o.h * 0.5;
+    const d = dist(imp.x, imp.y, ox, oy);
+    if (d < nearObsD) {
+      nearObsD = d;
+      nearObs = { x: ox, y: oy };
+    }
+  }
+  if (nearObs && nearObsD < 95) {
+    const awayObs = norm(imp.x - nearObs.x, imp.y - nearObs.y);
+    candidates.push(awayObs);
+    candidates.push({
+      x: awayObs.x * 0.55 + toTargetUnit.x * 0.45,
+      y: awayObs.y * 0.55 + toTargetUnit.y * 0.45,
+    });
+  }
   let best = candidates[0]!;
-  let bestProbe = 0;
+  let bestScore = -1;
+  let bestMove = 0;
   for (const c of candidates) {
-    const p = probeImpStep(imp, c.x, c.y, speed, deps);
-    if (p > bestProbe) {
-      bestProbe = p;
+    const { move, score } = probeImpTowardGoal(imp, c.x, c.y, speed, deps, goalX, goalY);
+    if (score > bestScore) {
+      bestScore = score;
+      bestMove = move;
       best = c;
     }
   }
-  if (bestProbe < 0.06) imp.retreatHeadingSlot += 1;
+  if (bestMove < 0.06) imp.retreatHeadingSlot += 1;
   return norm(best.x, best.y);
 }
 
@@ -215,11 +244,20 @@ function beginApproachDetour(
   toTargetUnit: { x: number; y: number },
   deps: ImpAiDeps,
   durationSec: number,
+  goalX: number,
+  goalY: number,
 ): void {
-  const dir = pickValidApproachDetour(imp, toTargetUnit, deps);
+  const dir = pickValidApproachDetour(imp, toTargetUnit, deps, goalX, goalY);
   imp.approachDetourDirX = dir.x;
   imp.approachDetourDirY = dir.y;
   imp.approachDetourUntil = state.elapsed + durationSec;
+}
+
+function preserveApproachSwitchClockBeforeDetour(imp: Imp, state: SimState): void {
+  if (imp.approachNoGainSince <= 0) {
+    imp.approachNoGainSince =
+      imp.approachStuckSince > 0 ? imp.approachStuckSince : state.elapsed;
+  }
 }
 
 function maybeSwitchUnreachableTarget(
@@ -229,14 +267,15 @@ function maybeSwitchUnreachableTarget(
   dTarget: number,
 ): void {
   if (impInLungeBand(dTarget)) return;
-  if (imp.approachStuckSince <= 0) return;
-  if (state.elapsed - imp.approachStuckSince < IMP_APPROACH_TARGET_SWITCH_SEC) return;
+  if (imp.approachNoGainSince <= 0) return;
+  if (state.elapsed - imp.approachNoGainSince < IMP_APPROACH_TARGET_SWITCH_SEC) return;
   const alt = pickAlternateImpTarget(state, imp, [target.id]);
   if (!alt) return;
   lockImpAlternateTarget(state, imp, alt, 1.6);
   imp.approachDetourUntil = 0;
   imp.approachWaypointActive = false;
   imp.approachStuckSince = state.elapsed;
+  imp.approachNoGainSince = state.elapsed;
   imp.retreatHeadingSlot += 1;
 }
 
@@ -1077,9 +1116,11 @@ export function stepImpAi(
         if (imp.approachStuckSince <= 0) {
           imp.approachStuckSince = state.elapsed;
           imp.approachStuckAnchorDist = standDist;
+          imp.approachNoGainSince = state.elapsed;
         } else if (standDist <= imp.approachStuckAnchorDist - 3) {
           imp.approachStuckSince = state.elapsed;
           imp.approachStuckAnchorDist = standDist;
+          imp.approachNoGainSince = state.elapsed;
         } else if (
           imp.postChopSlowTimeLeft <= 0 &&
           state.elapsed - imp.approachStuckSince >= 0.75
@@ -1090,7 +1131,10 @@ export function stepImpAi(
             toTarget,
             deps,
             0.35 + (impIndex % 2) * 0.1,
+            ringPt.x,
+            ringPt.y,
           );
+          preserveApproachSwitchClockBeforeDetour(imp, state);
           imp.approachStuckSince = state.elapsed;
           if (dTarget > IMP_LUNGE_RANGE.max + 8) {
             const alt = pickAlternateImpTarget(state, imp, [target.id]);
@@ -1145,7 +1189,7 @@ export function stepImpAi(
         }
         const block = obstacleBlockingPath(imp, ringPt.x, ringPt.y, deps.obstacles);
         if (block) {
-          beginApproachDetour(state, imp, toTarget, deps, 0.4);
+          beginApproachDetour(state, imp, toTarget, deps, 0.4, ringPt.x, ringPt.y);
           moveImp(imp, imp.approachDetourDirX, imp.approachDetourDirY, WALK_SPEED * 0.88, deps);
         } else {
           moveImp(imp, ringPt.x - imp.x, ringPt.y - imp.y, WALK_SPEED * 0.8, deps);
@@ -1204,20 +1248,31 @@ export function stepImpAi(
       if (imp.approachStuckSince <= 0) {
         imp.approachStuckSince = state.elapsed;
         imp.approachStuckAnchorDist = goalDistBefore;
+        imp.approachNoGainSince = state.elapsed;
       } else if (goalDistBefore <= imp.approachStuckAnchorDist - 4) {
         imp.approachStuckSince = state.elapsed;
         imp.approachStuckAnchorDist = goalDistBefore;
+        imp.approachNoGainSince = state.elapsed;
       } else if (imp.postChopSlowTimeLeft > 0) {
         imp.approachStuckSince = state.elapsed;
       } else if (state.elapsed - imp.approachStuckSince >= 1) {
         const gained = imp.approachStuckAnchorDist - goalDistBefore;
         if (gained < 4) {
-          beginApproachDetour(state, imp, toTarget, deps, 0.35 + (impIndex % 3) * 0.05);
+          beginApproachDetour(
+            state,
+            imp,
+            toTarget,
+            deps,
+            0.35 + (impIndex % 3) * 0.05,
+            finalGoal.x,
+            finalGoal.y,
+          );
           moveImp(imp, imp.approachDetourDirX, imp.approachDetourDirY, WALK_SPEED * 0.85, deps);
           if (dTarget > IMP_LUNGE_RANGE.max + 18) {
             const alt = pickAlternateImpTarget(state, imp, [target.id]);
             if (alt) lockImpAlternateTarget(state, imp, alt, 1.4);
           }
+          preserveApproachSwitchClockBeforeDetour(imp, state);
           imp.approachStuckSince = state.elapsed;
           imp.approachStuckAnchorDist = dist(imp.x, imp.y, finalGoal.x, finalGoal.y);
         }
@@ -1294,6 +1349,7 @@ export function initImpAiFields(imp: Imp, index: number): void {
   imp.approachStuckFrames = 0;
   imp.approachStuckSince = 0;
   imp.approachStuckAnchorDist = 0;
+  imp.approachNoGainSince = 0;
   imp.approachStuckBestDist = 0;
   imp.approachDetourUntil = 0;
   imp.approachDetourDirX = 0;
