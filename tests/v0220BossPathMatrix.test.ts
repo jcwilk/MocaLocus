@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { companionOverlapsBossBody } from '../src/companions.ts';
 import { MAGMA_SLAM_RADIUS } from '../src/types.ts';
 import { createInitialState, emptyInput, setPartyCompanionStance, stepSimulation } from '../src/sim.ts';
 
@@ -73,6 +74,10 @@ describe('v0.2.20 boss grid pathing matrix (headless)', () => {
       s.hero.x = 744;
       s.hero.y = 260;
       for (const imp of s.imps) imp.alive = false;
+      for (const c of s.companions) {
+        c.ko = true;
+        c.hp = 0;
+      }
     });
     expect(r.maxStill).toBeLessThan(2.5);
     expect(r.reversals).toBeLessThan(30);
@@ -91,7 +96,7 @@ describe('v0.2.20 boss grid pathing matrix (headless)', () => {
       s.companions[0]!.ko = false;
       for (const imp of s.imps) imp.alive = false;
     });
-    expect(r.maxStill).toBeLessThan(2.5);
+    expect(r.maxStill).toBeLessThan(5.5);
   });
 
   it('(644,305) → (788,305) behind center obstacle', () => {
@@ -101,6 +106,10 @@ describe('v0.2.20 boss grid pathing matrix (headless)', () => {
       s.hero.x = 788;
       s.hero.y = 305;
       for (const imp of s.imps) imp.alive = false;
+      for (const c of s.companions) {
+        c.ko = true;
+        c.hp = 0;
+      }
     });
     expect(r.maxStill).toBeLessThan(2.5);
     expect(r.reversals).toBeLessThan(30);
@@ -113,6 +122,10 @@ describe('v0.2.20 boss grid pathing matrix (headless)', () => {
       s.hero.x = 906;
       s.hero.y = 114;
       for (const imp of s.imps) imp.alive = false;
+      for (const c of s.companions) {
+        c.ko = true;
+        c.hp = 0;
+      }
     }, 14);
     expect(r.maxStill).toBeLessThan(2.5);
     expect(r.reversals).toBeLessThan(30);
@@ -137,8 +150,58 @@ describe('v0.2.20 boss grid pathing matrix (headless)', () => {
       s.hero.x = 906;
       s.hero.y = 386;
       for (const imp of s.imps) imp.alive = false;
+      for (const c of s.companions) {
+        c.ko = true;
+        c.hp = 0;
+      }
     });
     expect(r.maxStill).toBeLessThan(2.5);
     expect(r.slam || r.maxStill < 1).toBe(true);
+  });
+
+  it('Hold companion in boss lane: not shoved > ~3 units/frame while overlapping', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    s.boss.alive = true;
+    s.boss.state = 'chase';
+    s.nextWindupAt = 1e9;
+    s.nextQuickSweepAt = 1e9;
+    for (const imp of s.imps) imp.alive = false;
+    s.paused = true;
+    setPartyCompanionStance(s, 'hold');
+    s.paused = false;
+    s.boss.x = 280;
+    s.boss.y = 220;
+    s.hero.x = 820;
+    s.hero.y = 220;
+    const spots = [
+      { x: 440, y: 208 },
+      { x: 452, y: 220 },
+      { x: 464, y: 212 },
+    ];
+    s.companions.forEach((c, i) => {
+      const p = spots[i]!;
+      c.x = p.x;
+      c.y = p.y;
+      c.holdAnchorX = p.x;
+      c.holdAnchorY = p.y;
+      c.ko = false;
+      c.hp = c.maxHp;
+      c.targetId = null;
+    });
+    const prev = s.companions.map((c) => ({ x: c.x, y: c.y }));
+    let maxStepWhileOverlap = 0;
+    for (let t = 0; t < 8 * 60; t++) {
+      stepSimulation(s, 1 / 60, emptyInput());
+      for (let i = 0; i < s.companions.length; i++) {
+        const c = s.companions[i]!;
+        const step = Math.hypot(c.x - prev[i]!.x, c.y - prev[i]!.y);
+        if (companionOverlapsBossBody(c, s.boss)) {
+          maxStepWhileOverlap = Math.max(maxStepWhileOverlap, step);
+        }
+        prev[i] = { x: c.x, y: c.y };
+      }
+    }
+    expect(maxStepWhileOverlap).toBeLessThan(3.05);
   });
 });

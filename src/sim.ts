@@ -1291,7 +1291,17 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       clampBossFeetForVisual(boss);
     } else if (boss.state === 'chase') {
       tryStartBossQuickSweep(state);
-      stepBossChaseMovement(boss, hero, state.obstacles, moveBounds, state.elapsed);
+      const bossChaseActors = actorsBlockingMover(state, boss.id).filter((b) =>
+        state.companions.some((c) => c.alive && !c.ko && c.id === b.id),
+      );
+      stepBossChaseMovement(
+        boss,
+        hero,
+        state.obstacles,
+        moveBounds,
+        state.elapsed,
+        bossChaseActors,
+      );
       clampBossFeetForVisual(boss);
     } else if (boss.state === 'windup') {
       boss.windupTimer -= dt;

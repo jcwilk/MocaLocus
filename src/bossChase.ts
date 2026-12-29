@@ -7,20 +7,21 @@ import {
   slideToward,
   type SlamWaitHint,
 } from './arenaPath.ts';
-import type { MoveBounds } from './combat.ts';
+import type { ActorBody, MoveBounds } from './combat.ts';
 import { MAGMA_SLAM_RADIUS } from './types.ts';
 import type { Boss, Hero, Rect } from './types.ts';
 
 const CHASE_STEP = 1.1;
 const RECALC_INTERVAL = 0.35;
 
-/** Grid A* chase; imps and companions do not block the boss. */
+/** Grid A* chase ignores actors; slide step treats living companions as solid (not imps). */
 export function stepBossChaseMovement(
   boss: Boss,
   hero: Hero,
   obstacles: Rect[],
   bounds: MoveBounds,
   elapsed: number,
+  actors: ActorBody[],
 ): void {
   const spec = bossWalkSpec(boss.bodyR);
   const goalX = hero.x;
@@ -102,7 +103,7 @@ export function stepBossChaseMovement(
     CHASE_STEP,
     boss.bodyR,
     obstacles,
-    [],
+    actors,
     bounds,
     boss.id,
   );

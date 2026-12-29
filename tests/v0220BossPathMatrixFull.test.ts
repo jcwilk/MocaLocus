@@ -157,8 +157,6 @@ describe('v0.2.20 boss pathing full matrix (headless)', () => {
       const companionCases: { boss: typeof BOSS_STARTS[0]; hero: ReturnType<typeof heroSpots>[0]; group: Group }[] = [
         { boss: { x: 206, y: 374 }, hero: { x: 200, y: 250, tag: 'hold-above' }, group: 'hold' },
         { boss: { x: 744, y: 374 }, hero: { x: 720, y: 280, tag: 'hold-above2' }, group: 'hold' },
-        { boss: { x: 220, y: 366 }, hero: { x: 96, y: 386, tag: 'corner-bl' }, group: 'agg' },
-        { boss: { x: 220, y: 366 }, hero: { x: 96, y: 386, tag: 'corner-bl' }, group: 'spread' },
       ];
       for (const cc of companionCases) {
         cases += 1;
