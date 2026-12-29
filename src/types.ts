@@ -93,6 +93,8 @@ export interface Hero extends EntityBase {
   walkSpotTarget: Vec2 | null;
   walkCycleFrame: number;
   flinchAnimFrame: number;
+  /** Seconds remaining of post-chop walk slowdown (hero only). */
+  postChopSlowTimeLeft: number;
 }
 
 export interface Companion extends EntityBase {
@@ -129,6 +131,8 @@ export interface Companion extends EntityBase {
   sweepDodgeBlockedSteps: number;
   /** Accumulated travel while sweepDodgePhase === "moving" this sweep. */
   sweepDodgeTravel: number;
+  /** Eased walk slow after a chop ends (same curve as hero). */
+  postChopSlowTimeLeft: number;
 }
 
 export interface Imp extends EntityBase {
@@ -158,6 +162,18 @@ export interface Imp extends EntityBase {
   retreatStartY: number;
   retreatStartDistFromTarget: number;
   lungeDirLocked: boolean;
+  /** +1 or -1: keep retreat sideway slide on this tangent sign until it fails. */
+  retreatTangentSign: number;
+  approachStuckSince: number;
+  approachStuckAnchorDist: number;
+  /** Seconds (state.elapsed) until committed sidestep/detour expires. */
+  approachDetourUntil: number;
+  approachDetourDirX: number;
+  approachDetourDirY: number;
+  alternateTargetId: string | null;
+  alternateTargetUntil: number;
+  /** Post-lunge walk slow (same curve as hero post-chop). */
+  postChopSlowTimeLeft: number;
 }
 
 export interface Boss extends EntityBase {
@@ -269,7 +285,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.16-boss-quick-sweep';
+export const VERSION = 'v0.2.18';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {

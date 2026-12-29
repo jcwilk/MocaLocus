@@ -26,6 +26,13 @@ import {
 } from './companionSpreadSweepDodge.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
+import {
+  armHeroPostChopSlow,
+  heroWalkSpeedMultiplier,
+  scaleCompanionMeleeStep,
+  tickHeroPostChopSlow,
+  tickPostChopSlow,
+} from './heroPostChopSlow.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import { applyBossHitFeel, applyImpHitFeel, tickHurtTint } from './hitFeel.ts';
 import {
@@ -83,6 +90,11 @@ import {
   type ImpAiDeps,
 } from './impAI.ts';
 import { heroChopHitFrame, HERO_FLINCH } from './animation.ts';
+import {
+  heroChopConnectsToImp,
+  pickHeroCloseSwingFacing,
+} from './heroCloseMelee.ts';
+import { nudgeImpOutOfObstacles } from './impAI.ts';
 
 const IMP_IDS = ['imp0', 'imp1', 'imp2'] as const;
 
@@ -151,6 +163,7 @@ function companionDefaults(
     | 'sweepDodgeGoalY'
     | 'sweepDodgeBlockedSteps'
     | 'sweepDodgeTravel'
+    | 'postChopSlowTimeLeft'
   >,
 ): Companion {
   return {
@@ -179,6 +192,7 @@ function companionDefaults(
     sweepDodgeGoalY: partial.y,
     sweepDodgeBlockedSteps: 0,
     sweepDodgeTravel: 0,
+    postChopSlowTimeLeft: 0,
   };
 }
 
@@ -278,6 +292,45 @@ function pushFromFacing(
   }
 }
 
+function impOverlapsObstacle(imp: Imp, obstacles: typeof ARENA_OBSTACLES): boolean {
+  for (const o of obstacles) {
+    if (
+      imp.x >= o.x - imp.bodyR &&
+      imp.x <= o.x + o.w + imp.bodyR &&
+      imp.y >= o.y - imp.bodyR &&
+      imp.y <= o.y + o.h + imp.bodyR
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function pushImpFromFacingClipped(
+  state: SimState,
+  imp: Imp,
+  facing: Hero['facing'],
+  power: number,
+): void {
+  const bounds = moveBounds;
+  let remaining = power;
+  while (remaining > 0.5) {
+    const step = Math.min(remaining, 4);
+    const px = imp.x;
+    const py = imp.y;
+    pushFromFacing(imp, facing, step);
+    if (impOverlapsObstacle(imp, state.obstacles)) {
+      imp.x = px;
+      imp.y = py;
+      break;
+    }
+    remaining -= step;
+  }
+  nudgeImpOutOfObstacles(imp, state.obstacles, bounds);
+  imp.x = Math.min(bounds.maxX - imp.bodyR, Math.max(bounds.minX + imp.bodyR, imp.x));
+  imp.y = Math.min(bounds.maxY - imp.bodyR, Math.max(bounds.minY + imp.bodyR, imp.y));
+}
+
 /** Collision actors for a mover; only the hero passes through party and enemies. */
 function actorsBlockingMover(state: SimState, selfId: string): ActorBody[] {
   if (selfId === state.hero.id) return [];
@@ -350,6 +403,7 @@ export function createInitialState(): SimState {
     walkSpotTarget: null,
     walkCycleFrame: 0,
     flinchAnimFrame: 0,
+    postChopSlowTimeLeft: 0,
   };
 
   const companions: Companion[] = [
@@ -495,6 +549,15 @@ export function createInitialState(): SimState {
       retreatStartY: 0,
       retreatStartDistFromTarget: 0,
       lungeDirLocked: false,
+      retreatTangentSign: 1,
+      approachStuckSince: 0,
+      approachStuckAnchorDist: 0,
+      approachDetourUntil: 0,
+      approachDetourDirX: 0,
+      approachDetourDirY: 0,
+      alternateTargetId: null,
+      alternateTargetUntil: 0,
+      postChopSlowTimeLeft: 0,
     };
     initImpAiFields(imp, i);
     return imp;
@@ -589,11 +652,12 @@ function koCompanion(comp: Companion): void {
   comp.queuedStance = null;
 }
 
-function tryStartHeroSwing(hero: Hero): void {
+function tryStartHeroSwing(state: SimState, hero: Hero): void {
   if (hero.swingActive || hero.state === 'dodge' || hero.state === 'interrupt') return;
   hero.walkSpotTarget = null;
   hero.vx = 0;
   hero.vy = 0;
+  hero.facing = pickHeroCloseSwingFacing(state, hero);
   hero.swingFrame = 0;
   hero.swingActive = true;
   hero.swingHitIds = new Set();
@@ -607,6 +671,7 @@ function finishHeroSwing(hero: Hero): void {
   hero.swingFrame = 0;
   hero.recharge = 0;
   if (hero.state === 'attack') hero.state = 'idle';
+  armHeroPostChopSlow(hero);
 }
 
 function tickHeroRecharge(hero: Hero): void {
@@ -624,7 +689,7 @@ function tickHeroRecharge(hero: Hero): void {
 function cancelImpCharge(state: SimState, imp: Imp, _fromJab: boolean): void {
   if (imp.aiPhase !== 'charge' && !imp.charging) return;
   const target = pickImpTarget(state, imp);
-  if (target) beginImpRetreat(imp, target);
+  if (target) beginImpRetreat(imp, target, { postAttackSlow: false });
   else imp.aiPhase = 'recharge';
   imp.chargeTimer = 0;
   imp.lungeCooldown = 0.85;
@@ -667,7 +732,7 @@ function applyMeleeToTarget(
     target === state.boss
       ? bladeHitsDrawnBody(hx, hy, attackerFacing, frame, target.x, target.y, 'boss')
       : 'hopPhase' in target
-        ? bladeHitsDrawnBody(hx, hy, attackerFacing, frame, target.x, target.y, 'imp')
+        ? heroChopConnectsToImp(hx, hy, attackerFacing, frame, state.hero, target)
         : false;
   if (!connects) return false;
 
@@ -716,7 +781,12 @@ function applyMeleeToTarget(
     applyImpHitFeel(target, reaction, { movementLock: !fast });
   }
   if (full) {
-    pushFromFacing(target, attackerFacing, swingPushPower(recharge, rechargeMax));
+    const knock = swingPushPower(recharge, rechargeMax);
+    if ('hopPhase' in target) {
+      pushImpFromFacingClipped(state, target as Imp, attackerFacing, knock);
+    } else {
+      pushFromFacing(target, attackerFacing, knock);
+    }
   }
   spawnParticle(state, target.x, target.y - 16, 'spark', 42, 5);
   if (target.hp <= 0) {
@@ -980,6 +1050,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   const hero = state.hero;
   if (hero.iFrames > 0) hero.iFrames -= dt;
   if (hero.shieldActive > 0) hero.shieldActive -= dt;
+  tickHeroPostChopSlow(hero, dt);
 
   if (hero.stateTimer > 0) {
     hero.stateTimer -= dt;
@@ -1027,7 +1098,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
 
   if (input.attack && !hero.swingActive) {
     hero.walkSpotTarget = null;
-    tryStartHeroSwing(hero);
+    tryStartHeroSwing(state, hero);
   }
 
   let swingBlocksMove = hero.swingActive;
@@ -1048,7 +1119,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   if (canMove) {
       let stepVx = 0;
       let stepVy = 0;
-      const speedScale = 1;
+      const speedScale = heroWalkSpeedMultiplier(hero);
       if (keyboardMoving) {
         const vel = axisVelocity(input.moveAxis);
         stepVx = vel.vx * speedScale;
@@ -1120,6 +1191,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       comp.actionBusy = false;
       continue;
     }
+    tickPostChopSlow(comp, dt);
 
     const tgtId = pickCompanionTarget(state, comp, comp.stance);
     comp.targetId = tgtId;
@@ -1150,7 +1222,13 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
               b.id !== state.hero.id &&
               !companionIds.has(b.id),
           );
-          applySpreadSweepDodgeSlide(comp, dodgeStep, state.obstacles, bodies, moveBounds);
+          applySpreadSweepDodgeSlide(
+            comp,
+            scaleCompanionMeleeStep(comp, dodgeStep),
+            state.obstacles,
+            bodies,
+            moveBounds,
+          );
         }
       }
       clampCompanionFeet(comp);
@@ -1161,7 +1239,8 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
 
     comp.attackCooldown -= dt;
     const dodgeStep = spreadSweepDodgeStep(state, comp, dt);
-    const step = dodgeStep ?? planCompanionMelee(state, comp, comp.stance, dt);
+    const rawStep = dodgeStep ?? planCompanionMelee(state, comp, comp.stance, dt);
+    const step = scaleCompanionMeleeStep(comp, rawStep);
     if (step.facing) comp.facing = step.facing;
     let bodies = actorsBlockingMover(state, comp.id);
     if (
