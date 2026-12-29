@@ -34,6 +34,15 @@ function windupBoss(y: number, ringProgress: number): Boss {
     sweepHeroX: 480,
     sweepHeroY: 360,
     sweepVisible: false,
+    vulnerableTimer: 0,
+    hurtTintFrames: 0,
+    quickSweepDir: 'right',
+    quickSweepTimer: 0,
+    quickSweepPhaseTotal: 0,
+    quickSweepPhaseT: 0,
+    quickSweepHitIds: new Set(),
+    quickSweepStrikeResolved: false,
+    quickSweepThreatenedSpreadIds: new Set(),
   };
 }
 

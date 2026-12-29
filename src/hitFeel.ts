@@ -33,7 +33,11 @@ export function applyBossHitFeel(
   boss.hurtTintFrames = HURT_TINT_FRAMES;
   boss.hitFlash = HURT_TINT_FRAMES / 60;
   const uninterruptible =
-    boss.state === 'windup' || boss.state === 'detonate';
+    boss.state === 'windup' ||
+    boss.state === 'detonate' ||
+    boss.state === 'sweepWindup' ||
+    boss.state === 'sweepStrike' ||
+    boss.state === 'sweepRecover';
   const movementLock = opts?.movementLock ?? false;
   if (!uninterruptible) {
     boss.hitReaction = reaction;

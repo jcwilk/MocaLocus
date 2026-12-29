@@ -31,6 +31,11 @@ import {
   type MinimalLimbPose,
 } from './animation.ts';
 import { artifactPoseActive, artifactPoseHides } from './artifactPose.ts';
+import {
+  bossQuickSweepClawPose,
+  bossQuickSweepHitRect,
+  isBossQuickSweepState,
+} from './bossQuickSweep.ts';
 import { impChargeLimbTuck, impChargePoseLean } from './impAI.ts';
 import { playSurfaceScreenRect } from './humanoidRenderGeometry.ts';
 import {
@@ -411,11 +416,15 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   const b = state.boss;
   if (!b.alive) return;
   const p = worldToScreen(b.x, b.y - 22, m);
+  const inQuickSweep = isBossQuickSweepState(b.state);
   const pulse = b.state === 'windup' ? 0.06 * Math.sin(t * 14) : 0;
   ctx.save();
   if (b.hitFlash > 0) ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(t * 36));
-  const claw =
-    b.state === 'windup' ? bossClawPose(b.ringProgress) : bossClawPose(0);
+  const claw = inQuickSweep
+    ? bossQuickSweepClawPose(b.quickSweepDir, b.state, b.quickSweepPhaseT)
+    : b.state === 'windup'
+      ? bossClawPose(b.ringProgress)
+      : bossClawPose(0);
   ctx.translate(p.x + s(m, claw.torsoLeanX), p.y + s(m, claw.torsoOy));
   const bossTint = hurtTintStyle(b.hurtTintFrames);
   const bw = s(m, 44 + pulse * 12);
@@ -454,6 +463,35 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
     ctx.strokeStyle = `rgba(255, 235, 100, ${b.armorBreakFlash * 2})`;
     ctx.lineWidth = 5;
     ctx.strokeRect(p.x - s(m, 38), p.y - s(m, 34), s(m, 76), s(m, 62));
+  }
+  if (inQuickSweep) {
+    const hub = worldToScreen(b.x, b.y + 14, m);
+    const rect = bossQuickSweepHitRect(b.x, b.y, b.quickSweepDir);
+    const tl = worldToScreen(rect.x, rect.y, m);
+    const br = worldToScreen(rect.x + rect.w, rect.y + rect.h, m);
+    const alpha =
+      b.state === 'sweepWindup'
+        ? 0.22 + b.quickSweepPhaseT * 0.25
+        : b.state === 'sweepStrike'
+          ? 0.55
+          : 0.15;
+    ctx.strokeStyle = `rgba(140, 210, 255, ${alpha})`;
+    ctx.lineWidth = b.state === 'sweepStrike' ? 4 : 2;
+    ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    if (b.state === 'sweepStrike') {
+      ctx.strokeStyle = `rgba(200, 235, 255, ${0.35 + 0.4 * b.quickSweepPhaseT})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      const midX = (tl.x + br.x) / 2;
+      const midY = (tl.y + br.y) / 2;
+      ctx.moveTo(hub.x, hub.y);
+      if (b.quickSweepDir === 'left' || b.quickSweepDir === 'right') {
+        ctx.lineTo(midX, midY);
+      } else {
+        ctx.lineTo(midX, b.quickSweepDir === 'up' ? tl.y : br.y);
+      }
+      ctx.stroke();
+    }
   }
   if (b.state === 'windup') {
     const ringP = worldToScreen(b.x, b.y + 20, m);

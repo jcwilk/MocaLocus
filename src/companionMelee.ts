@@ -71,7 +71,7 @@ export function companionDrawnBladeHitsTarget(
   );
 }
 
-function pointBlockedByObstacle(obstacles: Rect[], x: number, y: number, bodyR: number): boolean {
+export function pointBlockedByObstacle(obstacles: Rect[], x: number, y: number, bodyR: number): boolean {
   const pad = bodyR + 2;
   for (const o of obstacles) {
     if (x + pad > o.x && x - pad < o.x + o.w && y + pad > o.y && y - pad < o.y + o.h) {

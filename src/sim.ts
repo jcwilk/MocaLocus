@@ -15,6 +15,12 @@ import {
   enforcePartySoftSeparation,
   planCompanionMelee,
 } from './companionMelee.ts';
+import {
+  isBossQuickSweepState,
+  stepBossQuickSweep,
+  tryStartBossQuickSweep,
+} from './bossQuickSweep.ts';
+import { spreadSweepDodgeStep } from './companionSpreadSweepDodge.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
 import { applyEntityDamage } from './entityDamage.ts';
@@ -134,6 +140,11 @@ function companionDefaults(
     | 'recoverTime'
     | 'approachSide'
     | 'spreadSlot'
+    | 'sweepDodgePhase'
+    | 'sweepDodgeReactAt'
+    | 'sweepDodgeThreatDir'
+    | 'sweepDodgeGoalX'
+    | 'sweepDodgeGoalY'
   >,
 ): Companion {
   return {
@@ -155,6 +166,11 @@ function companionDefaults(
     recoverTime: 0,
     approachSide: partial.role === 'front' ? 0 : partial.role === 'flank' ? 2 : 4,
     spreadSlot: -1,
+    sweepDodgePhase: 'idle',
+    sweepDodgeReactAt: 0,
+    sweepDodgeThreatDir: null,
+    sweepDodgeGoalX: partial.x,
+    sweepDodgeGoalY: partial.y,
   };
 }
 
@@ -409,6 +425,13 @@ export function createInitialState(): SimState {
     sweepHeroX: hero.x,
     sweepHeroY: hero.y,
     sweepVisible: false,
+    quickSweepDir: 'right',
+    quickSweepTimer: 0,
+    quickSweepPhaseTotal: 0,
+    quickSweepPhaseT: 0,
+    quickSweepHitIds: new Set(),
+    quickSweepStrikeResolved: false,
+    quickSweepThreatenedSpreadIds: new Set(),
   };
 
   const imps: Imp[] = IMP_IDS.map((id, i) => {
@@ -464,12 +487,19 @@ export function createInitialState(): SimState {
       blocks: 0,
       damageTaken: 0,
       healsUsed: 0,
+      quickSweeps: 0,
+      quickSweepPartyHits: 0,
+      spreadSweepThreats: 0,
+      spreadSweepAvoided: 0,
+      spreadSweepCompHits: 0,
     },
     particles: [],
     obstacles: [...ARENA_OBSTACLES],
     statsSeed: 1,
     pendingExecuteQueue: false,
     nextWindupAt: TIMING.firstWindupAt,
+    nextQuickSweepAt: 2.75,
+    quickSweepLog: [],
     magmaBurstTimer: 0,
     screenShake: 0,
     version: VERSION,
@@ -1085,7 +1115,8 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     }
 
     comp.attackCooldown -= dt;
-    const step = planCompanionMelee(state, comp, comp.stance, dt);
+    const dodgeStep = spreadSweepDodgeStep(state, comp, dt);
+    const step = dodgeStep ?? planCompanionMelee(state, comp, comp.stance, dt);
     if (step.facing) comp.facing = step.facing;
     let bodies = actorsBlockingMover(state, comp.id);
     if (
@@ -1159,7 +1190,11 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         scheduleNextWindup(state);
       }
     }
-    if (boss.state === 'chase') {
+    if (isBossQuickSweepState(boss.state)) {
+      stepBossQuickSweep(state, dt);
+      clampBossFeetForVisual(boss);
+    } else if (boss.state === 'chase') {
+      tryStartBossQuickSweep(state);
       const toHero = norm({ x: hero.x - boss.x, y: hero.y + 16 - boss.y });
       const bodies = actorsBlockingMover(state, boss.id);
       const moved = trySlideMove(

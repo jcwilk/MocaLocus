@@ -22,6 +22,9 @@ export type BossState =
   | 'windup'
   | 'detonate'
   | 'stagger'
+  | 'sweepWindup'
+  | 'sweepStrike'
+  | 'sweepRecover'
   | 'dead';
 
 export type FormationRole = 'front' | 'flank' | 'back';
@@ -117,6 +120,11 @@ export interface Companion extends EntityBase {
   approachSide: number;
   /** Reserved spread slot (0..2) around current target; -1 = unassigned. */
   spreadSlot: number;
+  sweepDodgePhase: 'idle' | 'pending' | 'moving' | 'return';
+  sweepDodgeReactAt: number;
+  sweepDodgeThreatDir: Facing4 | null;
+  sweepDodgeGoalX: number;
+  sweepDodgeGoalY: number;
 }
 
 export interface Imp extends EntityBase {
@@ -152,6 +160,13 @@ export interface Boss extends EntityBase {
   sweepVisible: boolean;
   /** Seconds left of post-interrupt vulnerability while still chasing. */
   vulnerableTimer: number;
+  quickSweepDir: Facing4;
+  quickSweepTimer: number;
+  quickSweepPhaseTotal: number;
+  quickSweepPhaseT: number;
+  quickSweepHitIds: Set<string>;
+  quickSweepStrikeResolved: boolean;
+  quickSweepThreatenedSpreadIds: Set<string>;
 }
 
 export interface Particle {
@@ -173,6 +188,18 @@ export interface RunStats {
   blocks: number;
   damageTaken: number;
   healsUsed: number;
+  quickSweeps: number;
+  quickSweepPartyHits: number;
+  spreadSweepThreats: number;
+  spreadSweepAvoided: number;
+  spreadSweepCompHits: number;
+}
+
+export interface QuickSweepLogEntry {
+  elapsed: number;
+  dir: Facing4;
+  partyHits: number;
+  damage: number;
 }
 
 export interface QueuedAction {
@@ -197,6 +224,8 @@ export interface SimState {
   statsSeed: number;
   pendingExecuteQueue: boolean;
   nextWindupAt: number;
+  nextQuickSweepAt: number;
+  quickSweepLog: QuickSweepLogEntry[];
   magmaBurstTimer: number;
   screenShake: number;
   version: string;
@@ -204,7 +233,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.15-fast-hits-imp-ai';
+export const VERSION = 'v0.2.16-boss-quick-sweep';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {

@@ -107,9 +107,13 @@ function main(): void {
       layout = frame.layout;
       const sim = frame.sim;
       const prevSwing = state.hero.swingActive;
+      const prevBossState = state.boss.state;
       applySimInput(sim);
       if (state.hero.swingActive && !prevSwing) audio.sfxSwing();
       if (state.stats.interrupts > 0 && state.boss.interrupted) audio.sfxInterrupt();
+      if (state.boss.state === 'sweepStrike' && prevBossState !== 'sweepStrike') {
+        audio.sfxBossSweep();
+      }
       accum -= FIXED_DT;
     }
   }
