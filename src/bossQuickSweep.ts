@@ -11,6 +11,7 @@ import {
 } from './companionSpreadSweepDodge.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import { applyEnemyHitFeel } from './hitFeel.ts';
+import { attackLineBlockedByObstacles } from './obstacleCover.ts';
 import type { Boss, Companion, Facing4, Hero, Rect, SimState } from './types.ts';
 import { BODY_HURTBOXES } from './types.ts';
 import type { MinimalLimbPose } from './animation.ts';
@@ -197,9 +198,18 @@ export function resolveBossQuickSweepHits(state: SimState): number {
   let hits = 0;
   let damage = 0;
   const hero = state.hero;
+  const sweepOx = boss.x;
+  const sweepOy = boss.y;
   if (hero.alive && !boss.quickSweepHitIds.has(hero.id)) {
     const box = entityHurtbox('hero', hero.x, hero.y);
-    if (rectsOverlap(rect, box)) {
+    const covered = attackLineBlockedByObstacles(
+      sweepOx,
+      sweepOy,
+      hero.x,
+      hero.y,
+      state.obstacles,
+    );
+    if (rectsOverlap(rect, box) && !covered) {
       boss.quickSweepHitIds.add(hero.id);
       hits += 1;
       const before = hero.hp;
@@ -211,6 +221,11 @@ export function resolveBossQuickSweepHits(state: SimState): number {
     if (comp.ko || !comp.alive || boss.quickSweepHitIds.has(comp.id)) continue;
     const box = entityHurtbox('companion', comp.x, comp.y);
     if (!rectsOverlap(rect, box)) continue;
+    if (
+      attackLineBlockedByObstacles(sweepOx, sweepOy, comp.x, comp.y, state.obstacles)
+    ) {
+      continue;
+    }
     boss.quickSweepHitIds.add(comp.id);
     hits += 1;
     const before = comp.hp;

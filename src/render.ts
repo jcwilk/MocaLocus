@@ -1,6 +1,5 @@
 import {
-  ARENA_OBSTACLE_PILLARS,
-  ARENA_OBSTACLE_WALLS,
+  isArenaObstaclePillar,
   BODY_HURTBOXES,
   BOSS_ENCOUNTER,
   MAGMA_SLAM_RADIUS,
@@ -233,6 +232,38 @@ function drawObstacleWallGroup(ctx: CanvasRenderingContext2D, m: RenderMetrics, 
     const band = Math.min(sh * 0.22, s(m, 6));
     ctx.fillStyle = OBSTACLE_WALL_TOP;
     ctx.fillRect(tl.x, tl.y, sw, band);
+  }
+}
+
+const RUBBLE_FILL = '#686870';
+
+function rubbleChunkLayout(r: Rect): Rect[] {
+  const short = Math.min(r.w, r.h);
+  const chunkH = short * 0.32;
+  if (r.h >= r.w) {
+    const span = r.h * 0.48;
+    const y0 = r.y + r.h - span;
+    return [
+      { x: r.x + r.w * 0.12, y: y0, w: r.w * 0.76, h: chunkH },
+      { x: r.x + r.w * 0.08, y: y0 + span * 0.38, w: r.w * 0.84, h: chunkH * 0.9 },
+      { x: r.x + r.w * 0.18, y: y0 + span * 0.72, w: r.w * 0.64, h: chunkH },
+    ];
+  }
+  const yBase = r.y + r.h - chunkH * 1.05;
+  return [
+    { x: r.x + r.w * 0.06, y: yBase, w: r.w * 0.3, h: chunkH },
+    { x: r.x + r.w * 0.36, y: yBase + chunkH * 0.12, w: r.w * 0.28, h: chunkH * 0.88 },
+    { x: r.x + r.w * 0.64, y: yBase, w: r.w * 0.3, h: chunkH },
+  ];
+}
+
+function drawRubblePile(ctx: CanvasRenderingContext2D, m: RenderMetrics, r: Rect): void {
+  for (const chunk of rubbleChunkLayout(r)) {
+    const clipped = clipObstacleToPlaySurface(chunk);
+    if (!clipped) continue;
+    const tl = worldToScreen(clipped.x, clipped.y, m);
+    ctx.fillStyle = RUBBLE_FILL;
+    ctx.fillRect(tl.x, tl.y, s(m, clipped.w), s(m, clipped.h));
   }
 }
 
@@ -1085,11 +1116,14 @@ export function renderFrame(
 
   drawMeadow(ctx, layout, m);
 
-  for (const group of ARENA_OBSTACLE_WALLS) {
-    drawObstacleWallGroup(ctx, m, group);
+  const standingWalls: Rect[] = [];
+  for (const r of state.obstacles) {
+    if (isArenaObstaclePillar(r)) drawObstaclePillar(ctx, m, r);
+    else standingWalls.push(r);
   }
-  for (const pillar of ARENA_OBSTACLE_PILLARS) {
-    drawObstaclePillar(ctx, m, pillar);
+  if (standingWalls.length > 0) drawObstacleWallGroup(ctx, m, standingWalls);
+  for (const pile of state.rubble) {
+    drawRubblePile(ctx, m, pile);
   }
 
   drawEntityShadows(ctx, m, state);

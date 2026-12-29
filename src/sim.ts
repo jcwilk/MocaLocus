@@ -25,6 +25,11 @@ import {
   spreadSweepDodgeStep,
 } from './companionSpreadSweepDodge.ts';
 import { stepBossChaseMovement } from './bossChase.ts';
+import {
+  attackLineBlockedByObstacles,
+  smashStandingObstaclesInSlam,
+} from './obstacleCover.ts';
+import { invalidateActorPathsAfterObstacleChange } from './obstaclePaths.ts';
 import { PLAY_FIELD_WALK_BOUNDS } from './playField.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
@@ -554,6 +559,7 @@ export function createInitialState(): SimState {
     },
     particles: [],
     obstacles: [...ARENA_OBSTACLES],
+    rubble: [],
     statsSeed: 1,
     pendingExecuteQueue: false,
     nextWindupAt: TIMING.firstWindupAt,
@@ -810,9 +816,35 @@ function tryStartScheduledWindup(state: SimState): void {
   startBossWindup(state);
 }
 
-function resolveMagmaBurst(state: SimState): void {
+export function resolveMagmaBurst(state: SimState): void {
   const cx = state.boss.x;
   const cy = state.boss.y + 28;
+  const standingForCover = state.obstacles;
+  const standingCount = state.obstacles.length;
+  const rubbleBefore = state.rubble.length;
+  const broken = smashStandingObstaclesInSlam(
+    state.obstacles,
+    state.rubble,
+    cx,
+    cy,
+    MAGMA_SLAM_RADIUS,
+  );
+  state.obstacles = broken;
+  if (broken.length < standingCount) {
+    for (let i = rubbleBefore; i < state.rubble.length; i++) {
+      const piece = state.rubble[i]!;
+      spawnParticle(
+        state,
+        piece.x + piece.w / 2,
+        piece.y + piece.h * 0.55,
+        'shatter',
+        28,
+        8,
+      );
+    }
+    invalidateActorPathsAfterObstacleChange(state.boss, state.imps);
+  }
+
   spawnParticle(state, cx, cy, 'magma', 25, 24);
   state.screenShake = 0.35;
 
@@ -829,8 +861,13 @@ function resolveMagmaBurst(state: SimState): void {
     return;
   }
 
+  const coverOx = state.boss.x;
+  const coverOy = state.boss.y;
   const heroDist = dist(state.hero, { x: cx, y: cy });
-  if (heroDist <= MAGMA_SLAM_RADIUS && !entitySettling(state.hero)) {
+  const heroCovered =
+    heroDist <= MAGMA_SLAM_RADIUS &&
+    attackLineBlockedByObstacles(coverOx, coverOy, state.hero.x, state.hero.y, standingForCover);
+  if (heroDist <= MAGMA_SLAM_RADIUS && !entitySettling(state.hero) && !heroCovered) {
     const dmg = 34;
     state.hero.hp = Math.max(0, state.hero.hp - dmg);
     state.stats.damageTaken += dmg;
@@ -851,7 +888,10 @@ function resolveMagmaBurst(state: SimState): void {
   for (const comp of state.companions) {
     if (comp.ko || !comp.alive) continue;
     const cd = dist(comp, { x: cx, y: cy });
-    if (cd <= MAGMA_SLAM_RADIUS && !entitySettling(comp)) {
+    const covered =
+      cd <= MAGMA_SLAM_RADIUS &&
+      attackLineBlockedByObstacles(coverOx, coverOy, comp.x, comp.y, standingForCover);
+    if (cd <= MAGMA_SLAM_RADIUS && !entitySettling(comp) && !covered) {
       const dmg = COMPANION_DAMAGE.magmaSlam;
       comp.hp = Math.max(0, comp.hp - dmg);
       spawnDamageNumber(comp, `-${dmg}`, false);
