@@ -36,9 +36,13 @@ type Grid = {
 
 const gridCache = new Map<string, Grid>();
 
-function gridKey(spec: WalkSpec): string {
+function gridKey(spec: WalkSpec, obstacles: Rect[]): string {
   const b = spec.bounds;
-  return `${spec.bodyR}:${b.minX},${b.minY},${b.maxX},${b.maxY}`;
+  let obs = '';
+  for (const o of obstacles) {
+    obs += `${o.x},${o.y},${o.w},${o.h};`;
+  }
+  return `${spec.bodyR}:${b.minX},${b.minY},${b.maxX},${b.maxY}|${obs}`;
 }
 
 function buildGrid(obstacles: Rect[], spec: WalkSpec): Grid {
@@ -67,7 +71,7 @@ function buildGrid(obstacles: Rect[], spec: WalkSpec): Grid {
 }
 
 function getGrid(obstacles: Rect[], spec: WalkSpec): Grid {
-  const key = gridKey(spec);
+  const key = gridKey(spec, obstacles);
   let g = gridCache.get(key);
   if (!g) {
     g = buildGrid(obstacles, spec);

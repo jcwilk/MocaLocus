@@ -283,6 +283,8 @@ export interface SimState {
   stats: RunStats;
   particles: Particle[];
   obstacles: Rect[];
+  /** Smashed obstacle footprints — walkable, no cover. */
+  rubble: Rect[];
   statsSeed: number;
   pendingExecuteQueue: boolean;
   nextWindupAt: number;
@@ -295,7 +297,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.22';
+export const VERSION = 'v0.2.23';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {
@@ -343,6 +345,14 @@ export const ARENA_OBSTACLE_PILLARS: Rect[] = [
 ];
 
 export const ARENA_OBSTACLES: Rect[] = [...ARENA_OBSTACLE_WALLS.flat(), ...ARENA_OBSTACLE_PILLARS];
+
+const ARENA_OBSTACLE_PILLAR_KEYS = new Set(
+  ARENA_OBSTACLE_PILLARS.map((p) => `${p.x},${p.y},${p.w},${p.h}`),
+);
+
+export function isArenaObstaclePillar(r: Rect): boolean {
+  return ARENA_OBSTACLE_PILLAR_KEYS.has(`${r.x},${r.y},${r.w},${r.h}`);
+}
 
 export const COMBAT = {
   heroHp: 160,

@@ -27,6 +27,7 @@ function sweepFight(): ReturnType<typeof createInitialState> {
   s.elapsed = 5;
   s.nextQuickSweepAt = 0;
   s.nextWindupAt = s.elapsed + 20;
+  s.obstacles = [];
   return s;
 }
 

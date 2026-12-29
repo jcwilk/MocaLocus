@@ -1,6 +1,5 @@
 import {
-  ARENA_OBSTACLE_PILLARS,
-  ARENA_OBSTACLE_WALLS,
+  isArenaObstaclePillar,
   BODY_HURTBOXES,
   BOSS_ENCOUNTER,
   MAGMA_SLAM_RADIUS,
@@ -233,6 +232,30 @@ function drawObstacleWallGroup(ctx: CanvasRenderingContext2D, m: RenderMetrics, 
     const band = Math.min(sh * 0.22, s(m, 6));
     ctx.fillStyle = OBSTACLE_WALL_TOP;
     ctx.fillRect(tl.x, tl.y, sw, band);
+  }
+}
+
+const RUBBLE_FILL = '#686870';
+
+function rubbleChunkLayout(r: Rect): Rect[] {
+  const bx = r.x;
+  const by = r.y + r.h * 0.72;
+  const bw = r.w;
+  const bh = r.h * 0.22;
+  return [
+    { x: bx + bw * 0.08, y: by, w: bw * 0.35, h: bh * 0.55 },
+    { x: bx + bw * 0.42, y: by + bh * 0.12, w: bw * 0.28, h: bh * 0.48 },
+    { x: bx + bw * 0.62, y: by + bh * 0.02, w: bw * 0.3, h: bh * 0.5 },
+  ];
+}
+
+function drawRubblePile(ctx: CanvasRenderingContext2D, m: RenderMetrics, r: Rect): void {
+  for (const chunk of rubbleChunkLayout(r)) {
+    const clipped = clipObstacleToPlaySurface(chunk);
+    if (!clipped) continue;
+    const tl = worldToScreen(clipped.x, clipped.y, m);
+    ctx.fillStyle = RUBBLE_FILL;
+    ctx.fillRect(tl.x, tl.y, s(m, clipped.w), s(m, clipped.h));
   }
 }
 
@@ -1085,11 +1108,12 @@ export function renderFrame(
 
   drawMeadow(ctx, layout, m);
 
-  for (const group of ARENA_OBSTACLE_WALLS) {
-    drawObstacleWallGroup(ctx, m, group);
+  for (const r of state.obstacles) {
+    if (isArenaObstaclePillar(r)) drawObstaclePillar(ctx, m, r);
+    else drawObstacleWallGroup(ctx, m, [r]);
   }
-  for (const pillar of ARENA_OBSTACLE_PILLARS) {
-    drawObstaclePillar(ctx, m, pillar);
+  for (const pile of state.rubble) {
+    drawRubblePile(ctx, m, pile);
   }
 
   drawEntityShadows(ctx, m, state);
