@@ -86,6 +86,8 @@ export interface Hero extends EntityBase {
   vx: number;
   vy: number;
   walkSpotTarget: Vec2 | null;
+  walkCycleFrame: number;
+  flinchAnimFrame: number;
 }
 
 export interface Companion extends EntityBase {
@@ -112,6 +114,8 @@ export interface Imp extends EntityBase {
   charging: boolean;
   chargeTimer: number;
   chargeTotal: number;
+  animFrame: number;
+  animKind: 'idle' | 'hop' | 'lunge' | 'bite';
 }
 
 export interface Boss extends EntityBase {
@@ -180,7 +184,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.4-hitboxes-facing';
+export const VERSION = 'v0.2.5-som-motion';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {
@@ -216,8 +220,8 @@ export const COMBAT = {
   heroHealAmount: 55,
   heroHealCharges: 4,
   heroStrength: 32,
-  /** 2.0 s weapon recharge bar at 60 Hz (DR-191). */
-  heroRechargeFrames: 120,
+  /** Baseline recharge when agility helper is unused; prefer rechargeDurationFrames(). */
+  heroRechargeFrames: 75,
   unchargedJabDamageRatio: 0.25,
   armorBreakDuration: 4.0,
   armorBreakDamageMult: 1.35,

@@ -36,20 +36,21 @@ import {
   bossChaseInterval,
   bossInterruptWindowOpen,
   bossWindupDuration,
-  chopMoveSpeedMultiplier,
   DEED_STRIKES,
   damageNumberOffset,
   damageWithArmorBreak,
   axisVelocity,
   classifyHitReaction,
+  bodyHurtboxRect,
   bodiesOverlap,
   facingFromAxes,
   heroSwingMoveInputLocked,
+  heroWeaponRectForPose,
   isDamageNumberSettling,
   isFullRechargeSwing,
-  heroWeaponRect,
+  rectsOverlap,
+  rechargeDurationFrames,
   seededUnit,
-  weaponOverlapsHurtbox,
   stepDamageNumber,
   swingAllowsCrit,
   swingDamage,
@@ -63,6 +64,12 @@ import {
   type AxisInput,
   type ActorBody,
 } from './combat.ts';
+import {
+  heroChopHitFrame,
+  heroChopPose,
+  HERO_FLINCH,
+  IMP_LUNGE,
+} from './animation.ts';
 
 const IMP_IDS = ['imp0', 'imp1', 'imp2'] as const;
 
@@ -250,7 +257,7 @@ const moveBounds = {
 };
 
 export function createInitialState(): SimState {
-  const rechargeMax = COMBAT.heroRechargeFrames;
+  const rechargeMax = rechargeDurationFrames(50);
   const hero: Hero = {
     id: 'hero',
     x: ARENA.w * 0.5,
@@ -284,6 +291,8 @@ export function createInitialState(): SimState {
     vx: 0,
     vy: 0,
     walkSpotTarget: null,
+    walkCycleFrame: 0,
+    flinchAnimFrame: 0,
   };
 
   const companions: Companion[] = [
@@ -395,6 +404,8 @@ export function createInitialState(): SimState {
     charging: false,
     chargeTimer: 0,
     chargeTotal: COMBAT.impChargeDuration,
+    animFrame: 0,
+    animKind: 'idle',
   }));
 
   return {
@@ -568,11 +579,11 @@ function applyMeleeToTarget(
   swingHits: Set<string>,
 ): boolean {
   if (!target.alive || swingHits.has(hitId) || entitySettling(target)) return false;
-  const weapon = heroWeaponRect(state.hero.x, state.hero.y, attackerFacing);
+  const pose = heroChopPose(attackerFacing, state.hero.swingFrame);
+  const weapon = heroWeaponRectForPose(state.hero.x, state.hero.y, attackerFacing, pose);
   const hurtKind = hurtboxKindForTarget(target, state);
-  if (!weaponOverlapsHurtbox(weapon, target.x, target.y, BODY_HURTBOXES[hurtKind])) {
-    return false;
-  }
+  const hurt = bodyHurtboxRect(target.x, target.y, BODY_HURTBOXES[hurtKind]);
+  if (!rectsOverlap(weapon, hurt)) return false;
 
   const full = isFullRechargeSwing(recharge, rechargeMax);
   if (!full && target === state.boss) {
@@ -626,7 +637,7 @@ function applyMeleeToTarget(
 }
 
 function heroMeleeHitFrame(state: SimState, hero: Hero): void {
-  if (hero.swingFrame !== DEED_STRIKES.windupEnd) return;
+  if (!heroChopHitFrame(hero.swingFrame)) return;
   applyMeleeToTarget(
     state,
     hero.facing,
@@ -885,6 +896,14 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
   };
 
+  if (hero.hitReaction !== 'none') {
+    hero.flinchAnimFrame = Math.min(
+      HERO_FLINCH.totalFrames - 1,
+      hero.flinchAnimFrame + 1,
+    );
+  } else {
+    hero.flinchAnimFrame = 0;
+  }
   tickDamageNumbers(hero);
   tickDamageNumbers(state.boss);
   for (const imp of state.imps) tickDamageNumbers(imp);
@@ -914,23 +933,25 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     tryStartHeroSwing(hero);
   }
 
+  let swingBlocksMove = hero.swingActive;
   if (hero.swingActive) {
     hero.moveInputLock = heroSwingMoveInputLocked(hero.swingFrame, true);
     heroMeleeHitFrame(state, hero);
     hero.swingFrame += 1;
-    if (hero.swingFrame >= DEED_STRIKES.total) finishHeroSwing(hero);
+    if (hero.swingFrame >= DEED_STRIKES.total) {
+      finishHeroSwing(hero);
+      swingBlocksMove = true;
+    }
   } else {
     tickHeroRecharge(hero);
   }
 
-  const chopMoveMult = hero.swingActive ? chopMoveSpeedMultiplier(hero.swingFrame) : 0;
-  const canMove =
-  !hero.moveInputLock && (chopMoveMult > 0 || !hero.swingActive);
+  const canMove = !hero.moveInputLock && !swingBlocksMove;
 
   if (canMove) {
       let stepVx = 0;
       let stepVy = 0;
-      const speedScale = chopMoveMult > 0 ? chopMoveMult : 1;
+      const speedScale = 1;
       if (keyboardMoving) {
         const vel = axisVelocity(input.moveAxis);
         stepVx = vel.vx * speedScale;
@@ -952,6 +973,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       if (stepVx !== 0 || stepVy !== 0) {
         hero.facing = facingFromAxes(stepVx, stepVy, hero.facing);
         hero.state = 'move';
+        hero.walkCycleFrame += 1;
         const bodies = actorsBlockingMover(state, hero.id);
         const prevX = hero.x;
         const prevY = hero.y;
@@ -1088,13 +1110,22 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         dist(imp, hero) > 18
       ) {
         imp.charging = true;
-        imp.chargeTimer = imp.chargeTotal;
+        imp.animKind = 'lunge';
+        imp.animFrame = 0;
+        imp.chargeTimer = IMP_LUNGE.totalFrames / 60;
         imp.lungeCooldown = 0.4;
       }
       if (imp.charging) {
-        imp.chargeTimer -= dt;
-        if (imp.chargeTimer <= 0) {
+        imp.animFrame += 1;
+        if (imp.animFrame > 5 && imp.animFrame <= IMP_LUNGE.totalFrames) {
+          const travelFrames = IMP_LUNGE.totalFrames - 5;
+          const stepDist = IMP_LUNGE.travelDots / travelFrames;
+          imp.x += toHero.x * stepDist;
+          imp.y += toHero.y * stepDist;
+        }
+        if (imp.animFrame >= IMP_LUNGE.totalFrames) {
           imp.charging = false;
+          imp.animKind = 'idle';
           imp.lungeCooldown = 1.15;
           if (
             !entitySettling(hero) &&

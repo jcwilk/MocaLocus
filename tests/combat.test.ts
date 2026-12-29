@@ -21,6 +21,7 @@ import {
   trySlideMove,
   WALK_SPEED,
 } from '../src/combat.ts';
+import { IMP_LUNGE } from '../src/animation.ts';
 import { BOSS_ENCOUNTER, COMBAT } from '../src/types.ts';
 import {
   clampWalkSpotToArena,
@@ -143,7 +144,7 @@ describe('wall sliding', () => {
 });
 
 describe('attack movement lock & recharge', () => {
-  it('locks movement during wind-up but allows 50% speed during active chop', () => {
+  it('plants the hero for the full 15-frame SoM chop (no step during swing)', () => {
     const s = createInitialState();
     s.phase = 'playing';
     s.boss.x = 800;
@@ -152,32 +153,22 @@ describe('attack movement lock & recharge', () => {
     expect(s.hero.swingActive).toBe(true);
     expect(s.hero.moveInputLock).toBe(true);
     const x0 = s.hero.x;
-    while (s.hero.swingActive && s.hero.swingFrame < DEED_STRIKES.windupEnd) {
+    while (s.hero.swingActive) {
       stepSimulation(s, 1 / 60, { ...emptyInput(), moveAxis: { x: 1, y: 0 } });
     }
     expect(s.hero.x).toBe(x0);
-    const xWindupEnd = s.hero.x;
-    const activeFrames = DEED_STRIKES.activeEnd - DEED_STRIKES.windupEnd;
-    for (let i = 0; i < activeFrames; i++) {
-      stepSimulation(s, 1 / 60, { ...emptyInput(), moveAxis: { x: 1, y: 0 } });
-    }
-    const expectedMove = activeFrames * WALK_SPEED * COMBAT.chopMoveSpeedRatio;
-    expect(s.hero.x - xWindupEnd).toBeGreaterThanOrEqual(expectedMove - 1);
-    expect(s.hero.x - xWindupEnd).toBeLessThanOrEqual(expectedMove);
-    while (s.hero.swingActive) {
-      stepSimulation(s, 1 / 60, emptyInput());
-    }
     expect(s.hero.recharge).toBe(0);
     stepSimulation(s, 1 / 60, emptyInput());
     expect(s.hero.recharge).toBe(1);
   });
 
-  it('refills recharge over 2.0 s (120 frames at 60 Hz)', () => {
-    expect(COMBAT.heroRechargeFrames).toBe(120);
+  it('refills recharge over SoM duration 50 + (100 - agility) / 2 frames', () => {
     const s = createInitialState();
     s.phase = 'playing';
     s.hero.recharge = 0;
-    for (let i = 0; i < COMBAT.heroRechargeFrames; i++) {
+    const max = s.hero.rechargeMax;
+    expect(max).toBe(75);
+    for (let i = 0; i < max; i++) {
       stepSimulation(s, 1 / 60, emptyInput());
     }
     expect(s.hero.recharge).toBe(s.hero.rechargeMax);
@@ -208,11 +199,11 @@ describe('hit feel & armor break helpers', () => {
     expect(damageWithArmorBreak(10, 2)).toBeCloseTo(13.5, 5);
   });
 
-  it('identifies active chop frames for movement tuning', () => {
-    expect(isChopActiveFrame(DEED_STRIKES.windupEnd)).toBe(true);
+  it('keeps weapon hitbox active for all 15 SoM chop frames', () => {
+    expect(isChopActiveFrame(0)).toBe(true);
     expect(isChopActiveFrame(DEED_STRIKES.activeEnd - 1)).toBe(true);
-    expect(isChopActiveFrame(DEED_STRIKES.windupEnd - 1)).toBe(false);
-    expect(chopMoveSpeedMultiplier(DEED_STRIKES.windupEnd)).toBe(COMBAT.chopMoveSpeedRatio);
+    expect(isChopActiveFrame(DEED_STRIKES.total)).toBe(false);
+    expect(chopMoveSpeedMultiplier(DEED_STRIKES.windupEnd)).toBe(0);
   });
 });
 
@@ -275,13 +266,13 @@ describe('uncharged interrupts & armor break simulation', () => {
     s.hero.recharge = 80;
     s.imps[0]!.x = s.hero.x + 4;
     s.imps[0]!.y = s.hero.y;
-    s.imps[0]!.charging = false;
-    s.imps[0]!.lungeCooldown = 0;
-    s.imps[0]!.chargeTimer = 0;
-    // Force completed charge into melee range
     s.imps[0]!.charging = true;
-    s.imps[0]!.chargeTimer = 0.001;
-    stepSimulation(s, 0.02, emptyInput());
+    s.imps[0]!.animKind = 'lunge';
+    s.imps[0]!.animFrame = IMP_LUNGE.totalFrames - 1;
+    s.imps[0]!.lungeCooldown = 0;
+    s.imps[0]!.x = s.hero.x + 4;
+    s.imps[0]!.y = s.hero.y;
+    stepSimulation(s, 1 / 60, emptyInput());
     expect(s.hero.recharge).toBe(0);
   });
 

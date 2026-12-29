@@ -10,6 +10,13 @@ import {
   type Rect,
   type Vec2,
 } from './types.ts';
+import {
+  HERO_CHOP,
+  POSE_STEP_FRAMES,
+  heroChopHitFrame,
+  rechargeDurationFrames as somRechargeDurationFrames,
+  type MinimalLimbPose,
+} from './animation.ts';
 
 export const WALK_SPEED = 2;
 export const FIXED_HZ = 60;
@@ -23,11 +30,11 @@ export const HERO_TAP_MIN_SCREEN_RADIUS = 44;
 /** Stop walk-to-spot once the hero center is within this distance of the target. */
 export const WALK_SPOT_ARRIVAL_RADIUS = 6;
 
-/** Secret-of-Mana-style deed strike phases (frames at 60 Hz). */
+/** SoM close chop action 0: 3×5 frames (see `animation.ts`). */
 export const DEED_STRIKES = {
-  windupEnd: 6,
-  activeEnd: 12,
-  total: 22,
+  windupEnd: POSE_STEP_FRAMES,
+  activeEnd: HERO_CHOP.totalFrames,
+  total: HERO_CHOP.totalFrames,
 } as const;
 
 export const DAMAGE_NUMBER_BOUNCE_FRAMES = 62;
@@ -90,6 +97,35 @@ export function heroWeaponRect(
   thickness = 24,
 ): Rect {
   return hitboxForFacing(feetX, feetY - 4, facing, reach, thickness);
+}
+
+export function heroWeaponRectForPose(
+  feetX: number,
+  feetY: number,
+  facing: Facing4,
+  pose: MinimalLimbPose,
+): Rect {
+  const cx = feetX + pose.torsoLeanX + pose.weaponOx;
+  const cy = feetY + pose.weaponOy;
+  if (pose.weaponReach > 0) {
+    return hitboxForFacing(cx, cy, facing, pose.weaponReach, pose.weaponThickness);
+  }
+  return { x: cx - 14, y: cy - 14, w: 28, h: 28 };
+}
+
+export function heroHurtboxForPose(
+  feetX: number,
+  feetY: number,
+  pose: MinimalLimbPose,
+  box: BodyHurtbox = BODY_HURTBOXES.hero,
+): Rect {
+  const r = bodyHurtboxRect(feetX, feetY, box);
+  return {
+    x: r.x + pose.hurtboxShiftX + pose.torsoLeanX,
+    y: r.y + pose.hurtboxShiftY + pose.torsoOy,
+    w: r.w,
+    h: r.h,
+  };
 }
 
 export function entityHurtbox(
@@ -201,8 +237,10 @@ export function trySlideMove(
 }
 
 export function rechargeDurationFrames(agility: number): number {
-  return COMBAT.heroRechargeFrames + Math.floor((100 - agility) / 5);
+  return somRechargeDurationFrames(agility);
 }
+
+export { heroChopHitFrame, POSE_STEP_FRAMES };
 
 export function isFullRechargeSwing(recharge: number, rechargeMax: number): boolean {
   return recharge >= rechargeMax;
@@ -249,15 +287,15 @@ export function damageWithArmorBreak(baseDamage: number, armorBreakTimer: number
 }
 
 export function isChopActiveFrame(swingFrame: number): boolean {
-  return swingFrame >= DEED_STRIKES.windupEnd && swingFrame < DEED_STRIKES.activeEnd;
+  return heroChopHitFrame(swingFrame);
 }
 
-export function chopMoveSpeedMultiplier(swingFrame: number): number {
-  return isChopActiveFrame(swingFrame) ? COMBAT.chopMoveSpeedRatio : 0;
+export function chopMoveSpeedMultiplier(_swingFrame: number): number {
+  return 0;
 }
 
-export function heroSwingMoveInputLocked(swingFrame: number, swingActive: boolean): boolean {
-  return swingActive && swingFrame < DEED_STRIKES.windupEnd;
+export function heroSwingMoveInputLocked(_swingFrame: number, swingActive: boolean): boolean {
+  return swingActive;
 }
 
 export function bossInterruptWindowOpen(ringProgress: number): boolean {
