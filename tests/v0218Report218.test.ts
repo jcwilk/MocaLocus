@@ -6,6 +6,7 @@ import {
 } from '../src/heroCloseMelee.ts';
 import { chopPeakStrikeFrame } from '../src/poseGeometry.ts';
 import { ARENA } from '../src/types.ts';
+import { LEGACY_ARENA_OBSTACLES } from './fixtures/legacyArenaObstacles.ts';
 
 function countCyclesWithApproachBudget(
   s: ReturnType<typeof createInitialState>,
@@ -68,6 +69,7 @@ function countCyclesWithApproachBudget(
 
 function qaTopLeftHoldSetup() {
   const s = createInitialState();
+  s.obstacles = [...LEGACY_ARENA_OBSTACLES];
   s.phase = 'playing';
   s.paused = false;
   s.elapsed = 0;

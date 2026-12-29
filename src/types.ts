@@ -295,7 +295,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.21';
+export const VERSION = 'v0.2.22';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {
@@ -318,11 +318,45 @@ export type TacticalCompanionSelection = 'all' | string;
 export const ARENA = { w: 960, h: 540, groundY: 400, pad: 40 };
 
 export const ARENA_OBSTACLES: Rect[] = [
-  { x: 180, y: 300, w: 52, h: 44 },
-  { x: 720, y: 280, w: 48, h: 50 },
-  { x: 560, y: 320, w: 44, h: 40 },
-  { x: 108, y: 340, w: 36, h: 36 },
-  { x: 808, y: 330, w: 36, h: 40 },
+  { x: 150, y: 170, w: 130, h: 18 },
+  { x: 150, y: 188, w: 18, h: 62 },
+  { x: 680, y: 170, w: 130, h: 18 },
+  { x: 792, y: 188, w: 18, h: 62 },
+  { x: 330, y: 205, w: 18, h: 75 },
+  { x: 612, y: 205, w: 18, h: 75 },
+  { x: 230, y: 346, w: 110, h: 18 },
+  { x: 620, y: 346, w: 110, h: 18 },
+  { x: 425, y: 185, w: 22, h: 22 },
+  { x: 513, y: 185, w: 22, h: 22 },
+  { x: 105, y: 320, w: 22, h: 22 },
+  { x: 833, y: 320, w: 22, h: 22 },
+  { x: 382, y: 340, w: 20, h: 20 },
+  { x: 558, y: 340, w: 20, h: 20 },
+];
+
+/** Wall segments drawn as unified shapes (L pockets are two rects each). */
+export const ARENA_OBSTACLE_WALLS: Rect[][] = [
+  [
+    { x: 150, y: 170, w: 130, h: 18 },
+    { x: 150, y: 188, w: 18, h: 62 },
+  ],
+  [
+    { x: 680, y: 170, w: 130, h: 18 },
+    { x: 792, y: 188, w: 18, h: 62 },
+  ],
+  [{ x: 330, y: 205, w: 18, h: 75 }],
+  [{ x: 612, y: 205, w: 18, h: 75 }],
+  [{ x: 230, y: 346, w: 110, h: 18 }],
+  [{ x: 620, y: 346, w: 110, h: 18 }],
+];
+
+export const ARENA_OBSTACLE_PILLARS: Rect[] = [
+  { x: 425, y: 185, w: 22, h: 22 },
+  { x: 513, y: 185, w: 22, h: 22 },
+  { x: 105, y: 320, w: 22, h: 22 },
+  { x: 833, y: 320, w: 22, h: 22 },
+  { x: 382, y: 340, w: 20, h: 20 },
+  { x: 558, y: 340, w: 20, h: 20 },
 ];
 
 export const COMBAT = {

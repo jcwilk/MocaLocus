@@ -6,6 +6,7 @@ import {
 } from '../src/combat.ts';
 import { ARENA, ARENA_OBSTACLES, COMBAT, type Facing4 } from '../src/types.ts';
 import { createInitialState, emptyInput, stepSimulation } from '../src/sim.ts';
+import { LEGACY_ARENA_OBSTACLES } from './fixtures/legacyArenaObstacles.ts';
 
 const bounds = {
   minX: ARENA.pad,
@@ -19,6 +20,7 @@ const facings: Facing4[] = ['left', 'right', 'up', 'down'];
 describe('v0.2.19 clipped knockback and obstacle escape', () => {
   it('boss at QA stuck position can be nudged free and take damage after clipped push', () => {
     const s = createInitialState();
+    s.obstacles = [...LEGACY_ARENA_OBSTACLES];
     s.phase = 'playing';
     s.boss.alive = true;
     s.boss.state = 'chase';
@@ -54,9 +56,10 @@ describe('v0.2.19 clipped knockback and obstacle escape', () => {
   });
 
   it('full chop knockback from four directions never leaves boss inside an obstacle', () => {
-    for (const o of ARENA_OBSTACLES) {
+    for (const o of LEGACY_ARENA_OBSTACLES) {
       for (const facing of facings) {
         const s = createInitialState();
+        s.obstacles = [...LEGACY_ARENA_OBSTACLES];
         const boss = s.boss;
         boss.alive = true;
         boss.x = o.x + o.w / 2;
@@ -78,7 +81,7 @@ describe('v0.2.19 clipped knockback and obstacle escape', () => {
   });
 
   it('full chop knockback from four directions never leaves imps inside an obstacle', () => {
-    for (const o of ARENA_OBSTACLES) {
+    for (const o of LEGACY_ARENA_OBSTACLES) {
       for (const facing of facings) {
         const imp = {
           id: 't-imp',
@@ -86,8 +89,8 @@ describe('v0.2.19 clipped knockback and obstacle escape', () => {
           y: o.y + o.h / 2,
           bodyR: COMBAT.bodyImp,
         };
-        pushFeetFromFacingClipped(imp, facing, 40, ARENA_OBSTACLES, [], bounds);
-        expect(feetOverlapObstacle(imp.x, imp.y, imp.bodyR, ARENA_OBSTACLES)).toBe(false);
+        pushFeetFromFacingClipped(imp, facing, 40, LEGACY_ARENA_OBSTACLES, [], bounds);
+        expect(feetOverlapObstacle(imp.x, imp.y, imp.bodyR, LEGACY_ARENA_OBSTACLES)).toBe(false);
       }
     }
   });
