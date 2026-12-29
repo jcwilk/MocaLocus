@@ -1,7 +1,6 @@
 import { IMP_LUNGE } from './animation.ts';
 import {
   bodiesOverlap,
-  circlesOverlap,
   facingFromAxes,
   trySlideMove,
   WALK_SPEED,
@@ -21,7 +20,8 @@ export const IMP_RECHARGE_SECONDS = { min: 1.0, max: 1.55 } as const;
 export const APPROACH_UNSTICK_DIST = 20;
 const WAYPOINT_PAD = 4;
 export const IMP_LUNGE_DIR_LOCK_SEC = 0.1;
-export const IMP_RETREAT_MAX_SEC = 2.4;
+/** Total time an imp may stay in retreat before recharge (never extended). */
+export const IMP_RETREAT_BUDGET_SEC = 2.5;
 export const IMP_SOFT_SEP_DIST = 14;
 
 export interface MoveBounds {
@@ -217,7 +217,7 @@ export function beginImpRetreat(imp: Imp, fromTarget: ImpTarget): void {
   imp.lungeDirY = away.y;
   imp.rechargeTimer = 0;
   imp.lungeHitIds = new Set();
-  imp.retreatTimeLeft = IMP_RETREAT_MAX_SEC;
+  imp.retreatTimeLeft = IMP_RETREAT_BUDGET_SEC;
   imp.retreatStuckFrames = 0;
   imp.retreatHeadingSlot = 0;
   imp.lungeDirLocked = false;
@@ -280,19 +280,50 @@ function startRecharge(imp: Imp): void {
     (seed / 6) * (IMP_RECHARGE_SECONDS.max - IMP_RECHARGE_SECONDS.min);
 }
 
-function applyLungeHits(imp: Imp, state: SimState, targets: ImpMeleeTargets): void {
+function bodyTouchDistance(
+  cx: number,
+  cy: number,
+  bodyR: number,
+  bx: number,
+  by: number,
+  br: number,
+): number {
+  return dist(cx, cy, bx, by) - (bodyR + br);
+}
+
+const LUNGE_BODY_TOUCH_SLACK = 2;
+/** trySlideMove stops short; blocked lunge steps still count as body contact in this gap band. */
+const LUNGE_BLOCKED_CONTACT_MAX_GAP = 8;
+
+function heroInLungeContact(
+  imp: Imp,
+  hero: SimState['hero'],
+  slideBlocked: boolean,
+): boolean {
+  if (!hero.alive) return false;
+  const gap = bodyTouchDistance(imp.x, imp.y, imp.bodyR, hero.x, hero.y, hero.bodyR);
+  if (gap <= LUNGE_BODY_TOUCH_SLACK) return true;
+  return slideBlocked && gap <= LUNGE_BLOCKED_CONTACT_MAX_GAP;
+}
+
+function applyLungeHits(
+  imp: Imp,
+  state: SimState,
+  targets: ImpMeleeTargets,
+  slideBlocked = false,
+): void {
   const hitHero = () => {
     if (imp.lungeHitIds.has(targets.hero.id)) return;
-    if (
-      !bodiesOverlap(
-        imp.x,
-        imp.y,
-        BODY_HURTBOXES.imp,
-        targets.hero.x,
-        targets.hero.y,
-        BODY_HURTBOXES.hero,
-      )
-    ) {
+    const hurtboxHit = bodiesOverlap(
+      imp.x,
+      imp.y,
+      BODY_HURTBOXES.imp,
+      targets.hero.x,
+      targets.hero.y,
+      BODY_HURTBOXES.hero,
+    );
+    const bodyContact = heroInLungeContact(imp, targets.hero, slideBlocked);
+    if (!hurtboxHit && !bodyContact) {
       return;
     }
     imp.lungeHitIds.add(targets.hero.id);
@@ -313,16 +344,19 @@ function applyLungeHits(imp: Imp, state: SimState, targets: ImpMeleeTargets): vo
   const hitCompanions = () => {
     for (const comp of targets.companions) {
       if (comp.ko || !comp.alive || imp.lungeHitIds.has(comp.id)) continue;
-      if (
-        !bodiesOverlap(
-          imp.x,
-          imp.y,
-          BODY_HURTBOXES.imp,
-          comp.x,
-          comp.y,
-          BODY_HURTBOXES.companion,
-        )
-      ) {
+      const hurtboxHit = bodiesOverlap(
+        imp.x,
+        imp.y,
+        BODY_HURTBOXES.imp,
+        comp.x,
+        comp.y,
+        BODY_HURTBOXES.companion,
+      );
+      const compGap = bodyTouchDistance(imp.x, imp.y, imp.bodyR, comp.x, comp.y, comp.bodyR);
+      const bodyContact =
+        compGap <= LUNGE_BODY_TOUCH_SLACK ||
+        (slideBlocked && compGap <= LUNGE_BLOCKED_CONTACT_MAX_GAP);
+      if (!hurtboxHit && !bodyContact) {
         continue;
       }
       imp.lungeHitIds.add(comp.id);
@@ -340,6 +374,34 @@ function applyLungeHits(imp: Imp, state: SimState, targets: ImpMeleeTargets): vo
   };
   hitHero();
   hitCompanions();
+}
+
+function touchesActorBody(
+  cx: number,
+  cy: number,
+  bodyR: number,
+  bodies: ActorBody[],
+): boolean {
+  for (const b of bodies) {
+    if (bodyTouchDistance(cx, cy, bodyR, b.x, b.y, b.r) <= LUNGE_BODY_TOUCH_SLACK) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function nudgeImpOffActor(imp: Imp, ax: number, ay: number, ar: number): void {
+  const d = dist(imp.x, imp.y, ax, ay);
+  const minD = imp.bodyR + ar;
+  if (d >= minD) return;
+  if (d < 0.02) {
+    imp.x += minD + 0.5;
+    return;
+  }
+  const nx = (imp.x - ax) / d;
+  const ny = (imp.y - ay) / d;
+  imp.x = ax + nx * (minD + 0.45);
+  imp.y = ay + ny * (minD + 0.45);
 }
 
 function segmentHitsExpandedRect(
@@ -542,6 +604,16 @@ export function enforceImpSoftSeparation(
 ): void {
   const live = state.imps.filter((i) => i.alive);
   for (const imp of live) nudgeImpOutOfObstacles(imp, obstacles, bounds);
+  const hero = state.hero;
+  if (hero.alive) {
+    for (const imp of live) nudgeImpOffActor(imp, hero.x, hero.y, hero.bodyR);
+  }
+  for (const imp of live) {
+    for (const c of state.companions) {
+      if (!c.alive || c.ko) continue;
+      nudgeImpOffActor(imp, c.x, c.y, c.bodyR);
+    }
+  }
   const min = IMP_SOFT_SEP_DIST;
   const push = 0.35;
   for (let pass = 0; pass < 2; pass++) {
@@ -595,6 +667,10 @@ export function stepImpAi(
     }
     case 'retreat': {
       imp.retreatTimeLeft -= dt;
+      const hero = state.hero;
+      if (hero.alive) nudgeImpOffActor(imp, hero.x, hero.y, hero.bodyR);
+      const awayH = norm(imp.x - target.x, imp.y - target.y);
+      const tangent = { x: -awayH.y, y: awayH.y };
       let moved = 0;
       for (const h of retreatHeadings(imp, target, imp.retreatHeadingSlot)) {
         moved = moveImp(imp, h.x, h.y, WALK_SPEED * 1.35, deps);
@@ -602,7 +678,9 @@ export function stepImpAi(
       }
       if (moved < 0.08) {
         imp.retreatStuckFrames += 1;
-        if (imp.retreatStuckFrames >= 6) {
+        moveImp(imp, tangent.x, tangent.y, WALK_SPEED * 1.25, deps);
+        moveImp(imp, -tangent.x, -tangent.y, WALK_SPEED * 1.25, deps);
+        if (imp.retreatStuckFrames >= 4) {
           imp.retreatHeadingSlot += 1;
           imp.retreatStuckFrames = 0;
         }
@@ -615,35 +693,7 @@ export function stepImpAi(
       const awayGain = dAfter - imp.retreatStartDistFromTarget;
       const retreatComplete =
         farEnough && movedFromStart >= 12 && awayGain >= 8;
-      const retreatTimedOk = imp.retreatTimeLeft <= 0 && movedFromStart >= 12;
-      if (retreatComplete || retreatTimedOk) startRecharge(imp);
-      else if (imp.retreatTimeLeft <= 0) {
-        imp.retreatHeadingSlot += 2;
-        imp.retreatTimeLeft = 1.1;
-        imp.retreatStartX = imp.x;
-        imp.retreatStartY = imp.y;
-        imp.retreatStartDistFromTarget = dAfter;
-        if (movedFromStart < 6) {
-          const awayH = norm(imp.x - target.x, imp.y - target.y);
-          const block = obstacleBlockingPath(
-            imp,
-            imp.x + awayH.x * 40,
-            imp.y + awayH.y * 40,
-            deps.obstacles,
-          );
-          if (block) {
-            const wp = pickObstacleWaypoint(
-              imp,
-              { x: imp.x + awayH.x * 50, y: imp.y + awayH.y * 50 },
-              block,
-              deps.obstacles,
-            );
-            imp.approachWaypointX = wp.x;
-            imp.approachWaypointY = wp.y;
-            imp.approachWaypointActive = true;
-          }
-        }
-      }
+      if (retreatComplete || imp.retreatTimeLeft <= 0) startRecharge(imp);
       break;
     }
     case 'charge': {
@@ -667,14 +717,9 @@ export function stepImpAi(
         const travelFrames = IMP_LUNGE.totalFrames - 5;
         const stepDist = IMP_LUNGE.travelDots / travelFrames;
         const bodies = deps.bodiesFor(imp.id);
-        const overlapsBody = (cx: number, cy: number): boolean => {
-          for (const b of bodies) {
-            if (circlesOverlap(cx, cy, imp.bodyR, b.x, b.y, b.r)) return true;
-          }
-          return false;
-        };
         let landed = { x: imp.x, y: imp.y };
         let hitBodies = false;
+        let lastStepMoved = 0;
         for (const scale of [1, 0.7, 0.42, 0.2, 0]) {
           const moved = trySlideMove(
             imp.x,
@@ -688,16 +733,36 @@ export function stepImpAi(
             imp.id,
           );
           landed = moved;
-          hitBodies = overlapsBody(moved.x, moved.y);
+          const stepMoved = dist(imp.x, imp.y, moved.x, moved.y);
+          lastStepMoved = stepMoved;
+          hitBodies =
+            touchesActorBody(moved.x, moved.y, imp.bodyR, bodies) ||
+            (stepMoved < stepDist * 0.4 &&
+              touchesActorBody(imp.x, imp.y, imp.bodyR, bodies));
           if (!hitBodies || scale === 0) break;
         }
         imp.x = landed.x;
         imp.y = landed.y;
-        applyLungeHits(imp, state, {
+        const slideBlocked = lastStepMoved < stepDist * 0.4;
+        const meleeTargets = {
           hero: state.hero,
           companions: state.companions,
-        });
-        if (hitBodies) imp.animFrame = IMP_LUNGE.totalFrames;
+        };
+        applyLungeHits(imp, state, meleeTargets, slideBlocked);
+        const touching = touchesActorBody(imp.x, imp.y, imp.bodyR, bodies);
+        const stoppedOnActor =
+          slideBlocked &&
+          (heroInLungeContact(imp, state.hero, true) ||
+            state.companions.some(
+              (c) =>
+                !c.ko &&
+                c.alive &&
+                bodyTouchDistance(imp.x, imp.y, imp.bodyR, c.x, c.y, c.bodyR) <=
+                  LUNGE_BLOCKED_CONTACT_MAX_GAP,
+            ));
+        if (touching || hitBodies || stoppedOnActor) {
+          imp.animFrame = IMP_LUNGE.totalFrames;
+        }
       }
       if (imp.animFrame >= IMP_LUNGE.totalFrames) {
         beginImpRetreat(imp, target);

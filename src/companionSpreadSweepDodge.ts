@@ -16,10 +16,9 @@ import type {
 } from './types.ts';
 import type { CompanionMeleeStep } from './companionMelee.ts';
 
-const DODGE_SPEED = 5.6;
-const DODGE_BURST = 6.6;
-const REACT_MIN = 0.12;
-const REACT_MAX = 0.2;
+const DODGE_SPEED = 7;
+const DODGE_BURST = 8.25;
+const REACT_WINDUP_DELAY = 0.02;
 
 function dist(ax: number, ay: number, bx: number, by: number): number {
   return Math.hypot(ax - bx, ay - by);
@@ -52,10 +51,8 @@ function armSpreadSweepThreat(state: SimState, comp: Companion, urgent: boolean)
     boss.quickSweepThreatenedSpreadIds.add(comp.id);
     state.stats.spreadSweepThreats += 1;
   }
-  const seed = comp.id.charCodeAt(comp.id.length - 1) % 10;
-  const delay = REACT_MIN + seed * ((REACT_MAX - REACT_MIN) / 10);
   comp.sweepDodgePhase = 'pending';
-  comp.sweepDodgeReactAt = state.elapsed + (urgent ? 0.02 : delay);
+  comp.sweepDodgeReactAt = state.elapsed + (urgent ? 0.01 : REACT_WINDUP_DELAY);
   comp.sweepDodgeThreatDir = dir;
   comp.sweepDodgeBlockedSteps = 0;
   comp.sweepDodgeTravel = 0;
@@ -314,11 +311,15 @@ export function spreadSweepDodgeStep(
     }
     const clear = feetClearOfSweep(boss.x, boss.y, dir, comp.x, comp.y);
     if (boss.state === 'sweepRecover' && clear) {
-      comp.sweepDodgePhase = 'return';
+      comp.sweepDodgePhase = 'idle';
+      comp.sweepDodgeThreatDir = null;
       comp.meleePhase = 'seek';
+      comp.recoverTime = 0;
       return null;
     }
     if (clear && (boss.state === 'sweepWindup' || boss.state === 'sweepStrike')) {
+      comp.meleePhase = 'seek';
+      comp.recoverTime = 0;
       return holdStep(comp);
     }
     if (!clear) {
