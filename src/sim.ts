@@ -24,6 +24,7 @@ import {
   applySpreadSweepDodgeSlide,
   spreadSweepDodgeStep,
 } from './companionSpreadSweepDodge.ts';
+import { stepBossChaseMovement } from './bossChase.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
 import {
@@ -76,7 +77,7 @@ import {
   swingHitReaction,
   swingPushPower,
   feetOverlapObstacle,
-  nudgeFeetOutOfObstacles,
+  nudgeFeetOutOfObstaclesGradual,
   pushFeetFromFacingClipped,
   trySlideMove,
   WALK_SPEED,
@@ -463,6 +464,11 @@ export function createInitialState(): SimState {
     quickSweepHitIds: new Set(),
     quickSweepStrikeResolved: false,
     quickSweepThreatenedSpreadIds: new Set(),
+    chasePath: [],
+    chasePathIndex: 0,
+    chasePathGoalX: 0,
+    chasePathGoalY: 0,
+    chasePathRecalcAt: 0,
   };
 
   const imps: Imp[] = IMP_IDS.map((id, i) => {
@@ -517,6 +523,9 @@ export function createInitialState(): SimState {
       alternateTargetUntil: 0,
       postChopSlowTimeLeft: 0,
       approachNoGainSince: 0,
+      navPath: [],
+      navPathIndex: 0,
+      navPathUntil: 0,
     };
     initImpAiFields(imp, i);
     return imp;
@@ -1282,24 +1291,17 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       clampBossFeetForVisual(boss);
     } else if (boss.state === 'chase') {
       tryStartBossQuickSweep(state);
-      const toHero = norm({ x: hero.x - boss.x, y: hero.y + 16 - boss.y });
-      const bodies = actorsBlockingMover(state, boss.id);
-      const moved = trySlideMove(
-        boss.x,
-        boss.y,
-        toHero.x * 1.1,
-        toHero.y * 1.1,
-        boss.bodyR,
-        state.obstacles,
-        bodies,
-        moveBounds,
-        boss.id,
+      const bossChaseActors = actorsBlockingMover(state, boss.id).filter((b) =>
+        state.companions.some((c) => c.alive && !c.ko && c.id === b.id),
       );
-      boss.x = moved.x;
-      boss.y = moved.y;
-      if (feetOverlapObstacle(boss.x, boss.y, boss.bodyR, state.obstacles)) {
-        nudgeFeetOutOfObstacles(boss, state.obstacles, moveBounds);
-      }
+      stepBossChaseMovement(
+        boss,
+        hero,
+        state.obstacles,
+        moveBounds,
+        state.elapsed,
+        bossChaseActors,
+      );
       clampBossFeetForVisual(boss);
     } else if (boss.state === 'windup') {
       boss.windupTimer -= dt;
@@ -1321,6 +1323,9 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         boss.state = boss.interrupted ? 'stagger' : 'chase';
         if (!boss.interrupted) scheduleNextWindup(state);
       }
+    }
+    if (feetOverlapObstacle(boss.x, boss.y, boss.bodyR, state.obstacles)) {
+      nudgeFeetOutOfObstaclesGradual(boss, state.obstacles, moveBounds);
     }
     if (boss.hp <= 0) {
       boss.hp = 0;

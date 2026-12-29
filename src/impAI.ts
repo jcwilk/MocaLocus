@@ -5,8 +5,14 @@ import {
   tickPostChopSlow,
 } from './heroPostChopSlow.ts';
 import {
+  impWalkSpec,
+  pathLookahead,
+  planArenaPath,
+} from './arenaPath.ts';
+import {
   bodiesOverlap,
   facingFromAxes,
+  nudgeFeetOutOfObstaclesGradual,
   trySlideMove,
   WALK_SPEED,
   type ActorBody,
@@ -27,7 +33,6 @@ export const IMP_RECHARGE_FLEE_DIST = 65;
 export const APPROACH_UNSTICK_DIST = 20;
 /** Switch approach target if still outside lunge band after this many seconds. */
 export const IMP_APPROACH_TARGET_SWITCH_SEC = 2;
-const WAYPOINT_PAD = 4;
 export const IMP_LUNGE_DIR_LOCK_SEC = 0.1;
 /** Total time an imp may stay in retreat before recharge (never extended). */
 export const IMP_RETREAT_BUDGET_SEC = 2.5;
@@ -63,51 +68,9 @@ function circleRectOverlap(cx: number, cy: number, r: number, rect: Rect): boole
   return dx * dx + dy * dy < r * r;
 }
 
-/** Push imp feet out of scenery so slide-move can make progress. */
+/** Gradual imp exit from scenery (matches boss obstacle escape). */
 export function nudgeImpOutOfObstacles(imp: Imp, obstacles: Rect[], bounds: MoveBounds): void {
-  for (let iter = 0; iter < 4; iter++) {
-    let moved = false;
-    for (const o of obstacles) {
-      if (!circleRectOverlap(imp.x, imp.y, imp.bodyR, o)) continue;
-      const nx = Math.max(o.x, Math.min(imp.x, o.x + o.w));
-      const ny = Math.max(o.y, Math.min(imp.y, o.y + o.h));
-      let dx = imp.x - nx;
-      let dy = imp.y - ny;
-      let d = Math.hypot(dx, dy);
-      if (d < 1e-4) {
-        const left = imp.x - (o.x - imp.bodyR);
-        const right = o.x + o.w + imp.bodyR - imp.x;
-        const top = imp.y - (o.y - imp.bodyR);
-        const bottom = o.y + o.h + imp.bodyR - imp.y;
-        const minEdge = Math.min(left, right, top, bottom);
-        if (minEdge === left) {
-          imp.x = o.x - imp.bodyR - 0.5;
-          moved = true;
-          continue;
-        }
-        if (minEdge === right) {
-          imp.x = o.x + o.w + imp.bodyR + 0.5;
-          moved = true;
-          continue;
-        }
-        if (minEdge === top) {
-          imp.y = o.y - imp.bodyR - 0.5;
-          moved = true;
-          continue;
-        }
-        imp.y = o.y + o.h + imp.bodyR + 0.5;
-        moved = true;
-        continue;
-      }
-      const pen = imp.bodyR - d + 0.6;
-      imp.x += (dx / d) * pen;
-      imp.y += (dy / d) * pen;
-      moved = true;
-    }
-    imp.x = Math.min(bounds.maxX - imp.bodyR, Math.max(bounds.minX + imp.bodyR, imp.x));
-    imp.y = Math.min(bounds.maxY - imp.bodyR, Math.max(bounds.minY + imp.bodyR, imp.y));
-    if (!moved) break;
-  }
+  nudgeFeetOutOfObstaclesGradual(imp, obstacles, bounds, 7);
 }
 
 function norm(dx: number, dy: number): { x: number; y: number } {
@@ -686,130 +649,6 @@ function obstacleBlockingPath(
   return null;
 }
 
-/** Prefer the obstacle the imp is pressed against, then any blocking segment. */
-function primaryRouteObstacle(
-  imp: Imp,
-  gx: number,
-  gy: number,
-  obstacles: Rect[],
-): Rect | null {
-  let nearest: Rect | null = null;
-  let nearestD = imp.bodyR + 14;
-  for (const o of obstacles) {
-    if (circleRectOverlap(imp.x, imp.y, imp.bodyR, o)) return o;
-    const nx = Math.max(o.x, Math.min(imp.x, o.x + o.w));
-    const ny = Math.max(o.y, Math.min(imp.y, o.y + o.h));
-    const d = Math.hypot(imp.x - nx, imp.y - ny);
-    if (d < nearestD) {
-      nearestD = d;
-      nearest = o;
-    }
-  }
-  return nearest ?? obstacleBlockingPath(imp, gx, gy, obstacles);
-}
-
-function obstacleCornerWaypoints(rect: Rect, pad: number): { x: number; y: number }[] {
-  return [
-    { x: rect.x - pad, y: rect.y - pad },
-    { x: rect.x + rect.w + pad, y: rect.y - pad },
-    { x: rect.x - pad, y: rect.y + rect.h + pad },
-    { x: rect.x + rect.w + pad, y: rect.y + rect.h + pad },
-  ];
-}
-
-/** When flush against an obstacle face, slide along its edge before cutting toward the corner. */
-function detourLegGoal(
-  imp: Imp,
-  block: Rect,
-  finalGoal: { x: number; y: number },
-  target: ImpTarget,
-): { x: number; y: number } {
-  const toT = norm(target.x - imp.x, target.y - imp.y);
-  const pad = imp.bodyR + WAYPOINT_PAD;
-  const southY = block.y + block.h + pad;
-  const northY = block.y - pad;
-  const eastX = block.x + block.w + pad;
-  const westX = block.x - pad;
-  const goalWest = finalGoal.x < block.x + block.w * 0.5;
-  const goalEast = !goalWest;
-  const onEastFace = imp.x >= block.x + block.w - imp.bodyR - 1;
-  const onWestFace = imp.x <= block.x + imp.bodyR + 1;
-  if (onEastFace && goalWest) {
-    if (imp.y < southY - 2) return { x: imp.x, y: southY };
-    return { x: westX, y: Math.max(imp.y, southY - 2) };
-  }
-  if (onWestFace && goalEast) {
-    if (imp.y < southY - 2) return { x: imp.x, y: southY };
-    return { x: eastX, y: Math.max(imp.y, southY - 2) };
-  }
-  const spanX =
-    imp.x + imp.bodyR > block.x + 2 && imp.x - imp.bodyR < block.x + block.w - 2;
-  const southOfBlock = imp.y > block.y + block.h + imp.bodyR - 2;
-  const westClearOfBlock = imp.x + imp.bodyR < block.x + 4;
-  if (spanX && southOfBlock && goalWest) {
-    if (imp.x > westX + 4) return { x: westX, y: imp.y };
-    if (Math.abs(imp.y - target.y) > 6) return { x: imp.x, y: target.y };
-    return {
-      x: target.x - toT.x * IMP_LUNGE_RANGE.stand,
-      y: target.y - toT.y * IMP_LUNGE_RANGE.stand,
-    };
-  }
-  if (westClearOfBlock && southOfBlock && goalWest) {
-    if (Math.abs(imp.y - target.y) > 8) return { x: imp.x, y: target.y };
-    return {
-      x: target.x - toT.x * IMP_LUNGE_RANGE.stand,
-      y: target.y - toT.y * IMP_LUNGE_RANGE.stand,
-    };
-  }
-  if (imp.y <= block.y + imp.bodyR + 1 && imp.x > block.x && imp.x < block.x + block.w) {
-    if (goalWest && imp.x > westX + 2) return { x: westX, y: imp.y };
-    if (goalEast && imp.x < eastX - 2) return { x: eastX, y: imp.y };
-  }
-  if (imp.y >= block.y + block.h - imp.bodyR - 1 && imp.x > block.x && imp.x < block.x + block.w) {
-    if (goalWest) return { x: westX, y: northY };
-    if (goalEast) return { x: eastX, y: northY };
-  }
-  if (finalGoal.y < imp.y - 4) return { x: imp.x, y: northY };
-  if (finalGoal.y > imp.y + 4) return { x: imp.x, y: southY };
-  return { x: goalWest ? westX : eastX, y: imp.y };
-}
-
-function pickObstacleWaypoint(
-  imp: Imp,
-  finalGoal: { x: number; y: number },
-  block: Rect,
-  obstacles: Rect[],
-): { x: number; y: number } {
-  const pad = imp.bodyR + WAYPOINT_PAD;
-  const goalWest = finalGoal.x < block.x + block.w * 0.5;
-  const goalNorth = finalGoal.y < block.y + block.h * 0.5;
-  let best = { x: finalGoal.x, y: finalGoal.y };
-  let bestScore = Infinity;
-  for (const c of obstacleCornerWaypoints(block, pad)) {
-    let inside = false;
-    for (const o of obstacles) {
-      if (o === block) continue;
-      if (circleRectOverlap(c.x, c.y, imp.bodyR, o)) {
-        inside = true;
-        break;
-      }
-    }
-    if (inside) continue;
-    let sideBonus = 0;
-    if (goalWest && c.x > block.x + block.w) sideBonus += 80;
-    if (!goalWest && c.x < block.x) sideBonus += 80;
-    if (goalNorth && c.y > block.y + block.h) sideBonus += 40;
-    if (!goalNorth && c.y < block.y) sideBonus += 40;
-    const score =
-      dist(imp.x, imp.y, c.x, c.y) + dist(c.x, c.y, finalGoal.x, finalGoal.y) * 0.85 + sideBonus;
-    if (score < bestScore) {
-      bestScore = score;
-      best = c;
-    }
-  }
-  return best;
-}
-
 function pickApproachGoal(
   imp: Imp,
   target: ImpTarget,
@@ -1208,40 +1047,35 @@ export function stepImpAi(
         break;
       }
       const finalGoal = pickApproachGoal(imp, target, toTarget, impIndex, deps.obstacles);
-      const blockToTarget = obstacleBlockingPath(imp, target.x, target.y, deps.obstacles);
       const blockToGoal = obstacleBlockingPath(imp, finalGoal.x, finalGoal.y, deps.obstacles);
-      if (!imp.approachWaypointActive && (blockToTarget || blockToGoal)) {
-        const block =
-          primaryRouteObstacle(imp, finalGoal.x, finalGoal.y, deps.obstacles) ??
-          blockToGoal ??
-          blockToTarget;
-        if (!block) break;
-        const wp = pickObstacleWaypoint(imp, finalGoal, block, deps.obstacles);
-        imp.approachWaypointX = wp.x;
-        imp.approachWaypointY = wp.y;
-        imp.approachWaypointActive = true;
-        imp.approachStuckFrames = 0;
-        imp.approachStuckBestDist = dist(imp.x, imp.y, finalGoal.x, finalGoal.y);
-      }
-      if (
-        imp.approachWaypointActive &&
-        !obstacleBlockingPath(imp, finalGoal.x, finalGoal.y, deps.obstacles) &&
-        !obstacleBlockingPath(imp, target.x, target.y, deps.obstacles)
-      ) {
-        imp.approachWaypointActive = false;
-      }
       let moveGoal = finalGoal;
-      if (imp.approachWaypointActive) {
-        const routeBlock = primaryRouteObstacle(imp, finalGoal.x, finalGoal.y, deps.obstacles);
-        if (routeBlock) {
-          moveGoal = detourLegGoal(imp, routeBlock, finalGoal, target);
-        } else {
-          moveGoal = { x: imp.approachWaypointX, y: imp.approachWaypointY };
+      if (blockToGoal) {
+        if (state.elapsed >= imp.navPathUntil || imp.navPath.length === 0) {
+          imp.navPath = planArenaPath(
+            imp.x,
+            imp.y,
+            finalGoal.x,
+            finalGoal.y,
+            deps.obstacles,
+            impWalkSpec(imp.bodyR, deps.bounds),
+          );
+          imp.navPathIndex = 0;
+          imp.navPathUntil = state.elapsed + 0.38;
         }
-        if (dist(imp.x, imp.y, moveGoal.x, moveGoal.y) < 10 && !routeBlock) {
-          imp.approachWaypointActive = false;
-          moveGoal = finalGoal;
-        }
+        const la = pathLookahead(
+          imp.x,
+          imp.y,
+          imp.navPath,
+          imp.navPathIndex,
+          imp.bodyR,
+          deps.obstacles,
+        );
+        imp.navPathIndex = la;
+        moveGoal = imp.navPath[la] ?? finalGoal;
+        imp.approachWaypointActive = false;
+      } else {
+        imp.navPath = [];
+        imp.navPathIndex = 0;
       }
       const goalDistBefore = dist(imp.x, imp.y, finalGoal.x, finalGoal.y);
       if (imp.approachStuckBestDist <= 0) imp.approachStuckBestDist = goalDistBefore;
@@ -1308,18 +1142,11 @@ export function stepImpAi(
         imp.approachStuckBestDist = goalDist;
       } else if (goalDist >= imp.approachStuckBestDist - 0.4 && imp.postChopSlowTimeLeft <= 0) {
         imp.approachStuckFrames += 1;
-        if (imp.approachStuckFrames >= 4 && !imp.approachWaypointActive) {
-          const block =
-            obstacleBlockingPath(imp, finalGoal.x, finalGoal.y, deps.obstacles) ??
-            obstacleBlockingPath(imp, target.x, target.y, deps.obstacles);
-          if (block) {
-            const wp = pickObstacleWaypoint(imp, finalGoal, block, deps.obstacles);
-            imp.approachWaypointX = wp.x;
-            imp.approachWaypointY = wp.y;
-            imp.approachWaypointActive = true;
-            imp.approachStuckFrames = 0;
-            imp.approachStuckBestDist = goalDist;
-          }
+        if (imp.approachStuckFrames >= 4) {
+          imp.navPathUntil = 0;
+          imp.navPath = [];
+          imp.approachStuckFrames = 0;
+          imp.approachStuckBestDist = goalDist;
         }
       } else {
         imp.approachStuckBestDist = Math.min(imp.approachStuckBestDist, goalDist);
@@ -1364,4 +1191,7 @@ export function initImpAiFields(imp: Imp, index: number): void {
   imp.retreatStartDistFromTarget = 0;
   imp.lungeDirLocked = false;
   imp.postChopSlowTimeLeft = 0;
+  imp.navPath = [];
+  imp.navPathIndex = 0;
+  imp.navPathUntil = 0;
 }

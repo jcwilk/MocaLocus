@@ -6,9 +6,9 @@ import {
 } from '../src/heroPostChopSlow.ts';
 import { VERSION } from '../src/types.ts';
 
-describe('v0.2.19 regression', () => {
-  it('version label matches obstacle push fix release', () => {
-    expect(VERSION).toBe('v0.2.19');
+describe('v0.2.20 regression', () => {
+  it('version label matches boss pathing release', () => {
+    expect(VERSION).toBe('v0.2.20');
   });
 
   it('post-chop slow never drops below configured floor', () => {
