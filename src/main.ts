@@ -16,6 +16,7 @@ import {
   type ArenaCamera,
 } from './viewport.ts';
 import * as audio from './audio.ts';
+import { applyArtifactScene } from './demoSnapshot.ts';
 import type { CompanionStance, QueuedActionKind, SimState } from './types.ts';
 
 const FIXED_DT = 1 / 60;
@@ -51,6 +52,17 @@ function main(): void {
   let state: SimState = createInitialState();
   let arenaCamera: ArenaCamera = arenaCameraFromHero(state.hero);
   inputMgr.setGameStateAccessors(() => state.paused, () => state.phase);
+  inputMgr.setCompanionAccessor(() => state.companions);
+  let freezeSimulation = false;
+  const params = new URLSearchParams(window.location.search);
+  if (params.has('hitboxes')) {
+    state.debugHitboxes = true;
+  }
+  const snapshot = params.get('snapshot');
+  if (snapshot) {
+    applyArtifactScene(state, snapshot);
+    freezeSimulation = true;
+  }
   inputMgr.setArenaCamera(arenaCamera);
   let accum = 0;
   let last = performance.now();
@@ -86,6 +98,10 @@ function main(): void {
   function step(dt: number): void {
     accum += dt;
     inputMgr.setHeroPosition(state.hero.x, state.hero.y);
+    if (freezeSimulation) {
+      layout = computeHudLayout(window.innerWidth, window.innerHeight, state.paused);
+      return;
+    }
     while (accum >= FIXED_DT) {
       const frame = inputMgr.consumeFrame();
       layout = frame.layout;

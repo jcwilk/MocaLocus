@@ -1,13 +1,15 @@
 import {
-  ARENA,
   MAGMA_SLAM_RADIUS,
-  type Boss,
   type Companion,
   type CompanionStance,
   type SimState,
   type Vec2,
 } from './types.ts';
-import { damageWithArmorBreak } from './combat.ts';
+import { bodyHurtboxRect, damageWithArmorBreak } from './combat.ts';
+import { applyEntityDamage } from './entityDamage.ts';
+import { applyBossHitFeel, applyImpHitFeel } from './hitFeel.ts';
+import { bossDrawnBodyRects, rectsOverlap as geomRectsOverlap } from './poseGeometry.ts';
+import { BODY_HURTBOXES, type Boss } from './types.ts';
 
 export const COMPANION_STRIKE = {
   windupEnd: 4,
@@ -17,8 +19,12 @@ export const COMPANION_STRIKE = {
 
 export const COMPANION_MELEE_RANGE = 48;
 export const COMPANION_HOLD_HERO_MELEE = 40;
-export const SPREAD_MIN_HERO_DIST = 56;
-export const SPREAD_MIN_PEER_DIST = 36;
+export const SPREAD_MIN_HERO_DIST = 72;
+export const SPREAD_MIN_PEER_DIST = 48;
+
+export function companionBodyAnchorY(feetY: number): number {
+  return feetY - 14;
+}
 
 export function isCompanionActionBusy(c: Companion): boolean {
   return c.swingActive || c.hitReactionTimer > 0;
@@ -95,6 +101,16 @@ export function pickCompanionTarget(
     return pool[0]!.id;
   }
 
+  const bossEnemy = enemies.find((e) => e.id === state.boss.id);
+  if (
+    bossEnemy &&
+    comp.role === 'back' &&
+    !state.hero.swingActive &&
+    stance === 'aggressive'
+  ) {
+    return bossEnemy.id;
+  }
+
   const broken = enemies.filter((e) => e.armorBreakTimer > 0);
   const pool = broken.length > 0 ? broken : enemies;
   pool.sort((a, b) => dist(comp, a) - dist(comp, b));
@@ -125,96 +141,104 @@ export function enemyById(state: SimState, id: string | null): EnemyRef | null {
   return null;
 }
 
-export interface CompanionMoveIntent {
-  dx: number;
-  dy: number;
-}
-
-export function companionMoveIntent(
-  state: SimState,
-  comp: Companion,
-  stance: CompanionStance,
-  target: EnemyRef | null,
-): CompanionMoveIntent {
-  const hero = state.hero;
-  const speed = 1.85;
-  let wantX = comp.x;
-  let wantY = comp.y;
-
-  if (stance === 'aggressive' && target) {
-    wantX = target.x;
-    wantY = target.y;
-  } else if (stance === 'hold') {
-    const angle = comp.role === 'flank' ? -0.9 : comp.role === 'back' ? 0.5 : 0;
-    wantX = hero.x + Math.cos(angle) * 28;
-    wantY = hero.y + 36 + Math.sin(angle) * 12;
-  } else if (stance === 'spread') {
-    wantX = hero.x + (comp.role === 'flank' ? -72 : comp.role === 'back' ? 12 : 56);
-    wantY = hero.y + (comp.role === 'back' ? 78 : 18);
-    for (const other of state.companions) {
-      if (other.id === comp.id || other.ko) continue;
-      const d = dist(comp, other);
-      if (d < SPREAD_MIN_PEER_DIST && d > 0.1) {
-        wantX += ((comp.x - other.x) / d) * 24;
-        wantY += ((comp.y - other.y) / d) * 24;
+export function bossDrawnBodyRadius(boss: Boss): number {
+  let radius = 0;
+  for (const r of bossDrawnBodyRects(boss)) {
+    for (const px of [r.x, r.x + r.w]) {
+      for (const py of [r.y, r.y + r.h]) {
+        radius = Math.max(radius, Math.hypot(px - boss.x, py - boss.y));
       }
     }
-    const hd = dist(comp, hero);
-    if (hd < SPREAD_MIN_HERO_DIST && hd > 0.1) {
-      wantX += ((comp.x - hero.x) / hd) * 20;
-      wantY += ((comp.y - hero.y) / hd) * 20;
+  }
+  return radius + 4;
+}
+
+export function companionOverlapsBossBody(comp: Companion, boss: Boss): boolean {
+  if (!boss.alive) return false;
+  const pad = comp.bodyR + 1;
+  const feet = { x: comp.x, y: comp.y, w: pad * 2, h: pad * 2 };
+  feet.x -= pad;
+  feet.y -= pad;
+  return bossDrawnBodyRects(boss).some((r) => geomRectsOverlap(feet, r));
+}
+
+/** Push companion feet out of the boss drawn body. */
+export function pushCompanionOutOfBossBody(state: SimState, comp: Companion): void {
+  const boss = state.boss;
+  if (!boss.alive || comp.ko) return;
+  for (let pass = 0; pass < 6; pass++) {
+    if (!companionOverlapsBossBody(comp, boss)) return;
+    const rects = bossDrawnBodyRects(boss);
+    let bestPushX = 0;
+    let bestPushY = 0;
+    let bestDepth = 0;
+    for (const r of rects) {
+      const cx = Math.max(r.x, Math.min(comp.x, r.x + r.w));
+      const cy = Math.max(r.y, Math.min(comp.y, r.y + r.h));
+      const dx = comp.x - cx;
+      const dy = comp.y - cy;
+      const d = Math.hypot(dx, dy) || 0.001;
+      const need = comp.bodyR + 3;
+      if (d < need) {
+        const depth = need - d;
+        if (depth > bestDepth) {
+          bestDepth = depth;
+          bestPushX = (dx / d) * depth;
+          bestPushY = (dy / d) * depth;
+        }
+      }
     }
-  }
-
-  if (stance !== 'aggressive' && isInBossDanger(state.boss, comp.x, comp.y)) {
-    const cx = state.boss.x;
-    const cy = state.boss.y + 28;
-    const d = dist(comp, { x: cx, y: cy }) || 1;
-    wantX = comp.x + ((comp.x - cx) / d) * 64;
-    wantY = comp.y + ((comp.y - cy) / d) * 64;
-    wantX = Math.min(ARENA.w - ARENA.pad, Math.max(ARENA.pad, wantX));
-    wantY = Math.min(ARENA.groundY, Math.max(ARENA.pad + 60, wantY));
-  }
-
-  if (stance === 'spread' && target && !isInBossDanger(state.boss, comp.x, comp.y)) {
-    const td = dist(comp, target);
-    if (td > COMPANION_MELEE_RANGE + 8) {
-      wantX = target.x;
-      wantY = target.y;
+    if (bestDepth < 0.01) {
+      comp.x += comp.x < boss.x ? -8 : 8;
+      continue;
     }
+    comp.x += bestPushX;
+    comp.y += bestPushY;
   }
-
-  const dx = Math.sign(wantX - comp.x) * Math.min(speed, Math.abs(wantX - comp.x));
-  const dy = Math.sign(wantY - comp.y) * Math.min(speed, Math.abs(wantY - comp.y));
-  return { dx, dy };
 }
 
 export function tryApplyQueuedStance(comp: Companion): void {
   if (comp.queuedStance === null || isCompanionActionBusy(comp)) return;
   comp.stance = comp.queuedStance;
   comp.queuedStance = null;
+  comp.meleePhase = 'seek';
+  comp.stuckTime = 0;
+  comp.reachWaitTime = 0;
 }
 
 export function requestCompanionStance(comp: Companion, stance: CompanionStance): void {
   if (comp.ko) return;
+  if (stance === 'hold') {
+    comp.holdAnchorX = comp.x;
+    comp.holdAnchorY = comp.y;
+  }
   if (isCompanionActionBusy(comp)) {
     comp.queuedStance = stance;
     return;
   }
   comp.stance = stance;
   comp.queuedStance = null;
+  comp.meleePhase = 'seek';
+  comp.stuckTime = 0;
+  comp.reachWaitTime = 0;
 }
 
-export function companionCanStrike(
-  state: SimState,
-  comp: Companion,
-  stance: CompanionStance,
-  target: EnemyRef | null,
-): boolean {
-  if (!target || comp.attackCooldown > 0) return false;
-  if (stance === 'hold' && dist(target, state.hero) > COMPANION_HOLD_HERO_MELEE) return false;
-  if (stance !== 'aggressive' && isInBossDanger(state.boss, comp.x, comp.y)) return false;
-  return dist(comp, target) < COMPANION_MELEE_RANGE;
+export function companionIdAtWorldPoint(
+  companions: Companion[],
+  wx: number,
+  wy: number,
+): string | null {
+  let best: { id: string; d: number } | null = null;
+  for (const c of companions) {
+    if (c.ko || !c.alive) continue;
+    const box = bodyHurtboxRect(c.x, c.y, BODY_HURTBOXES.companion);
+    if (wx < box.x || wx > box.x + box.w || wy < box.y || wy > box.y + box.h) continue;
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2;
+    const d = Math.hypot(wx - cx, wy - cy);
+    if (!best || d < best.d) best = { id: c.id, d };
+  }
+  return best?.id ?? null;
 }
 
 export function applyCompanionStrikeDamage(
@@ -225,8 +249,8 @@ export function applyCompanionStrikeDamage(
   let dmg = companionStrikeDamage(comp.role);
   if (state.boss.id === targetId && state.boss.alive) {
     dmg = damageWithArmorBreak(dmg, state.boss.armorBreakTimer);
-    state.boss.hp -= dmg;
-    state.boss.hitFlash = 0.2;
+    applyEntityDamage(state.boss, dmg, false);
+    applyBossHitFeel(state.boss, 'flinch');
     if (state.boss.hp <= 0) {
       state.boss.hp = 0;
       state.boss.alive = false;
@@ -237,8 +261,8 @@ export function applyCompanionStrikeDamage(
   const imp = state.imps.find((i) => i.id === targetId && i.alive);
   if (imp) {
     dmg = damageWithArmorBreak(dmg, imp.armorBreakTimer);
-    imp.hp -= dmg;
-    imp.hitFlash = 0.2;
+    applyEntityDamage(imp, dmg, false);
+    applyImpHitFeel(imp, 'flinch');
     if (imp.hp <= 0) {
       imp.hp = 0;
       imp.alive = false;
@@ -248,8 +272,9 @@ export function applyCompanionStrikeDamage(
   return 0;
 }
 
-/** Companion damage tuning for boss showcase (~50–60s). */
 export const COMPANION_DAMAGE = {
   magmaSlam: 22,
   impLunge: 5,
 } as const;
+
+export type { EnemyRef };

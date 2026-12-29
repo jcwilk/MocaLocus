@@ -1,13 +1,29 @@
 import { worldToScreen, type ArenaViewport } from './viewport.ts';
 import {
+  BODY_HURTBOXES,
   BOSS_ENCOUNTER,
   COMBAT,
+  type BodyHurtbox,
   type DamageNumber,
   type Facing4,
   type HitReactionKind,
   type Rect,
   type Vec2,
 } from './types.ts';
+import {
+  HERO_CHOP,
+  POSE_STEP_FRAMES,
+  heroChopHitFrame,
+  rechargeDurationFrames as somRechargeDurationFrames,
+  type MinimalLimbPose,
+} from './animation.ts';
+import {
+  bladeHitsDrawnBody,
+  heroWeaponChainWorld,
+  HUMANOID_DRAW,
+  isChopSwingFrameActive,
+  segmentAabb,
+} from './poseGeometry.ts';
 
 export const WALK_SPEED = 2;
 export const FIXED_HZ = 60;
@@ -21,12 +37,15 @@ export const HERO_TAP_MIN_SCREEN_RADIUS = 44;
 /** Stop walk-to-spot once the hero center is within this distance of the target. */
 export const WALK_SPOT_ARRIVAL_RADIUS = 6;
 
-/** Secret-of-Mana-style deed strike phases (frames at 60 Hz). */
+/** SoM close chop action 0: 3×5 frames (see `animation.ts`). */
 export const DEED_STRIKES = {
-  windupEnd: 6,
-  activeEnd: 12,
-  total: 22,
+  windupEnd: POSE_STEP_FRAMES,
+  activeEnd: HERO_CHOP.totalFrames,
+  total: HERO_CHOP.totalFrames,
 } as const;
+
+/** Peak chop overlap frame (start of strike step 2). */
+export const CHOP_STRIKE_FRAME = POSE_STEP_FRAMES * 2;
 
 export const DAMAGE_NUMBER_BOUNCE_FRAMES = 62;
 export const DAMAGE_NUMBER_REST_FRAMES = 36;
@@ -52,9 +71,138 @@ export function facingFromAxes(
   vy: number,
   prev: Facing4,
 ): Facing4 {
-  if (vx !== 0) return vx < 0 ? 'left' : 'right';
-  if (vy !== 0) return vy < 0 ? 'up' : 'down';
-  return prev;
+  if (vx === 0 && vy === 0) return prev;
+  if (vx === 0) return vy < 0 ? 'up' : 'down';
+  if (vy === 0) return vx < 0 ? 'left' : 'right';
+  const horiz: Facing4 = vx < 0 ? 'left' : 'right';
+  const vert: Facing4 = vy < 0 ? 'up' : 'down';
+  if (prev === horiz || prev === vert) return prev;
+  return Math.abs(vx) >= Math.abs(vy) ? horiz : vert;
+}
+
+export function bodyHurtboxRect(
+  feetX: number,
+  feetY: number,
+  box: BodyHurtbox,
+): Rect {
+  return {
+    x: feetX + box.ox - box.w / 2,
+    y: feetY + box.oy - box.h / 2,
+    w: box.w,
+    h: box.h,
+  };
+}
+
+export function rectsOverlap(a: Rect, b: Rect): boolean {
+  return (
+    a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+  );
+}
+
+export function heroWeaponRect(
+  feetX: number,
+  feetY: number,
+  facing: Facing4,
+  reach = 36,
+  thickness = 24,
+): Rect {
+  return hitboxForFacing(feetX, feetY - 4, facing, reach, thickness);
+}
+
+/** Blade AABB shared with renderer (`poseGeometry`). */
+export function heroBladeRectForPose(
+  feetX: number,
+  feetY: number,
+  facing: Facing4,
+  pose: MinimalLimbPose,
+): Rect {
+  const chain = heroWeaponChainWorld(feetX, feetY, pose, facing);
+  return segmentAabb(
+    chain.hand.x,
+    chain.hand.y,
+    chain.tip.x,
+    chain.tip.y,
+    HUMANOID_DRAW.bladeThick,
+  );
+}
+
+export function heroWeaponRectForPose(
+  feetX: number,
+  feetY: number,
+  facing: Facing4,
+  pose: MinimalLimbPose,
+): Rect {
+  return heroBladeRectForPose(feetX, feetY, facing, pose);
+}
+
+export function heroHurtboxForPose(
+  feetX: number,
+  feetY: number,
+  pose: MinimalLimbPose,
+  box: BodyHurtbox = BODY_HURTBOXES.hero,
+): Rect {
+  return bodyHurtboxRect(feetX + pose.torsoLeanX, feetY, box);
+}
+
+export function heroChopHitsEntity(
+  feetX: number,
+  feetY: number,
+  facing: Facing4,
+  swingFrame: number,
+  targetX: number,
+  targetY: number,
+  hurtbox: BodyHurtbox,
+): boolean {
+  if (!isChopSwingFrameActive(swingFrame)) return false;
+  const kind = hurtbox === BODY_HURTBOXES.boss ? 'boss' : 'imp';
+  return bladeHitsDrawnBody(
+    feetX,
+    feetY,
+    facing,
+    swingFrame,
+    targetX,
+    targetY,
+    kind,
+  );
+}
+
+export function entityHurtbox(
+  kind: keyof typeof BODY_HURTBOXES,
+  feetX: number,
+  feetY: number,
+): Rect {
+  return bodyHurtboxRect(feetX, feetY, BODY_HURTBOXES[kind]);
+}
+
+export function weaponOverlapsHurtbox(
+  weapon: Rect,
+  feetX: number,
+  feetY: number,
+  hurtbox: BodyHurtbox,
+): boolean {
+  return rectsOverlap(weapon, bodyHurtboxRect(feetX, feetY, hurtbox));
+}
+
+export function companionWeaponRect(
+  feetX: number,
+  feetY: number,
+  facing: Facing4,
+): Rect {
+  return hitboxForFacing(feetX, feetY - 2, facing, 28, 18);
+}
+
+export function bodiesOverlap(
+  feetAX: number,
+  feetAY: number,
+  boxA: BodyHurtbox,
+  feetBX: number,
+  feetBY: number,
+  boxB: BodyHurtbox,
+): boolean {
+  return rectsOverlap(
+    bodyHurtboxRect(feetAX, feetAY, boxA),
+    bodyHurtboxRect(feetBX, feetBY, boxB),
+  );
 }
 
 function circleRectOverlap(cx: number, cy: number, r: number, rect: Rect): boolean {
@@ -127,8 +275,10 @@ export function trySlideMove(
 }
 
 export function rechargeDurationFrames(agility: number): number {
-  return COMBAT.heroRechargeFrames + Math.floor((100 - agility) / 5);
+  return somRechargeDurationFrames(agility);
 }
+
+export { heroChopHitFrame, POSE_STEP_FRAMES };
 
 export function isFullRechargeSwing(recharge: number, rechargeMax: number): boolean {
   return recharge >= rechargeMax;
@@ -140,7 +290,7 @@ export function swingDamage(
   rechargeMax: number,
 ): number {
   if (isFullRechargeSwing(recharge, rechargeMax)) return strength;
-  return strength * COMBAT.unchargedJabDamageRatio;
+  return Math.max(1, Math.round(strength * COMBAT.unchargedJabDamageRatio));
 }
 
 export function swingHitChance(recharge: number, rechargeMax: number): number {
@@ -175,15 +325,15 @@ export function damageWithArmorBreak(baseDamage: number, armorBreakTimer: number
 }
 
 export function isChopActiveFrame(swingFrame: number): boolean {
-  return swingFrame >= DEED_STRIKES.windupEnd && swingFrame < DEED_STRIKES.activeEnd;
+  return heroChopHitFrame(swingFrame);
 }
 
-export function chopMoveSpeedMultiplier(swingFrame: number): number {
-  return isChopActiveFrame(swingFrame) ? COMBAT.chopMoveSpeedRatio : 0;
+export function chopMoveSpeedMultiplier(_swingFrame: number): number {
+  return 0;
 }
 
-export function heroSwingMoveInputLocked(swingFrame: number, swingActive: boolean): boolean {
-  return swingActive && swingFrame < DEED_STRIKES.windupEnd;
+export function heroSwingMoveInputLocked(_swingFrame: number, swingActive: boolean): boolean {
+  return swingActive;
 }
 
 export function bossInterruptWindowOpen(ringProgress: number): boolean {

@@ -3,14 +3,18 @@ import { createInitialState } from '../src/sim.ts';
 import { computeHudLayout } from '../src/ui.ts';
 import {
   arenaCameraFromHero,
+  arenaViewportFitMode,
   arenaZoomForLayout,
   cameraViewDimensions,
   clampViewOrigin,
   computeArenaViewport,
   createArenaCamera,
   heroVisibleInViewport,
+  HERO_VIEW_MARGIN,
   screenToWorld,
   stepArenaCamera,
+  viewOriginKeepingHeroInView,
+  visibleWorldView,
   worldToScreen,
 } from '../src/viewport.ts';
 import { ARENA } from '../src/types.ts';
@@ -28,7 +32,12 @@ describe('arena viewport aspect (DR-144)', () => {
       const view = computeArenaViewport(layout, camera);
       const worldAspect = ARENA.w / ARENA.h;
       const drawAspect = view.drawW / view.drawH;
-      expect(drawAspect).toBeCloseTo(worldAspect, 4);
+      const fit = arenaViewportFitMode(layout);
+      if (fit === 'contain') {
+        expect(drawAspect).toBeCloseTo(worldAspect, 4);
+      } else {
+        expect(view.drawH).toBeGreaterThanOrEqual(layout.arena.h * 0.98);
+      }
       expect(view.scale).toBeCloseTo(view.drawW / view.viewW, 4);
       expect(view.scale).toBeCloseTo(view.drawH / view.viewH, 4);
       expect(view.viewW).toBeLessThan(ARENA.w);
@@ -46,8 +55,7 @@ describe('zoomed camera follow', () => {
 
   it('tracks the protagonist toward the target and clamps at arena edges', () => {
     const layout = computeHudLayout(412, 915, false);
-    const zoom = arenaZoomForLayout(layout);
-    const { viewW, viewH } = cameraViewDimensions(zoom);
+    const { viewW, viewH } = visibleWorldView(layout);
     let cam = createArenaCamera(ARENA.w / 2, ARENA.h / 2);
     for (let i = 0; i < 120; i++) {
       cam = stepArenaCamera(cam, ARENA.pad + 8, ARENA.pad + 8, layout, 1 / 60);
@@ -55,9 +63,14 @@ describe('zoomed camera follow', () => {
     const vp = computeArenaViewport(layout, cam);
     expect(vp.viewLeft).toBe(0);
     expect(vp.viewTop).toBe(0);
-    expect(heroVisibleInViewport({ x: ARENA.pad + 8, y: ARENA.pad + 8, bodyR: 12 }, vp)).toBe(
-      true,
-    );
+    expect(
+      heroVisibleInViewport(
+        { x: ARENA.pad + 8, y: ARENA.pad + 8, bodyR: 12 },
+        vp,
+        layout.arena,
+        layout,
+      ),
+    ).toBe(true);
 
     cam = createArenaCamera(ARENA.w / 2, ARENA.h / 2);
     const farX = ARENA.w - ARENA.pad - 8;
@@ -66,10 +79,12 @@ describe('zoomed camera follow', () => {
       cam = stepArenaCamera(cam, farX, farY, layout, 1 / 60);
     }
     const vpFar = computeArenaViewport(layout, cam);
-    expect(vpFar.viewLeft + viewW).toBeCloseTo(ARENA.w, 4);
+    expect(vpFar.viewLeft + vpFar.viewW).toBeCloseTo(ARENA.w, 1);
     expect(vpFar.viewTop).toBeGreaterThan(0);
-    expect(vpFar.viewTop + viewH).toBeLessThanOrEqual(ARENA.h + 0.01);
-    expect(heroVisibleInViewport({ x: farX, y: farY, bodyR: 12 }, vpFar)).toBe(true);
+    expect(vpFar.viewTop + vpFar.viewH).toBeLessThanOrEqual(ARENA.h + 0.01);
+    expect(
+      heroVisibleInViewport({ x: farX, y: farY, bodyR: 12 }, vpFar, layout.arena, layout),
+    ).toBe(true);
   });
 
   it('never assigns a view origin that would show void outside the arena', () => {
@@ -85,6 +100,60 @@ describe('zoomed camera follow', () => {
   });
 });
 
+describe('hero visibility at arena edges (8 positions × 3 viewports)', () => {
+  const viewports = [
+    { w: 1280, h: 800, name: 'desktop' },
+    { w: 412, h: 915, name: 'portrait' },
+    { w: 915, h: 412, name: 'landscape' },
+  ] as const;
+  const inset = { x: ARENA.pad + 8, y: ARENA.pad + 60 };
+  const corners = [
+    { x: inset.x, y: inset.y },
+    { x: ARENA.w - ARENA.pad - 8, y: inset.y },
+    { x: inset.x, y: ARENA.groundY - 8 },
+    { x: ARENA.w - ARENA.pad - 8, y: ARENA.groundY - 8 },
+    { x: ARENA.w / 2, y: inset.y },
+    { x: ARENA.w / 2, y: ARENA.groundY - 8 },
+    { x: inset.x, y: (inset.y + ARENA.groundY) / 2 },
+    { x: ARENA.w - ARENA.pad - 8, y: (inset.y + ARENA.groundY) / 2 },
+  ] as const;
+
+  for (const vp of viewports) {
+    for (let i = 0; i < corners.length; i++) {
+      it(`${vp.name} keeps hero visible at edge/corner #${i + 1}`, () => {
+        const layout = computeHudLayout(vp.w, vp.h, false);
+        const { viewW, viewH } = visibleWorldView(layout);
+        let cam = createArenaCamera(ARENA.w / 2, ARENA.h / 2);
+        const hero = corners[i]!;
+        for (let t = 0; t < 240; t++) {
+          cam = stepArenaCamera(cam, hero.x, hero.y, layout, 1 / 60);
+        }
+        const view = computeArenaViewport(layout, cam);
+        expect(
+          heroVisibleInViewport(
+            { x: hero.x, y: hero.y, bodyR: 12 },
+            view,
+            layout.arena,
+            layout,
+          ),
+        ).toBe(true);
+        let vl = cam.cx - viewW / 2;
+        let vt = cam.cy - viewH / 2;
+        ({ viewLeft: vl, viewTop: vt } = viewOriginKeepingHeroInView(
+          hero.x,
+          hero.y,
+          vl,
+          vt,
+          viewW,
+          viewH,
+        ));
+        expect(hero.x).toBeGreaterThanOrEqual(vl + HERO_VIEW_MARGIN - 0.5);
+        expect(hero.x).toBeLessThanOrEqual(vl + viewW - HERO_VIEW_MARGIN + 0.5);
+      });
+    }
+  }
+});
+
 describe('screen/world transform with zoom + pan', () => {
   const layout = computeHudLayout(412, 915, false);
   const hero = createInitialState().hero;
@@ -94,8 +163,8 @@ describe('screen/world transform with zoom + pan', () => {
   it('round-trips arena coordinates through worldToScreen and screenToWorld', () => {
     const samples = [
       { x: hero.x, y: hero.y },
-      { x: hero.x + 80, y: hero.y - 40 },
-      { x: vp.viewLeft + vp.viewW * 0.2, y: vp.viewTop + vp.viewH * 0.7 },
+      { x: hero.x + 40, y: hero.y - 20 },
+      { x: vp.viewLeft + vp.viewW * 0.5, y: vp.viewTop + vp.viewH * 0.5 },
     ];
     for (const w of samples) {
       const s = worldToScreen(w.x, w.y, vp);

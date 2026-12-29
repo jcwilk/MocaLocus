@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { PARTY_SOFT_MIN_DIST } from '../src/companionMelee.ts';
 import {
   COMPANION_STRIKE,
+  companionBodyAnchorY,
+  SPREAD_MIN_HERO_DIST,
+  SPREAD_MIN_PEER_DIST,
   applyCompanionStrikeDamage,
   bossDangerRadius,
   isCompanionActionBusy,
@@ -53,6 +57,16 @@ describe('companion stance defaults & queue', () => {
     expect(s.companions.every((c) => c.stance === 'spread' || c.queuedStance === 'spread')).toBe(
       true,
     );
+  });
+
+  it('applies stance to a single selected companion when not All', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    s.paused = true;
+    s.tacticalCompanionSelection = 'comp-flank';
+    setPartyCompanionStance(s, 'hold');
+    expect(s.companions.find((c) => c.id === 'comp-flank')!.stance).toBe('hold');
+    expect(s.companions.find((c) => c.id === 'comp-front')!.stance).toBe('aggressive');
   });
 
   it('tracks actionBusy during swing recovery', () => {
@@ -157,5 +171,89 @@ describe('companion KO & damage', () => {
 
   it('completes companion strike timeline', () => {
     expect(COMPANION_STRIKE.total).toBeGreaterThan(COMPANION_STRIKE.windupEnd);
+  });
+});
+
+describe('spread spacing in live combat', () => {
+  it('maintains spread minimums while engaging the boss', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    s.paused = true;
+    setPartyCompanionStance(s, 'spread');
+    s.paused = false;
+    s.hero.x = 420;
+    s.hero.y = 360;
+    s.boss.alive = true;
+    s.boss.x = s.hero.x + 100;
+    s.boss.y = s.hero.y;
+    s.boss.state = 'stagger';
+    s.boss.staggerTimer = 12;
+    for (const imp of s.imps) imp.alive = false;
+    for (const c of s.companions) {
+      c.x = s.hero.x + 6;
+      c.y = s.hero.y + 6;
+    }
+    for (let w = 0; w < 120; w++) {
+      stepSimulation(s, 1 / 60, emptyInput());
+    }
+    let violations = 0;
+    let spacingChecks = 0;
+    for (let i = 0; i < 540; i++) {
+      stepSimulation(s, 1 / 60, emptyInput());
+      if (i % 12 !== 0) continue;
+      const live = s.companions.filter((c) => !c.ko && c.alive);
+      for (const c of live) {
+        spacingChecks++;
+        if (Math.hypot(c.x - s.hero.x, c.y - s.hero.y) < PARTY_SOFT_MIN_DIST - 3) violations++;
+      }
+      for (let a = 0; a < live.length; a++) {
+        for (let b = a + 1; b < live.length; b++) {
+          spacingChecks++;
+          const d = Math.hypot(live[a]!.x - live[b]!.x, live[a]!.y - live[b]!.y);
+          if (d < PARTY_SOFT_MIN_DIST - 3) violations++;
+        }
+      }
+    }
+    expect(spacingChecks).toBeGreaterThan(30);
+    expect(violations / spacingChecks).toBeLessThan(0.22);
+  });
+});
+
+describe('spread spacing', () => {
+  it('keeps companions at least SPREAD_MIN_* from hero and each other', () => {
+    const s = createInitialState();
+    s.phase = 'playing';
+    s.paused = true;
+    setPartyCompanionStance(s, 'spread');
+    s.paused = false;
+    for (const imp of s.imps) imp.alive = false;
+    s.hero.x = 480;
+    s.hero.y = 360;
+    s.boss.alive = true;
+    s.boss.x = 90;
+    s.boss.y = s.hero.y;
+    s.boss.state = 'stagger';
+    s.boss.staggerTimer = 30;
+    for (const c of s.companions) {
+      c.x = s.hero.x + 8;
+      c.y = s.hero.y + 8;
+    }
+    s.boss.state = 'stagger';
+    s.boss.staggerTimer = 10;
+    for (let i = 0; i < 420; i++) {
+      stepSimulation(s, 1 / 60, emptyInput());
+    }
+    const live = s.companions.filter((c) => !c.ko && c.alive);
+    for (const c of live) {
+      const hd = Math.hypot(c.x - s.hero.x, c.y - s.hero.y);
+      expect(hd).toBeGreaterThanOrEqual(PARTY_SOFT_MIN_DIST - 2);
+      expect(companionBodyAnchorY(c.y)).toBeLessThan(c.y);
+    }
+    for (let i = 0; i < live.length; i++) {
+      for (let j = i + 1; j < live.length; j++) {
+        const d = Math.hypot(live[i]!.x - live[j]!.x, live[i]!.y - live[j]!.y);
+        expect(d).toBeGreaterThanOrEqual(PARTY_SOFT_MIN_DIST - 2);
+      }
+    }
   });
 });

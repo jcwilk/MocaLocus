@@ -1,0 +1,29 @@
+import { describe, expect, it } from 'vitest';
+import { heroChopPose, heroIdlePose, heroWalkPose } from '../src/animation.ts';
+import { humanoidNormalizedFootGeometry } from '../src/humanoidRenderGeometry.ts';
+import { HUMANOID_DRAW } from '../src/poseGeometry.ts';
+
+const SCALES = [0.45, 0.85, 1.2, 1.85, 2.75, 3.25];
+
+describe('humanoid leg scale invariance', () => {
+  const poses = [
+    heroIdlePose(),
+    heroWalkPose('right', 0),
+    heroChopPose('down', 7),
+    heroChopPose('up', 7),
+  ];
+
+  it('normalized foot geometry is zoom-invariant across poses', () => {
+    for (const pose of poses) {
+      const samples = SCALES.map((scale) => humanoidNormalizedFootGeometry(pose, scale));
+      const ref = samples[0]!;
+      for (const s of samples) {
+        expect(s.groundY).toBeCloseTo(HUMANOID_DRAW.feetToTorso, 5);
+        expect(s.footLy).toBeCloseTo(ref.footLy, 5);
+        expect(s.footRy).toBeCloseTo(ref.footRy, 5);
+        expect(s.footLy).toBeCloseTo(HUMANOID_DRAW.feetToTorso, 0.15);
+        expect(s.footRy).toBeCloseTo(HUMANOID_DRAW.feetToTorso, 0.15);
+      }
+    }
+  });
+});

@@ -62,6 +62,8 @@ export interface EntityBase {
   hitReaction: HitReactionKind;
   hitReactionTimer: number;
   hitFlash: number;
+  /** DR-216/217: 2–4 frame white/red hit flash. */
+  hurtTintFrames: number;
   armorBreakTimer: number;
   armorBreakFlash: number;
 }
@@ -86,6 +88,8 @@ export interface Hero extends EntityBase {
   vx: number;
   vy: number;
   walkSpotTarget: Vec2 | null;
+  walkCycleFrame: number;
+  flinchAnimFrame: number;
 }
 
 export interface Companion extends EntityBase {
@@ -100,6 +104,19 @@ export interface Companion extends EntityBase {
   targetId: string | null;
   swingFrame: number;
   swingActive: boolean;
+  /** Stable park spot while in Hold stance. */
+  holdAnchorX: number;
+  holdAnchorY: number;
+  /** Aggressive / spread melee state machine. */
+  meleePhase: 'seek' | 'recover' | 'wait';
+  standX: number;
+  standY: number;
+  stuckTime: number;
+  reachWaitTime: number;
+  recoverTime: number;
+  approachSide: number;
+  /** Reserved spread slot (0..2) around current target; -1 = unassigned. */
+  spreadSlot: number;
 }
 
 export interface Imp extends EntityBase {
@@ -109,6 +126,8 @@ export interface Imp extends EntityBase {
   charging: boolean;
   chargeTimer: number;
   chargeTotal: number;
+  animFrame: number;
+  animKind: 'idle' | 'hop' | 'lunge' | 'bite';
 }
 
 export interface Boss extends EntityBase {
@@ -173,9 +192,28 @@ export interface SimState {
   magmaBurstTimer: number;
   screenShake: number;
   version: string;
+  tacticalCompanionSelection: TacticalCompanionSelection;
+  debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.3-companion-stances';
+export const VERSION = 'v0.2.14-spread-slots-camera';
+
+/** Feet-anchor hurtbox: size and center offset above (x, y). */
+export interface BodyHurtbox {
+  w: number;
+  h: number;
+  ox: number;
+  oy: number;
+}
+
+export const BODY_HURTBOXES = {
+  hero: { w: 10, h: 14, ox: 0, oy: -13 },
+  companion: { w: 10, h: 18, ox: 0, oy: -14 },
+  imp: { w: 20, h: 20, ox: 0, oy: -12 },
+  boss: { w: 52, h: 58, ox: 0, oy: -32 },
+} as const satisfies Record<string, BodyHurtbox>;
+
+export type TacticalCompanionSelection = 'all' | string;
 
 /** Logical arena coordinates (native 16:9, no canvas stretch in sim). */
 export const ARENA = { w: 960, h: 540, groundY: 400, pad: 40 };
@@ -183,10 +221,9 @@ export const ARENA = { w: 960, h: 540, groundY: 400, pad: 40 };
 export const ARENA_OBSTACLES: Rect[] = [
   { x: 180, y: 300, w: 52, h: 44 },
   { x: 720, y: 280, w: 48, h: 50 },
-  { x: 420, y: 220, w: 36, h: 80 },
   { x: 560, y: 320, w: 44, h: 40 },
-  { x: 90, y: 340, w: 40, h: 36 },
-  { x: 830, y: 330, w: 38, h: 42 },
+  { x: 108, y: 340, w: 36, h: 36 },
+  { x: 808, y: 330, w: 36, h: 40 },
 ];
 
 export const COMBAT = {
@@ -194,8 +231,8 @@ export const COMBAT = {
   heroHealAmount: 55,
   heroHealCharges: 4,
   heroStrength: 32,
-  /** 2.0 s weapon recharge bar at 60 Hz (DR-191). */
-  heroRechargeFrames: 120,
+  /** Baseline recharge when agility helper is unused; prefer rechargeDurationFrames(). */
+  heroRechargeFrames: 75,
   unchargedJabDamageRatio: 0.25,
   armorBreakDuration: 4.0,
   armorBreakDamageMult: 1.35,

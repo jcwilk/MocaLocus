@@ -30,6 +30,7 @@ export interface HudLayout {
   dock: Rect;
   pausedActions: Rect[];
   pausedStances: Rect[];
+  pausedCompanionSelect: Rect[];
   arena: Rect;
   splashPlay: Rect | null;
   summaryPlayAgain: Rect | null;
@@ -43,6 +44,17 @@ export const PAUSED_ACTION_LABELS: Record<(typeof PAUSED_ACTION_IDS)[number], st
   shield: 'Shield',
   dodge: 'Dodge',
   heal: 'Heal',
+};
+
+export const PAUSED_COMPANION_SELECT_IDS = ['all', 'comp-front', 'comp-flank', 'comp-back'] as const;
+export const PAUSED_COMPANION_SELECT_LABELS: Record<
+  (typeof PAUSED_COMPANION_SELECT_IDS)[number],
+  string
+> = {
+  all: 'All',
+  'comp-front': 'Front',
+  'comp-flank': 'Flank',
+  'comp-back': 'Back',
 };
 
 export const PAUSED_STANCE_IDS = ['aggressive', 'spread', 'hold'] as const;
@@ -110,11 +122,12 @@ export function computeHudLayout(
   const isPortrait = height > width;
   const btnSize = Math.max(44, Math.min(56, (width - pad * 2) / 5.2));
   const stanceBtnW = Math.max(64, Math.min(88, (width - pad * 2 - gap * 2) / 3.25));
-  const stanceBtnH = Math.max(40, Math.min(46, btnSize * 0.86));
+  const stanceBtnH = Math.max(36, Math.min(42, btnSize * 0.8));
+  const chipH = Math.max(24, Math.min(30, stanceBtnH * 0.58));
   const pausedDockH =
-    stanceBtnH + gap + btnSize + Math.max(12, pad * 0.6);
+    chipH + gap + stanceBtnH + gap + btnSize + Math.max(8, pad * 0.4);
   const dockH = showPausedActions
-    ? Math.max(pausedDockH, Math.min(128, height * (isPortrait ? 0.15 : 0.17)))
+    ? Math.max(pausedDockH, Math.min(168, height * (isPortrait ? 0.2 : 0.22)))
     : Math.max(48, Math.min(68, height * (isPortrait ? 0.085 : 0.1)));
   const dockY = height - dockH - pad;
   const pauseW = Math.max(72, Math.min(110, width * 0.18));
@@ -187,10 +200,19 @@ export function computeHudLayout(
 
   const pausedActions: Rect[] = [];
   const pausedStances: Rect[] = [];
+  const pausedCompanionSelect: Rect[] = [];
   if (showPausedActions) {
+    const chipW = Math.max(48, Math.min(60, (width - pad * 2 - gap * 3) / 4));
+    const chipTotal = chipW * 4 + gap * 0.45 * 3;
+    let cx = (width - chipTotal) / 2;
+    const chipY = dockY + Math.max(4, (dockH - (chipH + gap + stanceBtnH + gap + btnSize)) / 2);
+    for (const id of PAUSED_COMPANION_SELECT_IDS) {
+      pausedCompanionSelect.push(r(`comp-sel-${id}`, cx, chipY, chipW, chipH));
+      cx += chipW + gap * 0.45;
+    }
     const stanceTotalW = stanceBtnW * 3 + gap * 0.55 * 2;
     let sx = (width - stanceTotalW) / 2;
-    const stanceY = dockY + Math.max(6, (dockH - (stanceBtnH + gap + btnSize)) / 2);
+    const stanceY = chipY + chipH + gap;
     for (const id of PAUSED_STANCE_IDS) {
       pausedStances.push(r(`stance-${id}`, sx, stanceY, stanceBtnW, stanceBtnH));
       sx += stanceBtnW + gap * 0.55;
@@ -226,6 +248,7 @@ export function computeHudLayout(
     muteBtn,
     ...pausedActions,
     ...pausedStances,
+    ...pausedCompanionSelect,
     splashPlay,
     summaryPlayAgain,
     ...(touchControls.visible ? [touchControls.attackBtn] : []),
@@ -247,6 +270,7 @@ export function computeHudLayout(
     dock,
     pausedActions,
     pausedStances,
+    pausedCompanionSelect,
     arena,
     splashPlay,
     summaryPlayAgain,
@@ -258,7 +282,12 @@ export function computeHudLayout(
 export function playingInteractiveRegions(layout: HudLayout): Rect[] {
   const base = [layout.pauseBtn, layout.muteBtn];
   if (layout.showPausedActions) {
-    return [...base, ...layout.pausedStances, ...layout.pausedActions];
+    return [
+      ...base,
+      ...layout.pausedCompanionSelect,
+      ...layout.pausedStances,
+      ...layout.pausedActions,
+    ];
   }
   return base;
 }
@@ -327,6 +356,17 @@ export function actionIdFromHit(hit: string | null): string | null {
   return hit.slice('action-'.length);
 }
 
+export function companionSelectIdFromHit(
+  hit: string | null,
+): (typeof PAUSED_COMPANION_SELECT_IDS)[number] | null {
+  if (!hit?.startsWith('comp-sel-')) return null;
+  const id = hit.slice('comp-sel-'.length);
+  if ((PAUSED_COMPANION_SELECT_IDS as readonly string[]).includes(id)) {
+    return id as (typeof PAUSED_COMPANION_SELECT_IDS)[number];
+  }
+  return null;
+}
+
 export function stanceIdFromHit(hit: string | null): (typeof PAUSED_STANCE_IDS)[number] | null {
   if (!hit?.startsWith('stance-')) return null;
   const id = hit.slice('stance-'.length);
@@ -336,16 +376,34 @@ export function stanceIdFromHit(hit: string | null): (typeof PAUSED_STANCE_IDS)[
   return null;
 }
 
-/** Highlight when every living companion uses this stance (or queued). */
+export function companionsForSelection<
+  T extends { id: string; ko: boolean },
+>(companions: T[], selection: string): T[] {
+  if (selection === 'all') return companions.filter((c) => !c.ko);
+  const one = companions.find((c) => c.id === selection && !c.ko);
+  return one ? [one] : [];
+}
+
+/** Highlight stance buttons for the current tactical companion selection. */
 export function partyStanceHighlight(
-  companions: { stance: string; queuedStance: string | null; ko: boolean }[],
+  companions: { id: string; stance: string; queuedStance: string | null; ko: boolean }[],
   stance: (typeof PAUSED_STANCE_IDS)[number],
+  selection: string,
 ): 'active' | 'queued' | null {
-  const live = companions.filter((c) => !c.ko);
-  if (live.length === 0) return null;
+  const subset = companionsForSelection(companions, selection);
+  if (subset.length === 0) return null;
+  const live = subset;
   const allActive = live.every((c) => c.stance === stance);
   if (allActive) return 'active';
   const anyQueued = live.some((c) => c.queuedStance === stance);
   if (anyQueued) return 'queued';
   return null;
+}
+
+export function companionChipHighlight(
+  chipId: (typeof PAUSED_COMPANION_SELECT_IDS)[number],
+  selection: string,
+): boolean {
+  if (chipId === 'all') return selection === 'all';
+  return selection === chipId;
 }
