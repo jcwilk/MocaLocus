@@ -9,7 +9,7 @@ export const PLAY_FIELD_WALK_BOUNDS = {
 } as const;
 
 /** Below walkable `maxY`: room for feet ellipses / shadows on the lowest tiles. */
-export const PLAY_FIELD_GREEN_PAD_BELOW = 22;
+export const PLAY_FIELD_GREEN_PAD_BELOW = 0;
 
 /** Flat green fill in world coordinates. */
 export const PLAY_FIELD_GREEN_RECT = {
@@ -39,6 +39,6 @@ export function cameraWorldRect(): {
   const minX = PLAY_FIELD_WALK_BOUNDS.minX - CAMERA_PLAY_MARGIN.side;
   const maxX = PLAY_FIELD_WALK_BOUNDS.maxX + CAMERA_PLAY_MARGIN.side;
   const minY = PLAY_FIELD_WALK_BOUNDS.minY - CAMERA_PLAY_MARGIN.top;
-  const maxY = PLAY_FIELD_WALK_BOUNDS.maxY + CAMERA_PLAY_MARGIN.bottom;
+  const maxY = PLAY_FIELD_GREEN_RECT.maxY + CAMERA_PLAY_MARGIN.bottom;
   return { minX, maxX, minY, maxY, w: maxX - minX, h: maxY - minY };
 }

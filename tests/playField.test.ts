@@ -22,7 +22,7 @@ describe('v0.2.21 play field', () => {
     expect(PLAY_FIELD_GREEN_RECT.minX).toBe(PLAY_FIELD_WALK_BOUNDS.minX);
     expect(PLAY_FIELD_GREEN_RECT.maxX).toBe(PLAY_FIELD_WALK_BOUNDS.maxX);
     expect(PLAY_FIELD_GREEN_RECT.minY).toBe(PLAY_FIELD_WALK_BOUNDS.minY);
-    expect(PLAY_FIELD_GREEN_RECT.maxY).toBeGreaterThan(PLAY_FIELD_WALK_BOUNDS.maxY);
+    expect(PLAY_FIELD_GREEN_RECT.maxY).toBe(PLAY_FIELD_WALK_BOUNDS.maxY);
   });
 
   it('camera limits keep hero in view at all four walk corners', () => {

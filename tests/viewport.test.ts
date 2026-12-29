@@ -20,6 +20,25 @@ import {
 import { cameraWorldRect, PLAY_FIELD_WALK_BOUNDS } from '../src/playField.ts';
 import { ARENA } from '../src/types.ts';
 
+describe('v0.2.21 view scale matches v0.2.20 ARENA dimensions', () => {
+  for (const vp of [
+    { w: 1280, h: 800 },
+    { w: 412, h: 915 },
+    { w: 780, h: 360 },
+  ]) {
+    it(`viewWFull/viewHFull on ${vp.w}×${vp.h}`, () => {
+      const layout = computeHudLayout(vp.w, vp.h, false);
+      const zoom = arenaZoomForLayout(layout);
+      const { viewWFull, viewHFull } = visibleWorldView(layout);
+      expect(viewWFull).toBeCloseTo(ARENA.w / zoom, 4);
+      expect(viewHFull).toBeCloseTo(ARENA.h / zoom, 4);
+      const view = computeArenaViewport(layout, arenaCameraFromHero(createInitialState().hero));
+      expect(view.scale).toBeCloseTo(view.drawW / view.viewW, 4);
+      expect(view.scale).toBeCloseTo(view.drawH / view.viewH, 4);
+    });
+  }
+});
+
 describe('arena viewport aspect (DR-144)', () => {
   for (const vp of [
     { w: 1280, h: 800 },
@@ -31,8 +50,7 @@ describe('arena viewport aspect (DR-144)', () => {
       const state = createInitialState();
       const camera = arenaCameraFromHero(state.hero);
       const view = computeArenaViewport(layout, camera);
-      const world = cameraWorldRect();
-      const worldAspect = world.w / world.h;
+      const worldAspect = ARENA.w / ARENA.h;
       const drawAspect = view.drawW / view.drawH;
       const fit = arenaViewportFitMode(layout);
       if (fit === 'contain') {
@@ -43,7 +61,7 @@ describe('arena viewport aspect (DR-144)', () => {
       expect(view.scale).toBeCloseTo(view.drawW / view.viewW, 4);
       expect(view.scale).toBeCloseTo(view.drawH / view.viewH, 4);
       expect(view.viewW).toBeLessThan(ARENA.w);
-      expect(view.viewH).toBeLessThan(world.h);
+      expect(view.viewH).toBeLessThan(ARENA.h);
     });
   }
 });

@@ -1,8 +1,8 @@
 import { cameraWorldRect } from './playField.ts';
-import type { Boss, Hero } from './types.ts';
+import { ARENA, type Boss, type Hero } from './types.ts';
 import type { HudLayout } from './ui.ts';
 
-/** Visible world window is play-field camera bounds / zoom (uniform DR-144 scaling). */
+/** Visible world window is ARENA / zoom (uniform DR-144 scaling). */
 export const CAMERA_ZOOM_DESKTOP = 1.85;
 export const CAMERA_ZOOM_PORTRAIT_NARROW = 2.75;
 export const CAMERA_FOLLOW_LAMBDA = 14;
@@ -47,8 +47,7 @@ export function arenaViewportFitMode(layout: HudLayout): 'contain' | 'cover' {
 }
 
 export function cameraViewDimensions(zoom: number): { viewW: number; viewH: number } {
-  const world = cameraWorldRect();
-  return { viewW: world.w / zoom, viewH: world.h / zoom };
+  return { viewW: ARENA.w / zoom, viewH: ARENA.h / zoom };
 }
 
 /** World units actually visible inside the arena rect (cover mode crops the logical view). */
@@ -59,9 +58,8 @@ export function visibleWorldView(layout: HudLayout): {
   viewHFull: number;
 } {
   const zoom = arenaZoomForLayout(layout);
-  const world = cameraWorldRect();
-  const viewWFull = world.w / zoom;
-  const viewHFull = world.h / zoom;
+  const viewWFull = ARENA.w / zoom;
+  const viewHFull = ARENA.h / zoom;
   const a = layout.arena;
   const fit = arenaViewportFitMode(layout);
   const scale =
@@ -151,9 +149,8 @@ export function computeArenaViewport(
 ): ArenaViewport {
   const a = layout.arena;
   const zoom = arenaZoomForLayout(layout);
-  const world = cameraWorldRect();
-  const viewWFull = world.w / zoom;
-  const viewHFull = world.h / zoom;
+  const viewWFull = ARENA.w / zoom;
+  const viewHFull = ARENA.h / zoom;
   const { viewW, viewH } = visibleWorldView(layout);
   const fit = arenaViewportFitMode(layout);
   const scaleFull =
