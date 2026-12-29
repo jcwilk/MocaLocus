@@ -290,17 +290,6 @@ function pushKnockbackClipped(
   );
 }
 
-/** Companions only — boss chase walks through imps. */
-function actorsBlockingBossChase(state: SimState): ActorBody[] {
-  const out: ActorBody[] = [];
-  for (const c of state.companions) {
-    if (c.alive && !c.ko) {
-      out.push({ id: c.id, x: c.x, y: c.y, r: c.bodyR });
-    }
-  }
-  return out;
-}
-
 /** Collision actors for a mover; only the hero passes through party and enemies. */
 function actorsBlockingMover(state: SimState, selfId: string): ActorBody[] {
   if (selfId === state.hero.id) return [];
@@ -475,10 +464,11 @@ export function createInitialState(): SimState {
     quickSweepHitIds: new Set(),
     quickSweepStrikeResolved: false,
     quickSweepThreatenedSpreadIds: new Set(),
-    chaseWaypointActive: false,
-    chaseWaypointX: 0,
-    chaseWaypointY: 0,
-    chaseStuckFrames: 0,
+    chasePath: [],
+    chasePathIndex: 0,
+    chasePathGoalX: 0,
+    chasePathGoalY: 0,
+    chasePathRecalcAt: 0,
   };
 
   const imps: Imp[] = IMP_IDS.map((id, i) => {
@@ -533,6 +523,9 @@ export function createInitialState(): SimState {
       alternateTargetUntil: 0,
       postChopSlowTimeLeft: 0,
       approachNoGainSince: 0,
+      navPath: [],
+      navPathIndex: 0,
+      navPathUntil: 0,
     };
     initImpAiFields(imp, i);
     return imp;
@@ -1298,13 +1291,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       clampBossFeetForVisual(boss);
     } else if (boss.state === 'chase') {
       tryStartBossQuickSweep(state);
-      stepBossChaseMovement(
-        boss,
-        hero,
-        state.obstacles,
-        actorsBlockingBossChase(state),
-        moveBounds,
-      );
+      stepBossChaseMovement(boss, hero, state.obstacles, moveBounds, state.elapsed);
       clampBossFeetForVisual(boss);
     } else if (boss.state === 'windup') {
       boss.windupTimer -= dt;

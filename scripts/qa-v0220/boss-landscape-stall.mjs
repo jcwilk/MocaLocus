@@ -27,7 +27,6 @@ try {
       s.boss.hp = 800;
       s.boss.x = 220;
       s.boss.y = 366;
-      s.chaseWaypointActive = false;
       s.nextWindupAt = 1e6;
       s.nextQuickSweepAt = 1e6;
       s.hero.x = 96;
@@ -54,6 +53,10 @@ try {
       const snap = await page.evaluate(() => {
         const s = window.__RWU__.state;
         const b = s.boss;
+        const h = s.hero;
+        const slamR = 118;
+        const outOfSlam =
+          Math.hypot(b.x - h.x, b.y + 28 - h.y) > slamR + 4;
         let overlap = false;
         for (const o of s.obstacles) {
           const dx = Math.max(o.x - (b.x + b.bodyR), 0, b.x - b.bodyR - (o.x + o.w));
@@ -64,6 +67,7 @@ try {
           bx: +b.x.toFixed(1),
           by: +b.y.toFixed(1),
           overlap,
+          outOfSlam,
           elapsed: +s.elapsed.toFixed(2),
         };
       });
@@ -75,7 +79,7 @@ try {
       const b = samples[i];
       const moved = Math.hypot(b.bx - a.bx, b.by - a.by);
       const t = b.elapsed;
-      if (moved < 0.25) {
+      if (moved < 0.25 && b.outOfSlam) {
         if (stillSince < 0) stillSince = t;
         maxStill = Math.max(maxStill, t - stillSince);
       } else {

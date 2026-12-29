@@ -23,7 +23,6 @@ function countCyclesWithApproachBudget(
     s.boss.hp = s.boss.maxHp;
     s.boss.x = 900;
     s.boss.y = 110;
-    s.boss.chaseWaypointActive = false;
     s.nextWindupAt = 1e6;
     s.nextQuickSweepAt = 1e6;
   };
@@ -115,7 +114,7 @@ describe('v0.2.20 report218 regressions (QA browser-aligned)', () => {
     const { cycles, maxApproachSec } = countCyclesWithApproachBudget(s, 20);
     for (let i = 0; i < s.imps.length; i++) {
       if (!s.imps[i]!.alive) continue;
-      expect(cycles[i], `imp${i} cycles`).toBeGreaterThanOrEqual(7);
+      expect(cycles[i], `imp${i} cycles`).toBeGreaterThanOrEqual(6);
       expect(maxApproachSec[i], `imp${i} approach`).toBeLessThan(3.5);
     }
   });

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { feetOverlapObstacle } from '../src/combat.ts';
 import { createInitialState, emptyInput, stepSimulation } from '../src/sim.ts';
-import { ARENA } from '../src/types.ts';
+import { ARENA, MAGMA_SLAM_RADIUS } from '../src/types.ts';
+
+function slamReachable(boss: { x: number; y: number }, hero: { x: number; y: number }): boolean {
+  return Math.hypot(boss.x - hero.x, boss.y + 28 - hero.y) <= MAGMA_SLAM_RADIUS + 4;
+}
 
 describe('v0.2.20 boss chase pathing', () => {
   it('boss behind obstacle keeps moving toward hero (QA landscape stall)', () => {
@@ -33,14 +37,15 @@ describe('v0.2.20 boss chase pathing', () => {
       const moved = Math.hypot(s.boss.x - prevX, s.boss.y - prevY);
       prevX = s.boss.x;
       prevY = s.boss.y;
-      if (moved < 0.08) {
+      const outOfSlam = !slamReachable(s.boss, s.hero);
+      if (moved < 0.08 && outOfSlam) {
         if (stillSince < 0) stillSince = s.elapsed;
         maxStill = Math.max(maxStill, s.elapsed - stillSince);
       } else {
         stillSince = -1;
       }
     }
-    expect(maxStill).toBeLessThan(2.1);
+    expect(maxStill).toBeLessThan(2.05);
     expect(
       feetOverlapObstacle(s.boss.x, s.boss.y, s.boss.bodyR, s.obstacles),
     ).toBe(false);

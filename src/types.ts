@@ -176,6 +176,9 @@ export interface Imp extends EntityBase {
   alternateTargetUntil: number;
   /** Post-lunge walk slow (same curve as hero post-chop). */
   postChopSlowTimeLeft: number;
+  navPath: { x: number; y: number }[];
+  navPathIndex: number;
+  navPathUntil: number;
 }
 
 export interface Boss extends EntityBase {
@@ -201,10 +204,11 @@ export interface Boss extends EntityBase {
   quickSweepHitIds: Set<string>;
   quickSweepStrikeResolved: boolean;
   quickSweepThreatenedSpreadIds: Set<string>;
-  chaseWaypointActive: boolean;
-  chaseWaypointX: number;
-  chaseWaypointY: number;
-  chaseStuckFrames: number;
+  chasePath: { x: number; y: number }[];
+  chasePathIndex: number;
+  chasePathGoalX: number;
+  chasePathGoalY: number;
+  chasePathRecalcAt: number;
 }
 
 export interface Particle {

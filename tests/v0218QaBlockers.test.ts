@@ -110,25 +110,37 @@ describe('v0.2.18 QA blockers (40d9fa6 failures)', () => {
     expect(reversals).toBeLessThan(550);
   });
 
-  it('imp deep inside obstacle (200,329) is nudged out', () => {
+  it('imp deep inside obstacle (200,329) exits gradually without a snap', () => {
     const block = ARENA_OBSTACLES[0]!;
     const imp = {
       x: block.x + block.w / 2,
       y: block.y + block.h / 2,
       bodyR: 11,
     } as import('../src/types.ts').Imp;
-    nudgeImpOutOfObstacles(imp, ARENA_OBSTACLES, moveBounds);
-    let inside = false;
-    for (const o of ARENA_OBSTACLES) {
-      if (
-        imp.x > o.x - imp.bodyR &&
-        imp.x < o.x + o.w + imp.bodyR &&
-        imp.y > o.y - imp.bodyR &&
-        imp.y < o.y + o.h + imp.bodyR
-      ) {
-        inside = true;
+    const x0 = imp.x;
+    const y0 = imp.y;
+    let maxStep = 0;
+    let inside = true;
+    for (let f = 0; f < 40 && inside; f++) {
+      const px = imp.x;
+      const py = imp.y;
+      nudgeImpOutOfObstacles(imp, ARENA_OBSTACLES, moveBounds);
+      maxStep = Math.max(maxStep, Math.hypot(imp.x - px, imp.y - py));
+      inside = false;
+      for (const o of ARENA_OBSTACLES) {
+        if (
+          imp.x > o.x - imp.bodyR &&
+          imp.x < o.x + o.w + imp.bodyR &&
+          imp.y > o.y - imp.bodyR &&
+          imp.y < o.y + o.h + imp.bodyR
+        ) {
+          inside = true;
+        }
       }
     }
+    expect(maxStep).toBeLessThanOrEqual(7.01);
+    expect(maxStep).toBeGreaterThan(0);
+    expect(Math.hypot(imp.x - x0, imp.y - y0)).toBeLessThan(35);
     expect(inside).toBe(false);
   });
 });
