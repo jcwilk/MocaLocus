@@ -240,7 +240,6 @@ const RUBBLE_FILL = '#686870';
 function rubbleChunkLayout(r: Rect): Rect[] {
   const short = Math.min(r.w, r.h);
   const chunkH = short * 0.32;
-  const chunkW = short * 0.42;
   if (r.h >= r.w) {
     const span = r.h * 0.48;
     const y0 = r.y + r.h - span;
