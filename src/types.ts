@@ -131,6 +131,8 @@ export interface Companion extends EntityBase {
   sweepDodgeBlockedSteps: number;
   /** Accumulated travel while sweepDodgePhase === "moving" this sweep. */
   sweepDodgeTravel: number;
+  /** Eased walk slow after a chop ends (same curve as hero). */
+  postChopSlowTimeLeft: number;
 }
 
 export interface Imp extends EntityBase {

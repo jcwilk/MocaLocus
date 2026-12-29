@@ -29,7 +29,9 @@ import { bladeHitsDrawnBody } from './poseGeometry.ts';
 import {
   armHeroPostChopSlow,
   heroWalkSpeedMultiplier,
+  scaleCompanionMeleeStep,
   tickHeroPostChopSlow,
+  tickPostChopSlow,
 } from './heroPostChopSlow.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import { applyBossHitFeel, applyImpHitFeel, tickHurtTint } from './hitFeel.ts';
@@ -161,6 +163,7 @@ function companionDefaults(
     | 'sweepDodgeGoalY'
     | 'sweepDodgeBlockedSteps'
     | 'sweepDodgeTravel'
+    | 'postChopSlowTimeLeft'
   >,
 ): Companion {
   return {
@@ -189,6 +192,7 @@ function companionDefaults(
     sweepDodgeGoalY: partial.y,
     sweepDodgeBlockedSteps: 0,
     sweepDodgeTravel: 0,
+    postChopSlowTimeLeft: 0,
   };
 }
 
@@ -1186,6 +1190,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       comp.actionBusy = false;
       continue;
     }
+    tickPostChopSlow(comp, dt);
 
     const tgtId = pickCompanionTarget(state, comp, comp.stance);
     comp.targetId = tgtId;
@@ -1216,7 +1221,13 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
               b.id !== state.hero.id &&
               !companionIds.has(b.id),
           );
-          applySpreadSweepDodgeSlide(comp, dodgeStep, state.obstacles, bodies, moveBounds);
+          applySpreadSweepDodgeSlide(
+            comp,
+            scaleCompanionMeleeStep(comp, dodgeStep),
+            state.obstacles,
+            bodies,
+            moveBounds,
+          );
         }
       }
       clampCompanionFeet(comp);
@@ -1227,7 +1238,8 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
 
     comp.attackCooldown -= dt;
     const dodgeStep = spreadSweepDodgeStep(state, comp, dt);
-    const step = dodgeStep ?? planCompanionMelee(state, comp, comp.stance, dt);
+    const rawStep = dodgeStep ?? planCompanionMelee(state, comp, comp.stance, dt);
+    const step = scaleCompanionMeleeStep(comp, rawStep);
     if (step.facing) comp.facing = step.facing;
     let bodies = actorsBlockingMover(state, comp.id);
     if (

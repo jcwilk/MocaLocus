@@ -6,6 +6,7 @@ import {
   type EnemyRef,
 } from './companions.ts';
 import { facingFromAxes } from './combat.ts';
+import { armPostChopSlow, companionPostChopSlowEnabled } from './heroPostChopSlow.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
 import {
   ARENA,
@@ -559,4 +560,5 @@ export function companionStrikeHitsTarget(
 export function onCompanionSwingEnded(comp: Companion, _stance: CompanionStance = comp.stance): void {
   comp.recoverTime = 0.28;
   comp.meleePhase = 'recover';
+  if (companionPostChopSlowEnabled()) armPostChopSlow(comp);
 }
