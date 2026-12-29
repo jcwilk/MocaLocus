@@ -186,7 +186,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.9-som-motion-fixes';
+export const VERSION = 'v0.2.10-som-motion-fixes';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {

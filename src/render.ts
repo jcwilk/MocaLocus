@@ -235,8 +235,10 @@ function drawHumanoidPose(
   ctx.fill();
   ctx.restore();
 
-  drawLimbBar(ctx, m, -bw / 4, shoulderY + s(m, 2), pose.legDegL, 8, tint ?? accent);
-  drawLimbBar(ctx, m, bw / 4, shoulderY + s(m, 2), pose.legDegR, 8, tint ?? accent);
+  const hipY = bh / 2 - s(m, 2);
+  const legLen = s(m, 10);
+  drawLimbBar(ctx, m, -bw / 4, hipY, pose.legDegL, legLen, tint ?? accent);
+  drawLimbBar(ctx, m, bw / 4, hipY, pose.legDegR, legLen, tint ?? accent);
   drawLimbBar(ctx, m, -bw / 2 + s(m, 1), shoulderY, pose.offArmDeg, 5, tint ?? accent);
   const weaponShoulderX = bw / 2 - s(m, 1);
   drawLimbBar(
@@ -264,6 +266,34 @@ function drawHumanoidPose(
   }
 }
 
+function drawArenaFrameCap(ctx: CanvasRenderingContext2D, m: RenderMetrics): void {
+  const { drawX: x, drawY: y, drawW: w, drawH: h } = m;
+  const band = s(m, 12);
+  ctx.save();
+  ctx.fillStyle = '#1a2818';
+  ctx.fillRect(x, y, w, band);
+  ctx.fillRect(x, y + h - band, w, band);
+  ctx.fillRect(x, y, band, h);
+  ctx.fillRect(x + w - band, y, band, h);
+  ctx.strokeStyle = 'rgba(90, 60, 30, 0.9)';
+  ctx.lineWidth = Math.max(3, s(m, 5));
+  ctx.strokeRect(x + band * 0.55, y + band * 0.55, w - band * 1.1, h - band * 1.1);
+  ctx.restore();
+}
+
+function drawEntityShadows(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimState): void {
+  drawOvalShadow(ctx, m, state.hero.x, state.hero.y, 16);
+  for (const c of state.companions) {
+    if (!c.alive || c.ko) continue;
+    drawOvalShadow(ctx, m, c.x, c.y, 10);
+  }
+  for (const imp of state.imps) {
+    if (!imp.alive) continue;
+    drawOvalShadow(ctx, m, imp.x, imp.y, 11);
+  }
+  if (state.boss.alive) drawOvalShadow(ctx, m, state.boss.x, state.boss.y, 28);
+}
+
 function drawHero(
   ctx: CanvasRenderingContext2D,
   m: RenderMetrics,
@@ -271,7 +301,6 @@ function drawHero(
   t: number,
 ): void {
   const h = state.hero;
-  drawOvalShadow(ctx, m, h.x, h.y, 16);
   const p = worldToScreen(h.x, h.y - 14, m);
   const hurtBlink = h.iFrames > 0 || h.hitReactionTimer > 0;
   let pose =
@@ -303,7 +332,6 @@ function drawHero(
 
 function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState['imps'][0], t: number): void {
   if (!imp.alive) return;
-  drawOvalShadow(ctx, m, imp.x, imp.y, 11);
   const p = worldToScreen(imp.x, imp.y - 12, m);
   const hop = Math.sin(imp.hopPhase) * s(m, 3);
   ctx.save();
@@ -332,9 +360,10 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
       ? {
           ...heroIdlePose(),
           torsoOy: imp.animFrame < 5 ? 2 : -Math.min(12, (imp.animFrame - 5) * 0.8),
-          legDegL: imp.animFrame < 5 ? 35 : -10,
-          legDegR: imp.animFrame < 5 ? -5 : 20,
-          armDeg: imp.animFrame < 5 ? 120 : 40,
+          legDegL: imp.animFrame < 5 ? 165 : 178,
+          legDegR: imp.animFrame < 5 ? 195 : 182,
+          armDeg: imp.animFrame < 5 ? -40 : 55,
+          weaponDeg: imp.animFrame < 5 ? -35 : 50,
         }
       : heroWalkPose(imp.facing, Math.floor(imp.hopPhase * 10));
   ctx.translate(p.x, p.y + hop);
@@ -354,7 +383,6 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
 function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimState, t: number): void {
   const b = state.boss;
   if (!b.alive) return;
-  drawOvalShadow(ctx, m, b.x, b.y, 28);
   const p = worldToScreen(b.x, b.y - 22, m);
   const pulse = b.state === 'windup' ? 0.06 * Math.sin(t * 14) : 0;
   ctx.save();
@@ -466,7 +494,6 @@ function drawCompanion(
     return;
   }
   if (!c.alive) return;
-  drawOvalShadow(ctx, m, c.x, c.y, 10);
   const colors = { front: '#3a8a5a', flank: '#8a6a3a', back: '#4a6a8a' };
   const accents = { front: '#2a6a42', flank: '#6a5030', back: '#3a5a72' };
   ctx.save();
@@ -951,12 +978,42 @@ export function renderFrame(
     ctx.fillStyle = '#7e7e88';
     ctx.fillRect(tl.x, tl.y, s(m, clipped.w), s(m, clipped.h * 0.3));
   }
+  drawArenaFrameCap(ctx, m);
 
-  for (const c of state.companions) drawCompanion(ctx, m, c);
-  for (const imp of state.imps) drawImp(ctx, m, imp, t);
-  drawBoss(ctx, m, state, t);
-  drawHero(ctx, m, state, t);
+  drawEntityShadows(ctx, m, state);
   drawCompanionStanceOverlays(ctx, m, layout, state, t);
+
+  type ActorLayer = { sortY: number; tie: string; draw: () => void };
+  const layers: ActorLayer[] = [
+    { sortY: state.hero.y, tie: 'a-hero', draw: () => drawHero(ctx, m, state, t) },
+  ];
+  if (state.boss.alive) {
+    layers.push({
+      sortY: state.boss.y,
+      tie: 'b-boss',
+      draw: () => drawBoss(ctx, m, state, t),
+    });
+  }
+  for (const imp of state.imps) {
+    if (!imp.alive) continue;
+    layers.push({
+      sortY: imp.y,
+      tie: `c-${imp.id}`,
+      draw: () => drawImp(ctx, m, imp, t),
+    });
+  }
+  for (const c of state.companions) {
+    if (!c.alive && !c.ko) continue;
+    layers.push({
+      sortY: c.y,
+      tie: `d-${c.id}`,
+      draw: () => drawCompanion(ctx, m, c),
+    });
+  }
+  layers.sort((a, b) => a.sortY - b.sortY || a.tie.localeCompare(b.tie));
+  for (const layer of layers) layer.draw();
+
+  drawArenaFrameCap(ctx, m);
 
   for (const p of state.particles) {
     const pt = worldToScreen(p.x, p.y, m);

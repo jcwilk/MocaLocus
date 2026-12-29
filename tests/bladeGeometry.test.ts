@@ -49,7 +49,7 @@ describe('blade vs drawn body (4-way)', () => {
 
   it('boss up-chop contact and clear-air gap', () => {
     const bossY = 260;
-    const contactGap = 24;
+    const contactGap = 28;
     const fr = chopPeakStrikeFrame('up');
     expect(
       heroChopHitsEntity(
@@ -65,7 +65,7 @@ describe('blade vs drawn body (4-way)', () => {
     expect(
       heroChopHitsEntity(
         480,
-        bossY + contactGap + 6,
+        bossY + contactGap + 12,
         'up',
         fr,
         480,

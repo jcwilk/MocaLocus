@@ -1,5 +1,12 @@
 import type { Facing4 } from './types.ts';
 
+/**
+ * Limb angles (arms, legs, weapon line):
+ * - 0° = straight up
+ * - Positive = clockwise (90° = right, 180° = down)
+ * - Rendered via `limbEndFromDeg` in `poseGeometry.ts` (sin/cos, screen Y-down).
+ */
+
 /** SoM advances poses once every 5 video frames at 60 Hz. */
 export const POSE_STEP_FRAMES = 5;
 
@@ -88,263 +95,170 @@ export interface MinimalLimbPose {
   weaponOy: number;
 }
 
+const pose0 = (): LimbCore => ({
+  torsoOx: 0,
+  torsoOy: 0,
+  torsoLeanX: 0,
+  headTiltDeg: 0,
+  armDeg: 0,
+  offArmDeg: 0,
+  legDegL: 0,
+  legDegR: 0,
+  weaponDeg: 0,
+  hurtboxShiftX: 0,
+  hurtboxShiftY: 0,
+  weaponOx: 0,
+  weaponOy: 0,
+});
+
+type LimbCore = Omit<MinimalLimbPose, 'weaponReach' | 'weaponThickness'>;
+
+function fillWeaponDefaults(p: LimbCore): MinimalLimbPose {
+  return {
+    weaponReach: 0,
+    weaponThickness: 0,
+    ...p,
+  };
+}
+
+/** Right-facing chop: windup high-behind, strike level right, follow down-right. */
 const chopRight: MinimalLimbPose[] = [
-  {
-    torsoOx: 0,
-    torsoOy: 0,
-    torsoLeanX: 0,
-    headTiltDeg: 0,
-    armDeg: 160,
-    offArmDeg: 20,
-    legDegL: 8,
-    legDegR: -8,
-    weaponDeg: 165,
-    hurtboxShiftX: 0,
-    hurtboxShiftY: 0,
-    weaponReach: 30,
-    weaponThickness: 22,
-    weaponOx: -4,
-    weaponOy: -18,
-  },
-  {
-    torsoOx: 6,
-    torsoOy: 0,
-    torsoLeanX: 6,
+  fillWeaponDefaults({
+    ...pose0(),
+    torsoLeanX: -2,
+    headTiltDeg: -6,
+    armDeg: -55,
+    offArmDeg: 25,
+    legDegL: 172,
+    legDegR: 188,
+    weaponDeg: -50,
+  }),
+  fillWeaponDefaults({
+    ...pose0(),
+    torsoLeanX: 5,
     headTiltDeg: 4,
-    armDeg: 92,
-    offArmDeg: -15,
-    legDegL: 22,
-    legDegR: -5,
-    weaponDeg: 88,
-    hurtboxShiftX: 6,
-    hurtboxShiftY: 0,
-    weaponReach: 36,
-    weaponThickness: 24,
-    weaponOx: 18,
-    weaponOy: -8,
-  },
-  {
-    torsoOx: 0,
+    armDeg: 88,
+    offArmDeg: -18,
+    legDegL: 166,
+    legDegR: 194,
+    weaponDeg: 86,
+  }),
+  fillWeaponDefaults({
+    ...pose0(),
+    torsoLeanX: 4,
     torsoOy: 1,
-    torsoLeanX: 0,
     headTiltDeg: 2,
-    armDeg: 32,
-    offArmDeg: 10,
-    legDegL: 10,
-    legDegR: -6,
-    weaponDeg: 28,
-    hurtboxShiftX: 2,
-    hurtboxShiftY: 4,
-    weaponReach: 32,
-    weaponThickness: 22,
-    weaponOx: 14,
-    weaponOy: 6,
-  },
+    armDeg: 128,
+    offArmDeg: -8,
+    legDegL: 170,
+    legDegR: 190,
+    weaponDeg: 125,
+  }),
 ];
 
-function mirrorChopPose(p: MinimalLimbPose): MinimalLimbPose {
+/** Mirror across vertical axis: negate angles (0=up convention). */
+export function mirrorChopPose(p: MinimalLimbPose): MinimalLimbPose {
   return {
     ...p,
     torsoOx: -p.torsoOx,
     torsoLeanX: -p.torsoLeanX,
-    armDeg: 180 - p.armDeg,
-    offArmDeg: 180 - p.offArmDeg,
+    headTiltDeg: -p.headTiltDeg,
+    armDeg: -p.armDeg,
+    offArmDeg: -p.offArmDeg,
     legDegL: -p.legDegR,
     legDegR: -p.legDegL,
-    weaponDeg: 180 - p.weaponDeg,
+    weaponDeg: -p.weaponDeg,
     hurtboxShiftX: -p.hurtboxShiftX,
-    weaponOx: -p.weaponOx - 8,
+    weaponOx: -p.weaponOx,
+  };
+}
+
+function rotatePoseDelta(p: MinimalLimbPose, deltaDeg: number): MinimalLimbPose {
+  const rot = (d: number) => d + deltaDeg;
+  return {
+    ...p,
+    armDeg: rot(p.armDeg),
+    offArmDeg: rot(p.offArmDeg),
+    legDegL: rot(p.legDegL),
+    legDegR: rot(p.legDegR),
+    weaponDeg: rot(p.weaponDeg),
+    torsoLeanX: 0,
   };
 }
 
 function rotateChopForFacing(base: MinimalLimbPose, facing: Facing4): MinimalLimbPose {
   if (facing === 'right') return { ...base };
   if (facing === 'left') return mirrorChopPose(base);
-  if (facing === 'up') {
-    return {
-      ...base,
-      armDeg: base.armDeg - 90,
-      weaponDeg: base.weaponDeg - 90,
-      weaponOx: base.weaponOy,
-      weaponOy: -base.weaponOx,
-      torsoLeanX: 0,
-      torsoOy: base.torsoLeanX,
-    };
-  }
-  return {
-    ...base,
-    armDeg: base.armDeg + 90,
-    weaponDeg: base.weaponDeg + 90,
-    weaponOx: -base.weaponOy,
-    weaponOy: base.weaponOx,
-    torsoLeanX: 0,
-    torsoOy: -base.torsoLeanX,
-  };
+  if (facing === 'up') return rotatePoseDelta(base, -90);
+  return rotatePoseDelta(base, 90);
 }
-
-const CHOP_WEAPON_UP = [
-  { ox: -2, oy: -22, reach: 34, thick: 24 },
-  { ox: 0, oy: -34, reach: 42, thick: 26 },
-  { ox: 4, oy: -20, reach: 36, thick: 24 },
-] as const;
-
-const CHOP_WEAPON_DOWN = [
-  { ox: 2, oy: -18, reach: 34, thick: 24 },
-  { ox: 0, oy: -4, reach: 40, thick: 26 },
-  { ox: -2, oy: 10, reach: 36, thick: 24 },
-] as const;
 
 export function heroChopPose(facing: Facing4, swingFrame: number): MinimalLimbPose {
   const step = heroChopStep(swingFrame);
-  let pose = rotateChopForFacing(chopRight[step]!, facing);
-  if (facing === 'up') {
-    const w = CHOP_WEAPON_UP[step]!;
-    pose = {
-      ...pose,
-      weaponOx: w.ox,
-      weaponOy: w.oy,
-      weaponReach: w.reach,
-      weaponThickness: w.thick,
-      hurtboxShiftX: 0,
-      hurtboxShiftY: 0,
-    };
-  } else if (facing === 'down') {
-    const w = CHOP_WEAPON_DOWN[step]!;
-    pose = {
-      ...pose,
-      weaponOx: w.ox,
-      weaponOy: w.oy,
-      weaponReach: w.reach,
-      weaponThickness: w.thick,
-      hurtboxShiftX: 0,
-      hurtboxShiftY: 0,
-    };
-  }
-  return pose;
+  return rotateChopForFacing(chopRight[step]!, facing);
 }
 
 const walkSide: MinimalLimbPose[] = [
-  {
-    torsoOx: 0,
-    torsoOy: 2,
-    torsoLeanX: 0,
-    headTiltDeg: 0,
-    armDeg: 75,
-    offArmDeg: -40,
-    legDegL: -22,
-    legDegR: 18,
-    weaponDeg: 70,
-    hurtboxShiftX: 0,
-    hurtboxShiftY: 0,
-    weaponReach: 0,
-    weaponThickness: 0,
-    weaponOx: 3,
-    weaponOy: -10,
-  } satisfies MinimalLimbPose,
-  {
-    torsoOx: 0,
-    torsoOy: 0,
-    torsoLeanX: 0,
-    headTiltDeg: 0,
-    armDeg: 55,
-    offArmDeg: -25,
-    legDegL: 0,
-    legDegR: 24,
-    weaponDeg: 50,
-    hurtboxShiftX: 0,
-    hurtboxShiftY: -2,
-    weaponReach: 0,
-    weaponThickness: 0,
-    weaponOx: 3,
-    weaponOy: -8,
-  },
-  {
-    torsoOx: 0,
-    torsoOy: 0,
-    torsoLeanX: 0,
-    headTiltDeg: 0,
-    armDeg: 20,
-    offArmDeg: 35,
-    legDegL: 22,
-    legDegR: -5,
-    weaponDeg: 15,
-    hurtboxShiftX: 0,
-    hurtboxShiftY: -2,
-    weaponReach: 0,
-    weaponThickness: 0,
-    weaponOx: -1,
-    weaponOy: 0,
-  },
-  {
-    torsoOx: 0,
-    torsoOy: 2,
-    torsoLeanX: 0,
-    headTiltDeg: 0,
-    armDeg: -50,
-    offArmDeg: 40,
-    legDegL: 18,
-    legDegR: -22,
-    weaponDeg: -55,
-    hurtboxShiftX: 0,
-    hurtboxShiftY: 0,
-    weaponReach: 0,
-    weaponThickness: 0,
-    weaponOx: -9,
-    weaponOy: 0,
-  },
-  {
-    torsoOx: 0,
-    torsoOy: 0,
-    torsoLeanX: 0,
-    headTiltDeg: 0,
-    armDeg: 20,
-    offArmDeg: 35,
-    legDegL: -5,
-    legDegR: 22,
-    weaponDeg: 15,
-    hurtboxShiftX: 0,
-    hurtboxShiftY: -2,
-    weaponReach: 0,
-    weaponThickness: 0,
-    weaponOx: -1,
-    weaponOy: 0,
-  },
-  {
-    torsoOx: 0,
-    torsoOy: 0,
-    torsoLeanX: 0,
-    headTiltDeg: 0,
-    armDeg: 55,
-    offArmDeg: -25,
-    legDegL: 24,
-    legDegR: 0,
-    weaponDeg: 50,
-    hurtboxShiftX: 0,
-    hurtboxShiftY: -2,
-    weaponReach: 0,
-    weaponThickness: 0,
-    weaponOx: 3,
-    weaponOy: -8,
-  },
-] satisfies MinimalLimbPose[];
+  fillWeaponDefaults({
+    ...pose0(),
+    torsoOy: 1,
+    armDeg: 22,
+    offArmDeg: -28,
+    legDegL: 168,
+    legDegR: 192,
+    weaponDeg: 18,
+  }),
+  fillWeaponDefaults({
+    ...pose0(),
+    armDeg: 15,
+    offArmDeg: -18,
+    legDegL: 180,
+    legDegR: 180,
+    weaponDeg: 12,
+  }),
+  fillWeaponDefaults({
+    ...pose0(),
+    armDeg: -22,
+    offArmDeg: 28,
+    legDegL: 192,
+    legDegR: 168,
+    weaponDeg: -25,
+  }),
+  fillWeaponDefaults({
+    ...pose0(),
+    torsoOy: 1,
+    armDeg: -28,
+    offArmDeg: 22,
+    legDegL: 174,
+    legDegR: 186,
+    weaponDeg: -32,
+  }),
+  fillWeaponDefaults({
+    ...pose0(),
+    armDeg: 15,
+    offArmDeg: -18,
+    legDegL: 180,
+    legDegR: 180,
+    weaponDeg: 12,
+  }),
+  fillWeaponDefaults({
+    ...pose0(),
+    armDeg: 22,
+    offArmDeg: -28,
+    legDegL: 168,
+    legDegR: 192,
+    weaponDeg: 18,
+  }),
+];
 
-const IDLE_POSE: MinimalLimbPose = {
-  torsoOx: 0,
-  torsoOy: 0,
-  torsoLeanX: 0,
-  headTiltDeg: 0,
-  armDeg: 70,
-  offArmDeg: -20,
-  legDegL: 5,
-  legDegR: -5,
-  weaponDeg: 65,
-  hurtboxShiftX: 0,
-  hurtboxShiftY: 0,
-  weaponReach: 0,
-  weaponThickness: 0,
-  weaponOx: -6,
-  weaponOy: -10,
-};
+const IDLE_POSE: MinimalLimbPose = fillWeaponDefaults({
+  ...pose0(),
+  armDeg: 28,
+  offArmDeg: -32,
+  legDegL: 172,
+  legDegR: 188,
+  weaponDeg: 32,
+});
 
 export function heroIdlePose(): MinimalLimbPose {
   return { ...IDLE_POSE };
@@ -356,13 +270,14 @@ export function heroWalkPose(facing: Facing4, cycleFrame: number): MinimalLimbPo
   if (facing === 'left') return mirrorChopPose(base);
   if (facing === 'up' || facing === 'down') {
     const bob = isWalkContactStep(step) ? 1 : -1;
+    const facingBob = rotatePoseDelta(heroIdlePose(), facing === 'up' ? -90 : 90);
     return {
-      ...heroIdlePose(),
+      ...facingBob,
       torsoOy: bob,
-      legDegL: step % 2 === 0 ? -18 : 14,
-      legDegR: step % 2 === 0 ? 14 : -18,
-      armDeg: step % 2 === 0 ? 40 : -30,
-      weaponDeg: step % 2 === 0 ? 35 : -35,
+      legDegL: step % 2 === 0 ? facingBob.legDegL - 8 : facingBob.legDegL + 8,
+      legDegR: step % 2 === 0 ? facingBob.legDegR + 8 : facingBob.legDegR - 8,
+      armDeg: step % 2 === 0 ? facingBob.armDeg + 12 : facingBob.armDeg - 12,
+      weaponDeg: step % 2 === 0 ? facingBob.weaponDeg + 12 : facingBob.weaponDeg - 12,
     };
   }
   return { ...base };
@@ -403,42 +318,39 @@ export function bossClawPose(ringProgress: number): MinimalLimbPose {
     ? videoFrame / BOSS_CLAW.windupVideoFrames
     : (videoFrame - BOSS_CLAW.windupVideoFrames) / BOSS_CLAW.strikeVideoFrames;
   if (windup) {
-    return {
-      torsoOx: 0,
-      torsoOy: -strikeT * 2,
+    const t = strikeT;
+    return fillWeaponDefaults({
+      ...pose0(),
+      torsoOy: -t * 2,
       torsoLeanX: -2,
       headTiltDeg: -8,
-      armDeg: 120 + strikeT * 40,
-      offArmDeg: 30,
-      legDegL: 0,
-      legDegR: 0,
-      weaponDeg: 130 + strikeT * 35,
-      hurtboxShiftX: 0,
-      hurtboxShiftY: -strikeT * 3,
-      weaponReach: 0,
-      weaponThickness: 0,
-      weaponOx: -20 - strikeT * 8,
-      weaponOy: -28 - strikeT * 8,
-    };
+      armDeg: -75 - t * 35,
+      offArmDeg: 28,
+      legDegL: 178,
+      legDegR: 182,
+      weaponDeg: -70 - t * 30,
+      hurtboxShiftY: -t * 3,
+      weaponOx: -8,
+      weaponOy: -12,
+    });
   }
   const t = Math.min(1, strikeT);
-  return {
-    torsoOx: 4,
+  return fillWeaponDefaults({
+    ...pose0(),
+    torsoOx: 2,
     torsoOy: 2,
-    torsoLeanX: 6,
+    torsoLeanX: 4,
     headTiltDeg: 6,
-    armDeg: 75 - t * 25,
-    offArmDeg: -10,
-    legDegL: 8,
-    legDegR: -4,
-    weaponDeg: 40 - t * 20,
-    hurtboxShiftX: 4,
+    armDeg: 40 - t * 20,
+    offArmDeg: -12,
+    legDegL: 172,
+    legDegR: 188,
+    weaponDeg: 55 - t * 15,
+    hurtboxShiftX: 2,
     hurtboxShiftY: 2,
-    weaponReach: 0,
-    weaponThickness: 0,
-    weaponOx: -28 + t * 6,
-    weaponOy: -8 + t * 14,
-  };
+    weaponOx: -6 + t * 4,
+    weaponOy: 4 + t * 6,
+  });
 }
 
 export function heroChopTimingTable(): ReadonlyArray<{

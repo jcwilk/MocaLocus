@@ -193,9 +193,9 @@ function defaultTargetPose(): MinimalLimbPose {
     headTiltDeg: 0,
     armDeg: 75,
     offArmDeg: -40,
-    legDegL: -22,
-    legDegR: 18,
-    weaponDeg: 70,
+    legDegL: 172,
+    legDegR: 188,
+    weaponDeg: 32,
     hurtboxShiftX: 0,
     hurtboxShiftY: 0,
     weaponReach: 0,
@@ -210,8 +210,8 @@ export function isChopSwingFrameActive(swingFrame: number): boolean {
 }
 
 /** Strike frame with maximal blade reach for facing (for tests / snapshots). */
-export function chopPeakStrikeFrame(facing: Facing4): number {
-  return facing === 'down' ? 3 : 10;
+export function chopPeakStrikeFrame(_facing: Facing4): number {
+  return 7;
 }
 
 /** Local-space weapon chain inside `drawHumanoidPose` (matches world chain). */

@@ -1,3 +1,4 @@
+import { POSE_STEP_FRAMES } from './animation.ts';
 import { CHOP_STRIKE_FRAME } from './combat.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { HURT_TINT_FRAMES } from './hitFeel.ts';
@@ -14,7 +15,55 @@ export function applyArtifactScene(state: SimState, id: string): void {
   state.screenShake = 0;
   for (const imp of state.imps) imp.alive = false;
 
+  const chopPoseScene = (facing: 'right' | 'left' | 'up' | 'down', step: 0 | 1 | 2) => {
+    state.boss.alive = false;
+    for (const c of state.companions) c.alive = false;
+    hero.facing = facing;
+    hero.swingActive = true;
+    hero.swingFrame = step * POSE_STEP_FRAMES + 2;
+    hero.recharge = hero.rechargeMax;
+    hero.state = 'idle';
+    hero.x = 480;
+    hero.y = 360;
+  };
+
   switch (id) {
+    case 'chop-step0-right':
+      chopPoseScene('right', 0);
+      break;
+    case 'chop-step1-right':
+      chopPoseScene('right', 1);
+      break;
+    case 'chop-step2-right':
+      chopPoseScene('right', 2);
+      break;
+    case 'chop-step0-left':
+      chopPoseScene('left', 0);
+      break;
+    case 'chop-step1-left':
+      chopPoseScene('left', 1);
+      break;
+    case 'chop-step2-left':
+      chopPoseScene('left', 2);
+      break;
+    case 'chop-step0-up':
+      chopPoseScene('up', 0);
+      break;
+    case 'chop-step1-up':
+      chopPoseScene('up', 1);
+      break;
+    case 'chop-step2-up':
+      chopPoseScene('up', 2);
+      break;
+    case 'chop-step0-down':
+      chopPoseScene('down', 0);
+      break;
+    case 'chop-step1-down':
+      chopPoseScene('down', 1);
+      break;
+    case 'chop-step2-down':
+      chopPoseScene('down', 2);
+      break;
     case 'chop-right':
       hero.facing = 'right';
       hero.swingActive = true;
@@ -88,6 +137,30 @@ export function applyArtifactScene(state: SimState, id: string): void {
       imp.y = hero.y + 12;
       hero.facing = 'right';
       hero.state = 'move';
+      break;
+    }
+    case 'spread-front': {
+      state.paused = true;
+      setPartyCompanionStance(state, 'spread');
+      state.paused = false;
+      state.boss.alive = true;
+      state.boss.x = 520;
+      state.boss.y = 318;
+      state.boss.state = 'stagger';
+      state.boss.staggerTimer = 18;
+      hero.x = 400;
+      hero.y = 360;
+      hero.swingActive = false;
+      hero.state = 'idle';
+      const front = state.companions.find((c) => c.role === 'front')!;
+      front.x = state.boss.x + 6;
+      front.y = state.boss.y + 42;
+      front.facing = 'up';
+      for (const c of state.companions) {
+        if (c.id === front.id) continue;
+        c.x = hero.x + (c.role === 'flank' ? -88 : 72);
+        c.y = hero.y + (c.role === 'back' ? 64 : 28);
+      }
       break;
     }
     case 'spread-midfight': {

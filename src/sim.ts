@@ -609,7 +609,7 @@ function applyMeleeToTarget(
 
   let dmg = swingDamage(attackerStrength, recharge, rechargeMax);
   dmg = damageWithArmorBreak(dmg, target.armorBreakTimer);
-  if (target === state.boss && state.boss.vulnerable) dmg *= COMBAT.vulnerableMult;
+  if (full && target === state.boss && state.boss.vulnerable) dmg *= COMBAT.vulnerableMult;
   const willApplyDamage = full || !('charging' in target) || !target.charging;
   if (willApplyDamage) {
     const isCrit =

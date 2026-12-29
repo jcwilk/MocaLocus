@@ -10,11 +10,11 @@ import {
   bodyHurtboxRect,
   companionWeaponRect,
   damageWithArmorBreak,
+  facingFromAxes,
   weaponOverlapsHurtbox,
 } from './combat.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import { applyBossHitFeel, applyImpHitFeel } from './hitFeel.ts';
-import { bossVisualBounds } from './bossVisual.ts';
 import { bossDrawnBodyRects, rectsOverlap as geomRectsOverlap } from './poseGeometry.ts';
 import { BODY_HURTBOXES, type Boss, type Imp } from './types.ts';
 
@@ -109,6 +109,16 @@ export function pickCompanionTarget(
     return pool[0]!.id;
   }
 
+  const bossEnemy = enemies.find((e) => e.id === state.boss.id);
+  if (
+    bossEnemy &&
+    comp.role === 'back' &&
+    !state.hero.swingActive &&
+    stance === 'aggressive'
+  ) {
+    return bossEnemy.id;
+  }
+
   const broken = enemies.filter((e) => e.armorBreakTimer > 0);
   const pool = broken.length > 0 ? broken : enemies;
   pool.sort((a, b) => dist(comp, a) - dist(comp, b));
@@ -160,11 +170,54 @@ function spreadIdlePoint(hero: { x: number; y: number }, role: Companion['role']
   return { x: hero.x + dx, y: hero.y + dy };
 }
 
-function spreadBossRingRadius(boss: Boss): number {
-  const b = bossVisualBounds(boss);
-  const halfW = (b.maxX - b.minX) / 2;
-  const halfH = (b.maxY - b.minY) / 2;
-  return Math.max(halfW, halfH) + 16;
+export function bossDrawnBodyRadius(boss: Boss): number {
+  let radius = 0;
+  for (const r of bossDrawnBodyRects(boss)) {
+    for (const px of [r.x, r.x + r.w]) {
+      for (const py of [r.y, r.y + r.h]) {
+        radius = Math.max(radius, Math.hypot(px - boss.x, py - boss.y));
+      }
+    }
+  }
+  return radius + 4;
+}
+
+/** Rotating spread companion that may step into melee range. */
+export function spreadAttackTurnId(state: SimState): string | null {
+  const live = state.companions.filter((c) => !c.ko && c.alive && c.stance === 'spread');
+  if (live.length === 0) return null;
+  const tick =
+    Math.floor(state.boss.stompPhase * 2 + state.hero.walkCycleFrame * 0.04) % live.length;
+  return live[tick]!.id;
+}
+
+function spreadEngageAngle(state: SimState, comp: Companion, boss: Boss): number {
+  const hero = state.hero;
+  const roleSlot = spreadRoleAngle(comp.role);
+  if (dist(hero, boss) < 90) {
+    const heroSide = Math.atan2(hero.y - boss.y, hero.x - boss.x);
+    return heroSide + Math.PI + roleSlot;
+  }
+  return roleSlot;
+}
+
+function spreadMeleeRingDist(state: SimState, comp: Companion, boss: Boss): number {
+  const bodyR = bossDrawnBodyRadius(boss);
+  const turnIn = spreadAttackTurnId(state) === comp.id;
+  return bodyR + (turnIn ? 12 : 24);
+}
+
+export function companionCanHitBoss(comp: Companion, boss: Boss): boolean {
+  if (!boss.alive) return false;
+  const dx = boss.x - comp.x;
+  const dy = boss.y - comp.y;
+  const face = facingFromAxes(dx, dy, comp.facing);
+  const weapon = companionWeaponRect(comp.x, comp.y, face);
+  for (const rect of bossDrawnBodyRects(boss)) {
+    if (geomRectsOverlap(weapon, rect)) return true;
+  }
+  const bodyR = bossDrawnBodyRadius(boss);
+  return dist(comp, boss) < COMPANION_MELEE_RANGE + bodyR * 0.45;
 }
 
 export function companionOverlapsBossBody(comp: Companion, boss: Boss): boolean {
@@ -221,9 +274,17 @@ export function spreadEngagePoint(
   const roleAngle = spreadRoleAngle(comp.role);
   const boss =
     state.boss.alive && target.id === state.boss.id ? state.boss : null;
-  const ring = boss ? spreadBossRingRadius(boss) : SPREAD_ATTACK_RING;
-  let wx = target.x + Math.cos(roleAngle) * ring;
-  let wy = target.y + Math.sin(roleAngle) * ring;
+  let wx: number;
+  let wy: number;
+  if (boss) {
+    const angle = spreadEngageAngle(state, comp, boss);
+    const ring = spreadMeleeRingDist(state, comp, boss);
+    wx = boss.x + Math.cos(angle) * ring;
+    wy = boss.y + Math.sin(angle) * ring;
+  } else {
+    wx = target.x + Math.cos(roleAngle) * SPREAD_ATTACK_RING;
+    wy = target.y + Math.sin(roleAngle) * SPREAD_ATTACK_RING;
+  }
   const hd = Math.hypot(wx - hero.x, wy - hero.y);
   if (hd < SPREAD_MIN_HERO_DIST && hd > 0.05) {
     const scale = SPREAD_MIN_HERO_DIST / hd;
@@ -465,6 +526,9 @@ export function companionCanStrike(
     companionOverlapsBossBody(comp, state.boss)
   ) {
     return false;
+  }
+  if (state.boss.alive && target.id === state.boss.id) {
+    return companionCanHitBoss(comp, state.boss);
   }
   return dist(comp, target) < COMPANION_MELEE_RANGE;
 }
