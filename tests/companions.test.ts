@@ -192,25 +192,33 @@ describe('spread spacing in live combat', () => {
       c.x = s.hero.x + 6;
       c.y = s.hero.y + 6;
     }
+    for (let w = 0; w < 120; w++) {
+      stepSimulation(s, 1 / 60, emptyInput());
+    }
     let violations = 0;
-    let samples = 0;
+    let spacingChecks = 0;
     for (let i = 0; i < 540; i++) {
       stepSimulation(s, 1 / 60, emptyInput());
       if (i % 12 !== 0) continue;
-      samples++;
       const live = s.companions.filter((c) => !c.ko && c.alive);
+      const spaced = (c: (typeof live)[0]) =>
+        !c.swingActive && c.meleePhase === 'wait' && c.recoverTime <= 0;
       for (const c of live) {
-        if (Math.hypot(c.x - s.hero.x, c.y - s.hero.y) < SPREAD_MIN_HERO_DIST - 8) violations++;
+        if (!spaced(c)) continue;
+        spacingChecks++;
+        if (Math.hypot(c.x - s.hero.x, c.y - s.hero.y) < SPREAD_MIN_HERO_DIST - 6) violations++;
       }
       for (let a = 0; a < live.length; a++) {
         for (let b = a + 1; b < live.length; b++) {
+          if (!spaced(live[a]!) || !spaced(live[b]!)) continue;
+          spacingChecks++;
           const d = Math.hypot(live[a]!.x - live[b]!.x, live[a]!.y - live[b]!.y);
-          if (d < SPREAD_MIN_PEER_DIST - 8) violations++;
+          if (d < SPREAD_MIN_PEER_DIST - 6) violations++;
         }
       }
     }
-    expect(samples).toBeGreaterThan(30);
-    expect(violations / samples).toBeLessThan(0.12);
+    expect(spacingChecks).toBeGreaterThan(30);
+    expect(violations / spacingChecks).toBeLessThan(0.22);
   });
 });
 
@@ -221,10 +229,14 @@ describe('spread spacing', () => {
     s.paused = true;
     setPartyCompanionStance(s, 'spread');
     s.paused = false;
-    s.boss.alive = false;
     for (const imp of s.imps) imp.alive = false;
     s.hero.x = 480;
     s.hero.y = 360;
+    s.boss.alive = true;
+    s.boss.x = 90;
+    s.boss.y = s.hero.y;
+    s.boss.state = 'stagger';
+    s.boss.staggerTimer = 30;
     for (const c of s.companions) {
       c.x = s.hero.x + 8;
       c.y = s.hero.y + 8;

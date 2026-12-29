@@ -107,6 +107,14 @@ export interface Companion extends EntityBase {
   /** Stable park spot while in Hold stance. */
   holdAnchorX: number;
   holdAnchorY: number;
+  /** Aggressive / spread melee state machine. */
+  meleePhase: 'seek' | 'recover' | 'wait';
+  standX: number;
+  standY: number;
+  stuckTime: number;
+  reachWaitTime: number;
+  recoverTime: number;
+  approachSide: number;
 }
 
 export interface Imp extends EntityBase {
@@ -186,7 +194,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.12-som-motion-fixes';
+export const VERSION = 'v0.2.13-som-motion-fixes';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {

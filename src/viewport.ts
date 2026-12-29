@@ -5,6 +5,8 @@ import type { HudLayout } from './ui.ts';
 export const CAMERA_ZOOM_DESKTOP = 1.85;
 export const CAMERA_ZOOM_PORTRAIT_NARROW = 2.75;
 export const CAMERA_FOLLOW_LAMBDA = 14;
+/** World units kept visible around hero feet when panning. */
+export const HERO_VIEW_MARGIN = 30;
 
 export interface ArenaCamera {
   cx: number;
@@ -76,10 +78,36 @@ export function stepArenaCamera(
   let viewLeft = desiredCx - viewW / 2;
   let viewTop = desiredCy - viewH / 2;
   ({ viewLeft, viewTop } = clampViewOrigin(viewLeft, viewTop, viewW, viewH));
+  ({ viewLeft, viewTop } = viewOriginKeepingHeroInView(
+    targetX,
+    targetY,
+    viewLeft,
+    viewTop,
+    viewW,
+    viewH,
+  ));
   return {
     cx: viewLeft + viewW / 2,
     cy: viewTop + viewH / 2,
   };
+}
+
+export function viewOriginKeepingHeroInView(
+  heroX: number,
+  heroY: number,
+  viewLeft: number,
+  viewTop: number,
+  viewW: number,
+  viewH: number,
+): { viewLeft: number; viewTop: number } {
+  const m = HERO_VIEW_MARGIN;
+  let vl = viewLeft;
+  let vt = viewTop;
+  if (heroX - m < vl) vl = heroX - m;
+  if (heroX + m > vl + viewW) vl = heroX + m - viewW;
+  if (heroY - m < vt) vt = heroY - m;
+  if (heroY + m > vt + viewH) vt = heroY + m - viewH;
+  return clampViewOrigin(vl, vt, viewW, viewH);
 }
 
 /** Legacy helper for tests/bootstrap — instant snap to protagonist. */
@@ -160,7 +188,7 @@ export function heroVisibleInViewport(
   hero: Pick<Hero, 'x' | 'y' | 'bodyR'>,
   vp: ArenaViewport,
 ): boolean {
-  const pad = hero.bodyR ?? 0;
+  const pad = Math.max(hero.bodyR ?? 0, HERO_VIEW_MARGIN);
   return (
     hero.x >= vp.viewLeft + pad &&
     hero.x <= vp.viewLeft + vp.viewW - pad &&

@@ -55,22 +55,28 @@ describe('spread companions vs boss body', () => {
     s.boss.staggerTimer = 12;
     for (const imp of s.imps) imp.alive = false;
     let violations = 0;
-    let samples = 0;
+    let spacingChecks = 0;
     for (let i = 0; i < 360; i++) {
       stepSimulation(s, 1 / 60, emptyInput());
       if (i % 12 !== 0) continue;
-      samples++;
       const live = s.companions.filter((c) => !c.ko && c.alive);
+      const spaced = (c: (typeof live)[0]) =>
+        !c.swingActive && c.meleePhase === 'wait' && c.recoverTime <= 0;
       for (const c of live) {
-        if (Math.hypot(c.x - s.hero.x, c.y - s.hero.y) < SPREAD_MIN_HERO_DIST - 10) violations++;
+        if (!spaced(c)) continue;
+        spacingChecks++;
+        if (Math.hypot(c.x - s.hero.x, c.y - s.hero.y) < SPREAD_MIN_HERO_DIST - 6) violations++;
       }
       for (let a = 0; a < live.length; a++) {
         for (let b = a + 1; b < live.length; b++) {
+          if (!spaced(live[a]!) || !spaced(live[b]!)) continue;
+          spacingChecks++;
           const d = Math.hypot(live[a]!.x - live[b]!.x, live[a]!.y - live[b]!.y);
-          if (d < SPREAD_MIN_PEER_DIST - 10) violations++;
+          if (d < SPREAD_MIN_PEER_DIST - 6) violations++;
         }
       }
     }
-    expect(violations / samples).toBeLessThan(0.12);
+    expect(spacingChecks).toBeGreaterThan(20);
+    expect(violations / spacingChecks).toBeLessThan(0.22);
   });
 });

@@ -1,22 +1,15 @@
 import {
-  ARENA,
   MAGMA_SLAM_RADIUS,
   type Companion,
   type CompanionStance,
   type SimState,
   type Vec2,
 } from './types.ts';
-import {
-  bodyHurtboxRect,
-  companionWeaponRect,
-  damageWithArmorBreak,
-  facingFromAxes,
-  weaponOverlapsHurtbox,
-} from './combat.ts';
+import { bodyHurtboxRect, damageWithArmorBreak } from './combat.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import { applyBossHitFeel, applyImpHitFeel } from './hitFeel.ts';
 import { bossDrawnBodyRects, rectsOverlap as geomRectsOverlap } from './poseGeometry.ts';
-import { BODY_HURTBOXES, type Boss, type Imp } from './types.ts';
+import { BODY_HURTBOXES, type Boss } from './types.ts';
 
 export const COMPANION_STRIKE = {
   windupEnd: 4,
@@ -29,7 +22,6 @@ export const COMPANION_HOLD_HERO_MELEE = 40;
 export const SPREAD_MIN_HERO_DIST = 72;
 export const SPREAD_MIN_PEER_DIST = 48;
 
-/** World Y of companion torso draw anchor (matches `drawCompanion`). */
 export function companionBodyAnchorY(feetY: number): number {
   return feetY - 14;
 }
@@ -149,27 +141,6 @@ export function enemyById(state: SimState, id: string | null): EnemyRef | null {
   return null;
 }
 
-export interface CompanionMoveIntent {
-  dx: number;
-  dy: number;
-}
-
-const SPREAD_ATTACK_RING = 42;
-
-function spreadRoleAngle(role: Companion['role']): number {
-  return role === 'front' ? -0.35 : role === 'flank' ? 2.35 : -2.05;
-}
-
-function spreadIdlePoint(hero: { x: number; y: number }, role: Companion['role']): {
-  x: number;
-  y: number;
-} {
-  const dx =
-    role === 'flank' ? -(SPREAD_MIN_HERO_DIST + 24) : role === 'back' ? 24 : SPREAD_MIN_HERO_DIST + 12;
-  const dy = role === 'back' ? SPREAD_MIN_PEER_DIST + 52 : 32;
-  return { x: hero.x + dx, y: hero.y + dy };
-}
-
 export function bossDrawnBodyRadius(boss: Boss): number {
   let radius = 0;
   for (const r of bossDrawnBodyRects(boss)) {
@@ -182,44 +153,6 @@ export function bossDrawnBodyRadius(boss: Boss): number {
   return radius + 4;
 }
 
-/** Rotating spread companion that may step into melee range. */
-export function spreadAttackTurnId(state: SimState): string | null {
-  const live = state.companions.filter((c) => !c.ko && c.alive && c.stance === 'spread');
-  if (live.length === 0) return null;
-  const tick =
-    Math.floor(state.boss.stompPhase * 2 + state.hero.walkCycleFrame * 0.04) % live.length;
-  return live[tick]!.id;
-}
-
-function spreadEngageAngle(state: SimState, comp: Companion, boss: Boss): number {
-  const hero = state.hero;
-  const roleSlot = spreadRoleAngle(comp.role);
-  if (dist(hero, boss) < 90) {
-    const heroSide = Math.atan2(hero.y - boss.y, hero.x - boss.x);
-    return heroSide + Math.PI + roleSlot;
-  }
-  return roleSlot;
-}
-
-function spreadMeleeRingDist(state: SimState, comp: Companion, boss: Boss): number {
-  const bodyR = bossDrawnBodyRadius(boss);
-  const turnIn = spreadAttackTurnId(state) === comp.id;
-  return bodyR + (turnIn ? 12 : 24);
-}
-
-export function companionCanHitBoss(comp: Companion, boss: Boss): boolean {
-  if (!boss.alive) return false;
-  const dx = boss.x - comp.x;
-  const dy = boss.y - comp.y;
-  const face = facingFromAxes(dx, dy, comp.facing);
-  const weapon = companionWeaponRect(comp.x, comp.y, face);
-  for (const rect of bossDrawnBodyRects(boss)) {
-    if (geomRectsOverlap(weapon, rect)) return true;
-  }
-  const bodyR = bossDrawnBodyRadius(boss);
-  return dist(comp, boss) < COMPANION_MELEE_RANGE + bodyR * 0.45;
-}
-
 export function companionOverlapsBossBody(comp: Companion, boss: Boss): boolean {
   if (!boss.alive) return false;
   const pad = comp.bodyR + 1;
@@ -229,7 +162,7 @@ export function companionOverlapsBossBody(comp: Companion, boss: Boss): boolean 
   return bossDrawnBodyRects(boss).some((r) => geomRectsOverlap(feet, r));
 }
 
-/** Push companion feet out of the boss drawn body (solid for spread). */
+/** Push companion feet out of the boss drawn body. */
 export function pushCompanionOutOfBossBody(state: SimState, comp: Companion): void {
   const boss = state.boss;
   if (!boss.alive || comp.ko) return;
@@ -244,14 +177,14 @@ export function pushCompanionOutOfBossBody(state: SimState, comp: Companion): vo
       const cy = Math.max(r.y, Math.min(comp.y, r.y + r.h));
       const dx = comp.x - cx;
       const dy = comp.y - cy;
-      const dist = Math.hypot(dx, dy) || 0.001;
+      const d = Math.hypot(dx, dy) || 0.001;
       const need = comp.bodyR + 3;
-      if (dist < need) {
-        const depth = need - dist;
+      if (d < need) {
+        const depth = need - d;
         if (depth > bestDepth) {
           bestDepth = depth;
-          bestPushX = (dx / dist) * depth;
-          bestPushY = (dy / dist) * depth;
+          bestPushX = (dx / d) * depth;
+          bestPushY = (dy / d) * depth;
         }
       }
     }
@@ -264,207 +197,13 @@ export function pushCompanionOutOfBossBody(state: SimState, comp: Companion): vo
   }
 }
 
-/** Distinct melee ring slot around a live target (spread combat). */
-export function spreadEngagePoint(
-  state: SimState,
-  comp: Companion,
-  target: EnemyRef,
-): { x: number; y: number } {
-  const hero = state.hero;
-  const roleAngle = spreadRoleAngle(comp.role);
-  const boss =
-    state.boss.alive && target.id === state.boss.id ? state.boss : null;
-  let wx: number;
-  let wy: number;
-  if (boss) {
-    const angle = spreadEngageAngle(state, comp, boss);
-    const ring = spreadMeleeRingDist(state, comp, boss);
-    wx = boss.x + Math.cos(angle) * ring;
-    wy = boss.y + Math.sin(angle) * ring;
-  } else {
-    wx = target.x + Math.cos(roleAngle) * SPREAD_ATTACK_RING;
-    wy = target.y + Math.sin(roleAngle) * SPREAD_ATTACK_RING;
-  }
-  const hd = Math.hypot(wx - hero.x, wy - hero.y);
-  if (hd < SPREAD_MIN_HERO_DIST && hd > 0.05) {
-    const scale = SPREAD_MIN_HERO_DIST / hd;
-    wx = hero.x + (wx - hero.x) * scale;
-    wy = hero.y + (wy - hero.y) * scale;
-  }
-  return { x: wx, y: wy };
-}
-
-export function spreadSeparationAdjust(
-  state: SimState,
-  comp: Companion,
-  wx: number,
-  wy: number,
-): { x: number; y: number } {
-  const hero = state.hero;
-  let x = wx;
-  let y = wy;
-  const hd = dist({ x, y }, hero);
-  if (hd < SPREAD_MIN_HERO_DIST && hd > 0.05) {
-    const push = (SPREAD_MIN_HERO_DIST - hd + 10) / hd;
-    x += ((x - hero.x) / hd) * push * 12;
-    y += ((y - hero.y) / hd) * push * 12;
-  }
-  for (const other of state.companions) {
-    if (other.id === comp.id || other.ko) continue;
-    const d = dist({ x, y }, other);
-    if (d < SPREAD_MIN_PEER_DIST && d > 0.05) {
-      const push = (SPREAD_MIN_PEER_DIST - d + 10) / d;
-      x += ((x - other.x) / d) * push * 12;
-      y += ((y - other.y) / d) * push * 12;
-    }
-  }
-  return { x, y };
-}
-
-/** Hard formation step when spread spacing is violated (combat-safe pass-through). */
-export function enforceSpreadFormation(state: SimState): void {
-  const hero = state.hero;
-  for (const comp of state.companions) {
-    if (comp.ko || comp.alive === false || comp.stance !== 'spread') continue;
-    const target = enemyById(state, comp.targetId);
-    const anchor = target
-      ? spreadEngagePoint(state, comp, target)
-      : spreadIdlePoint(hero, comp.role);
-    const goal = spreadSeparationAdjust(state, comp, anchor.x, anchor.y);
-    if (spreadSpacingSatisfied(state, comp)) continue;
-    const dx = goal.x - comp.x;
-    const dy = goal.y - comp.y;
-    const len = Math.hypot(dx, dy);
-    if (len < 0.25) continue;
-    const step = Math.min(comp.swingActive ? 3.2 : 6.5, len);
-    comp.x += (dx / len) * step;
-    comp.y += (dy / len) * step;
-  }
-  for (let pass = 0; pass < 2; pass++) {
-    for (const comp of state.companions) {
-      if (comp.ko || comp.stance !== 'spread') continue;
-      for (const other of state.companions) {
-        if (other.id === comp.id || other.ko) continue;
-        const d = dist(comp, other);
-        if (d >= SPREAD_MIN_PEER_DIST || d < 0.05) continue;
-        const push = (SPREAD_MIN_PEER_DIST - d + 2) / d;
-        comp.x += (comp.x - other.x) * push;
-        comp.y += (comp.y - other.y) * push;
-      }
-      const hd = dist(comp, hero);
-      if (hd < SPREAD_MIN_HERO_DIST && hd > 0.05) {
-        const push = (SPREAD_MIN_HERO_DIST - hd + 2) / hd;
-        comp.x += (comp.x - hero.x) * push;
-        comp.y += (comp.y - hero.y) * push;
-      }
-    }
-  }
-  for (const comp of state.companions) {
-    if (!comp.ko && comp.alive && comp.stance === 'spread') {
-      pushCompanionOutOfBossBody(state, comp);
-    }
-  }
-}
-
-/** Separation nudge while spread companions attack (even mid-swing). */
-export function applySpreadCombatNudge(state: SimState, comp: Companion): void {
-  if (comp.ko || comp.stance !== 'spread') return;
-  let sepX = 0;
-  let sepY = 0;
-  const hero = state.hero;
-  const hd = dist(comp, hero);
-  if (hd < SPREAD_MIN_HERO_DIST && hd > 0.05) {
-    const f = (SPREAD_MIN_HERO_DIST - hd + 6) / hd;
-    sepX += (comp.x - hero.x) * f;
-    sepY += (comp.y - hero.y) * f;
-  }
-  for (const other of state.companions) {
-    if (other.id === comp.id || other.ko) continue;
-    const d = dist(comp, other);
-    if (d < SPREAD_MIN_PEER_DIST && d > 0.05) {
-      const f = (SPREAD_MIN_PEER_DIST - d + 6) / d;
-      sepX += (comp.x - other.x) * f;
-      sepY += (comp.y - other.y) * f;
-    }
-  }
-  const len = Math.hypot(sepX, sepY);
-  if (len > 0.1) {
-    comp.x += (sepX / len) * Math.min(5, len);
-    comp.y += (sepY / len) * Math.min(5, len);
-  }
-  pushCompanionOutOfBossBody(state, comp);
-}
-
-export function spreadSpacingSatisfied(state: SimState, comp: Companion): boolean {
-  const hero = state.hero;
-  if (dist(comp, hero) < SPREAD_MIN_HERO_DIST) return false;
-  for (const other of state.companions) {
-    if (other.id === comp.id || other.ko) continue;
-    if (dist(comp, other) < SPREAD_MIN_PEER_DIST) return false;
-  }
-  return true;
-}
-
-export function companionMoveIntent(
-  state: SimState,
-  comp: Companion,
-  stance: CompanionStance,
-  target: EnemyRef | null,
-): CompanionMoveIntent {
-  const hero = state.hero;
-  const spacingOk = stance === 'spread' ? spreadSpacingSatisfied(state, comp) : true;
-  const speed =
-    stance === 'spread' ? (spacingOk ? 2.35 : 4.2) : 1.85;
-  let wantX = comp.x;
-  let wantY = comp.y;
-
-  if (stance === 'aggressive' && target) {
-    wantX = target.x;
-    wantY = target.y;
-  } else if (stance === 'hold') {
-    wantX = comp.holdAnchorX;
-    wantY = comp.holdAnchorY;
-  } else if (stance === 'spread') {
-    if (target) {
-      const engage = spreadEngagePoint(state, comp, target);
-      wantX = engage.x;
-      wantY = engage.y;
-    } else {
-      const idle = spreadIdlePoint(hero, comp.role);
-      wantX = idle.x;
-      wantY = idle.y;
-    }
-    if (!spacingOk) {
-      const idle = spreadIdlePoint(hero, comp.role);
-      wantX = wantX * 0.25 + idle.x * 0.75;
-      wantY = wantY * 0.25 + idle.y * 0.75;
-    }
-    if (stance === 'spread') {
-      const sep = spreadSeparationAdjust(state, comp, wantX, wantY);
-      wantX = sep.x;
-      wantY = sep.y;
-    }
-  }
-
-  if (stance !== 'aggressive' && isInBossDanger(state.boss, comp.x, comp.y)) {
-    const cx = state.boss.x;
-    const cy = state.boss.y + 28;
-    const d = dist(comp, { x: cx, y: cy }) || 1;
-    wantX = comp.x + ((comp.x - cx) / d) * 64;
-    wantY = comp.y + ((comp.y - cy) / d) * 64;
-    wantX = Math.min(ARENA.w - ARENA.pad, Math.max(ARENA.pad, wantX));
-    wantY = Math.min(ARENA.groundY, Math.max(ARENA.pad + 60, wantY));
-  }
-
-  const dx = Math.sign(wantX - comp.x) * Math.min(speed, Math.abs(wantX - comp.x));
-  const dy = Math.sign(wantY - comp.y) * Math.min(speed, Math.abs(wantY - comp.y));
-  return { dx, dy };
-}
-
 export function tryApplyQueuedStance(comp: Companion): void {
   if (comp.queuedStance === null || isCompanionActionBusy(comp)) return;
   comp.stance = comp.queuedStance;
   comp.queuedStance = null;
+  comp.meleePhase = 'seek';
+  comp.stuckTime = 0;
+  comp.reachWaitTime = 0;
 }
 
 export function requestCompanionStance(comp: Companion, stance: CompanionStance): void {
@@ -479,6 +218,9 @@ export function requestCompanionStance(comp: Companion, stance: CompanionStance)
   }
   comp.stance = stance;
   comp.queuedStance = null;
+  comp.meleePhase = 'seek';
+  comp.stuckTime = 0;
+  comp.reachWaitTime = 0;
 }
 
 export function companionIdAtWorldPoint(
@@ -490,47 +232,13 @@ export function companionIdAtWorldPoint(
   for (const c of companions) {
     if (c.ko || !c.alive) continue;
     const box = bodyHurtboxRect(c.x, c.y, BODY_HURTBOXES.companion);
-    if (wx < box.x || wx > box.x + box.w || wy < box.y || wy > box.y + box.h) {
-      continue;
-    }
+    if (wx < box.x || wx > box.x + box.w || wy < box.y || wy > box.y + box.h) continue;
     const cx = box.x + box.w / 2;
     const cy = box.y + box.h / 2;
     const d = Math.hypot(wx - cx, wy - cy);
     if (!best || d < best.d) best = { id: c.id, d };
   }
   return best?.id ?? null;
-}
-
-export function companionStrikeHitsTarget(
-  comp: Companion,
-  target: Imp | Boss,
-): boolean {
-  const hurtKind = 'hopPhase' in target ? 'imp' : 'boss';
-  const weapon = companionWeaponRect(comp.x, comp.y, comp.facing);
-  return weaponOverlapsHurtbox(weapon, target.x, target.y, BODY_HURTBOXES[hurtKind]);
-}
-
-export function companionCanStrike(
-  state: SimState,
-  comp: Companion,
-  stance: CompanionStance,
-  target: EnemyRef | null,
-): boolean {
-  if (!target || comp.attackCooldown > 0) return false;
-  if (stance === 'hold' && dist(target, state.hero) > COMPANION_HOLD_HERO_MELEE) return false;
-  if (stance === 'spread' && !spreadSpacingSatisfied(state, comp)) return false;
-  if (stance !== 'aggressive' && isInBossDanger(state.boss, comp.x, comp.y)) return false;
-  if (
-    state.boss.alive &&
-    target.id === state.boss.id &&
-    companionOverlapsBossBody(comp, state.boss)
-  ) {
-    return false;
-  }
-  if (state.boss.alive && target.id === state.boss.id) {
-    return companionCanHitBoss(comp, state.boss);
-  }
-  return dist(comp, target) < COMPANION_MELEE_RANGE;
 }
 
 export function applyCompanionStrikeDamage(
@@ -564,8 +272,9 @@ export function applyCompanionStrikeDamage(
   return 0;
 }
 
-/** Companion damage tuning for boss showcase (~50–60s). */
 export const COMPANION_DAMAGE = {
   magmaSlam: 22,
   impLunge: 5,
 } as const;
+
+export type { EnemyRef };

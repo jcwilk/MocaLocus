@@ -10,8 +10,10 @@ import {
   computeArenaViewport,
   createArenaCamera,
   heroVisibleInViewport,
+  HERO_VIEW_MARGIN,
   screenToWorld,
   stepArenaCamera,
+  viewOriginKeepingHeroInView,
   worldToScreen,
 } from '../src/viewport.ts';
 import { ARENA } from '../src/types.ts';
@@ -89,6 +91,56 @@ describe('zoomed camera follow', () => {
     expect(max.viewLeft).toBe(ARENA.w - viewW);
     expect(max.viewTop).toBe(ARENA.h - viewH);
   });
+});
+
+describe('hero visibility at arena edges (8 positions × 3 viewports)', () => {
+  const viewports = [
+    { w: 1280, h: 800, name: 'desktop' },
+    { w: 412, h: 915, name: 'portrait' },
+    { w: 915, h: 412, name: 'landscape' },
+  ] as const;
+  const inset = { x: ARENA.pad + 8, y: ARENA.pad + 60 };
+  const corners = [
+    { x: inset.x, y: inset.y },
+    { x: ARENA.w - ARENA.pad - 8, y: inset.y },
+    { x: inset.x, y: ARENA.groundY - 8 },
+    { x: ARENA.w - ARENA.pad - 8, y: ARENA.groundY - 8 },
+    { x: ARENA.w / 2, y: inset.y },
+    { x: ARENA.w / 2, y: ARENA.groundY - 8 },
+    { x: inset.x, y: (inset.y + ARENA.groundY) / 2 },
+    { x: ARENA.w - ARENA.pad - 8, y: (inset.y + ARENA.groundY) / 2 },
+  ] as const;
+
+  for (const vp of viewports) {
+    for (let i = 0; i < corners.length; i++) {
+      it(`${vp.name} keeps hero visible at edge/corner #${i + 1}`, () => {
+        const layout = computeHudLayout(vp.w, vp.h, false);
+        const zoom = arenaZoomForLayout(layout);
+        const { viewW, viewH } = cameraViewDimensions(zoom);
+        let cam = createArenaCamera(ARENA.w / 2, ARENA.h / 2);
+        const hero = corners[i]!;
+        for (let t = 0; t < 240; t++) {
+          cam = stepArenaCamera(cam, hero.x, hero.y, layout, 1 / 60);
+        }
+        const view = computeArenaViewport(layout, cam);
+        expect(
+          heroVisibleInViewport({ x: hero.x, y: hero.y, bodyR: HERO_VIEW_MARGIN }, view),
+        ).toBe(true);
+        let vl = cam.cx - viewW / 2;
+        let vt = cam.cy - viewH / 2;
+        ({ viewLeft: vl, viewTop: vt } = viewOriginKeepingHeroInView(
+          hero.x,
+          hero.y,
+          vl,
+          vt,
+          viewW,
+          viewH,
+        ));
+        expect(hero.x).toBeGreaterThanOrEqual(vl + HERO_VIEW_MARGIN - 0.5);
+        expect(hero.x).toBeLessThanOrEqual(vl + viewW - HERO_VIEW_MARGIN + 0.5);
+      });
+    }
+  }
 });
 
 describe('screen/world transform with zoom + pan', () => {

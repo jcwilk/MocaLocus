@@ -1,19 +1,19 @@
 import {
   applyCompanionStrikeDamage,
-  applySpreadCombatNudge,
-  enforceSpreadFormation,
   pushCompanionOutOfBossBody,
   COMPANION_DAMAGE,
   COMPANION_STRIKE,
-  companionCanStrike,
-  companionMoveIntent,
-  companionStrikeHitsTarget,
-  enemyById,
   isCompanionActionBusy,
   pickCompanionTarget,
   requestCompanionStance,
   tryApplyQueuedStance,
 } from './companions.ts';
+import {
+  clampCompanionFeet,
+  companionStrikeHitsTarget,
+  onCompanionSwingEnded,
+  planCompanionMelee,
+} from './companionMelee.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
 import { applyEntityDamage } from './entityDamage.ts';
@@ -124,6 +124,13 @@ function companionDefaults(
     | 'swingActive'
     | 'holdAnchorX'
     | 'holdAnchorY'
+    | 'meleePhase'
+    | 'standX'
+    | 'standY'
+    | 'stuckTime'
+    | 'reachWaitTime'
+    | 'recoverTime'
+    | 'approachSide'
   >,
 ): Companion {
   return {
@@ -137,6 +144,13 @@ function companionDefaults(
     swingActive: false,
     holdAnchorX: partial.x,
     holdAnchorY: partial.y,
+    meleePhase: 'seek',
+    standX: partial.x,
+    standY: partial.y,
+    stuckTime: 0,
+    reachWaitTime: 0,
+    recoverTime: 0,
+    approachSide: partial.role === 'front' ? 0 : partial.role === 'flank' ? 2 : 4,
   };
 }
 
@@ -1033,19 +1047,13 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
 
     const tgtId = pickCompanionTarget(state, comp, comp.stance);
     comp.targetId = tgtId;
-    const target = enemyById(state, tgtId);
 
     if (comp.swingActive) {
       comp.swingFrame += 1;
       if (comp.swingFrame === COMPANION_STRIKE.windupEnd && tgtId) {
-        const ref = enemyById(state, tgtId);
         const entity =
           state.boss.id === tgtId ? state.boss : state.imps.find((i) => i.id === tgtId);
-        if (
-          ref &&
-          entity &&
-          companionStrikeHitsTarget(comp, entity as Imp | Boss)
-        ) {
+        if (entity && companionStrikeHitsTarget(comp, state, entity as Imp | Boss)) {
           applyCompanionStrikeDamage(state, comp, tgtId);
         }
       }
@@ -1053,26 +1061,32 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         comp.swingActive = false;
         comp.swingFrame = 0;
         comp.attackCooldown = comp.role === 'front' ? 1.35 : comp.role === 'flank' ? 0.95 : 1.55;
+        onCompanionSwingEnded(comp, comp.stance);
       }
-      if (comp.stance === 'spread') applySpreadCombatNudge(state, comp);
+      clampCompanionFeet(comp);
+      pushCompanionOutOfBossBody(state, comp);
       comp.actionBusy = isCompanionActionBusy(comp);
       continue;
     }
 
     comp.attackCooldown -= dt;
+    const step = planCompanionMelee(state, comp, comp.stance, dt);
+    if (step.facing) comp.facing = step.facing;
     let bodies = actorsBlockingMover(state, comp.id);
-    if (comp.stance === 'spread') {
-      bodies = bodies.filter((b) => !state.companions.some((c) => c.id === b.id));
-    }
-    const intent = companionMoveIntent(state, comp, comp.stance, target);
-    if (intent.dx !== 0 || intent.dy !== 0) {
-      comp.facing = facingFromAxes(intent.dx, intent.dy, comp.facing);
+    if (
+      comp.meleePhase === 'seek' ||
+      comp.meleePhase === 'recover' ||
+      comp.meleePhase === 'wait' ||
+      comp.stance === 'spread'
+    ) {
+      const companionIds = new Set(state.companions.map((c) => c.id));
+      bodies = bodies.filter((b) => b.id !== state.boss.id && !companionIds.has(b.id));
     }
     const moved = trySlideMove(
       comp.x,
       comp.y,
-      intent.dx,
-      intent.dy,
+      step.dx,
+      step.dy,
       comp.bodyR,
       state.obstacles,
       bodies,
@@ -1081,17 +1095,17 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     );
     comp.x = moved.x;
     comp.y = moved.y;
+    clampCompanionFeet(comp);
     pushCompanionOutOfBossBody(state, comp);
     comp.animPhase += dt * 3;
 
-    if (companionCanStrike(state, comp, comp.stance, target)) {
+    if (step.startSwing) {
       comp.swingActive = true;
       comp.swingFrame = 0;
     }
     comp.actionBusy = isCompanionActionBusy(comp);
     if (comp.hp <= 0) koCompanion(comp);
   }
-  enforceSpreadFormation(state);
 
   for (const imp of state.imps) {
     if (!imp.alive) continue;
