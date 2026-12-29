@@ -2,10 +2,11 @@ import {
   MAGMA_SLAM_RADIUS,
   type Companion,
   type CompanionStance,
+  type Rect,
   type SimState,
   type Vec2,
 } from './types.ts';
-import { bodyHurtboxRect, damageWithArmorBreak } from './combat.ts';
+import { bodyHurtboxRect, damageWithArmorBreak, trySlideMove, type MoveBounds } from './combat.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import { applyBossHitFeel, applyImpHitFeel } from './hitFeel.ts';
 import { bossDrawnBodyRects, rectsOverlap as geomRectsOverlap } from './poseGeometry.ts';
@@ -166,38 +167,83 @@ export function companionOverlapsBossBody(comp: Companion, boss: Boss): boolean 
   return bossDrawnBodyRects(boss).some((r) => geomRectsOverlap(feet, r));
 }
 
-/** Push companion feet out of the boss drawn body. */
-export function pushCompanionOutOfBossBody(state: SimState, comp: Companion): void {
-  const boss = state.boss;
-  if (!boss.alive || comp.ko) return;
-  for (let pass = 0; pass < 6; pass++) {
-    if (!companionOverlapsBossBody(comp, boss)) return;
-    const rects = bossDrawnBodyRects(boss);
-    let bestPushX = 0;
-    let bestPushY = 0;
-    let bestDepth = 0;
-    for (const r of rects) {
-      const cx = Math.max(r.x, Math.min(comp.x, r.x + r.w));
-      const cy = Math.max(r.y, Math.min(comp.y, r.y + r.h));
-      const dx = comp.x - cx;
-      const dy = comp.y - cy;
-      const d = Math.hypot(dx, dy) || 0.001;
-      const need = comp.bodyR + 3;
-      if (d < need) {
-        const depth = need - d;
-        if (depth > bestDepth) {
-          bestDepth = depth;
-          bestPushX = (dx / d) * depth;
-          bestPushY = (dy / d) * depth;
-        }
+const EASE_OUT_OF_BOSS_MAX = 1.5;
+
+/**
+ * When the boss is not walking, ease a companion out of his drawn body (≤1.5 u/frame).
+ * Boss chase overlap is allowed; this is only for when he stops on top of someone.
+ */
+export function easeCompanionOutOfBossBodyWhenBossIdle(
+  comp: Companion,
+  boss: Boss,
+  obstacles: Rect[],
+  bounds: MoveBounds,
+): void {
+  if (!boss.alive || comp.ko || !companionOverlapsBossBody(comp, boss)) return;
+
+  let bestPushX = 0;
+  let bestPushY = 0;
+  let bestDepth = 0;
+  for (const r of bossDrawnBodyRects(boss)) {
+    const cx = Math.max(r.x, Math.min(comp.x, r.x + r.w));
+    const cy = Math.max(r.y, Math.min(comp.y, r.y + r.h));
+    const dx = comp.x - cx;
+    const dy = comp.y - cy;
+    const d = Math.hypot(dx, dy) || 0.001;
+    const need = comp.bodyR + 2;
+    if (d < need) {
+      const depth = need - d;
+      if (depth > bestDepth) {
+        bestDepth = depth;
+        bestPushX = (dx / d) * depth;
+        bestPushY = (dy / d) * depth;
       }
     }
-    if (bestDepth < 0.01) {
-      comp.x += comp.x < boss.x ? -8 : 8;
-      continue;
+  }
+  if (bestDepth < 0.01) {
+    const dx = comp.x - boss.x;
+    const dy = comp.y - boss.y;
+    const d = Math.hypot(dx, dy) || 1;
+    bestPushX = (dx / d) * EASE_OUT_OF_BOSS_MAX;
+    bestPushY = (dy / d) * EASE_OUT_OF_BOSS_MAX;
+  } else {
+    const mag = Math.hypot(bestPushX, bestPushY);
+    if (mag > EASE_OUT_OF_BOSS_MAX) {
+      const s = EASE_OUT_OF_BOSS_MAX / mag;
+      bestPushX *= s;
+      bestPushY *= s;
     }
-    comp.x += bestPushX;
-    comp.y += bestPushY;
+  }
+
+  const landed = trySlideMove(
+    comp.x,
+    comp.y,
+    bestPushX,
+    bestPushY,
+    comp.bodyR,
+    obstacles,
+    [],
+    bounds,
+    comp.id,
+  );
+  comp.x = landed.x;
+  comp.y = landed.y;
+}
+
+/** After boss movement: never shove companions while he walked; ease only when he stayed put. */
+export function easeCompanionsOutOfBossIfBossStationary(
+  state: SimState,
+  bossPrevX: number,
+  bossPrevY: number,
+  bounds: MoveBounds,
+): void {
+  const boss = state.boss;
+  if (!boss.alive) return;
+  const bossMoved = Math.hypot(boss.x - bossPrevX, boss.y - bossPrevY) > 0.06;
+  if (bossMoved) return;
+  for (const comp of state.companions) {
+    if (comp.ko || !comp.alive) continue;
+    easeCompanionOutOfBossBodyWhenBossIdle(comp, boss, state.obstacles, bounds);
   }
 }
 

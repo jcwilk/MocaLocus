@@ -1,6 +1,7 @@
 import {
   applyCompanionStrikeDamage,
-  pushCompanionOutOfBossBody,
+  companionOverlapsBossBody,
+  easeCompanionsOutOfBossIfBossStationary,
   COMPANION_DAMAGE,
   COMPANION_STRIKE,
   isCompanionActionBusy,
@@ -1196,7 +1197,6 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         }
       }
       clampCompanionFeet(comp);
-      pushCompanionOutOfBossBody(state, comp);
       comp.actionBusy = isCompanionActionBusy(comp);
       continue;
     }
@@ -1215,6 +1215,9 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     ) {
       const companionIds = new Set(state.companions.map((c) => c.id));
       bodies = bodies.filter((b) => b.id !== state.boss.id && !companionIds.has(b.id));
+    } else {
+      const companionIds = new Set(state.companions.map((c) => c.id));
+      bodies = bodies.filter((b) => !companionIds.has(b.id));
     }
     if (comp.sweepDodgePhase === 'moving') {
       bodies = bodies.filter((b) => b.id !== state.hero.id);
@@ -1222,6 +1225,8 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (comp.sweepDodgePhase === 'moving' && dodgeStep) {
       applySpreadSweepDodgeSlide(comp, step, state.obstacles, bodies, moveBounds);
     } else {
+      const prevCx = comp.x;
+      const prevCy = comp.y;
       const moved = trySlideMove(
         comp.x,
         comp.y,
@@ -1235,9 +1240,18 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       );
       comp.x = moved.x;
       comp.y = moved.y;
+      if (state.boss.alive) {
+        const wasClear = !companionOverlapsBossBody(
+          { ...comp, x: prevCx, y: prevCy },
+          state.boss,
+        );
+        if (wasClear && companionOverlapsBossBody(comp, state.boss)) {
+          comp.x = prevCx;
+          comp.y = prevCy;
+        }
+      }
     }
     clampCompanionFeet(comp);
-    pushCompanionOutOfBossBody(state, comp);
     comp.animPhase += dt * 3;
 
     if (step.startSwing) {
@@ -1248,9 +1262,6 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (comp.hp <= 0) koCompanion(comp);
   }
   enforcePartySoftSeparation(state);
-  for (const comp of state.companions) {
-    if (!comp.ko && comp.alive) pushCompanionOutOfBossBody(state, comp);
-  }
 
   const impDeps: ImpAiDeps = {
     obstacles: state.obstacles,
@@ -1273,6 +1284,8 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
 
   const boss = state.boss;
   if (boss.alive) {
+    const bossPrevX = boss.x;
+    const bossPrevY = boss.y;
     boss.stompPhase += dt * 4;
     if (boss.vulnerableTimer > 0) {
       boss.vulnerableTimer = Math.max(0, boss.vulnerableTimer - dt);
@@ -1317,6 +1330,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (feetOverlapObstacle(boss.x, boss.y, boss.bodyR, state.obstacles)) {
       nudgeFeetOutOfObstaclesGradual(boss, state.obstacles, moveBounds);
     }
+    easeCompanionsOutOfBossIfBossStationary(state, bossPrevX, bossPrevY, moveBounds);
     if (boss.hp <= 0) {
       boss.hp = 0;
       boss.alive = false;

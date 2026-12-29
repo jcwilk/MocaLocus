@@ -686,13 +686,8 @@ function pickApproachGoal(
   return best;
 }
 
-export function enforceImpSoftSeparation(
-  state: SimState,
-  bounds: MoveBounds,
-  obstacles: Rect[] = state.obstacles,
-): void {
+export function enforceImpSoftSeparation(state: SimState, bounds: MoveBounds): void {
   const live = state.imps.filter((i) => i.alive);
-  for (const imp of live) nudgeImpOutOfObstacles(imp, obstacles, bounds);
   const hero = state.hero;
   if (hero.alive) {
     for (const imp of live) {
