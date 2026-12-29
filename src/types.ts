@@ -186,7 +186,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.11-som-motion-fixes';
+export const VERSION = 'v0.2.12-som-motion-fixes';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {
@@ -211,7 +211,6 @@ export const ARENA = { w: 960, h: 540, groundY: 400, pad: 40 };
 export const ARENA_OBSTACLES: Rect[] = [
   { x: 180, y: 300, w: 52, h: 44 },
   { x: 720, y: 280, w: 48, h: 50 },
-  { x: 420, y: 220, w: 36, h: 80 },
   { x: 560, y: 320, w: 44, h: 40 },
   { x: 108, y: 340, w: 36, h: 36 },
   { x: 808, y: 330, w: 36, h: 40 },

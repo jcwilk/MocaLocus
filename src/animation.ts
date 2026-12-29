@@ -292,10 +292,12 @@ const walkSide: MinimalLimbPose[] = [
 
 const IDLE_POSE: MinimalLimbPose = fillWeaponDefaults({
   ...pose0(),
-  ...UPRIGHT_STANCE,
-  armDeg: 26,
+  torsoLeanX: 0,
+  legDegL: 179,
+  legDegR: 181,
+  armDeg: 10,
   offArmDeg: 118,
-  weaponDeg: 30,
+  weaponDeg: 12,
 });
 
 export function heroIdlePose(): MinimalLimbPose {

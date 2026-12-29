@@ -31,6 +31,7 @@ import {
   type MinimalLimbPose,
 } from './animation.ts';
 import { artifactPoseActive, artifactPoseHides } from './artifactPose.ts';
+import { playSurfaceScreenRect } from './humanoidRenderGeometry.ts';
 import {
   PAUSED_ACTION_IDS,
   PAUSED_ACTION_LABELS,
@@ -92,8 +93,6 @@ function drawMeadow(ctx: CanvasRenderingContext2D, m: RenderMetrics): void {
   const sky = ctx.createLinearGradient(x, y, x, y + h * 0.45);
   sky.addColorStop(0, '#87b8e8');
   sky.addColorStop(1, '#c8e8f8');
-  ctx.fillStyle = '#1a2818';
-  ctx.fillRect(m.drawX - (m.drawW / 12), m.drawY, m.drawW + m.drawW / 6, m.drawH);
   ctx.fillStyle = sky;
   ctx.fillRect(x, y, w, h);
 
@@ -175,7 +174,7 @@ function hurtTintStyle(frames: number): string | null {
 }
 
 function clipObstacleToPlaySurface(ob: Rect): Rect | null {
-  const inset = 28;
+  const inset = 36;
   const minX = ARENA.pad + inset;
   const maxX = ARENA.w - ARENA.pad - inset;
   const minY = ARENA.pad + 88;
@@ -214,7 +213,14 @@ function drawHumanoidPose(
   bodyColor: string,
   accent: string,
   pose: MinimalLimbPose,
-  opts: { weapon?: boolean; squash?: number; tremble?: number; hurtTintFrames?: number },
+  opts: {
+    weapon?: boolean;
+    squash?: number;
+    tremble?: number;
+    hurtTintFrames?: number;
+    offArmAttachY?: number;
+    offArmDeg?: number;
+  },
 ): void {
   const shake = opts.tremble ? s(m, opts.tremble) : 0;
   ctx.translate(s(m, pose.torsoOx + pose.torsoLeanX + shake), s(m, pose.torsoOy));
@@ -242,11 +248,14 @@ function drawHumanoidPose(
   ctx.restore();
 
   const hipY = bh / 2 - s(m, HUMANOID_DRAW.hipInset);
-  const legLen = s(m, HUMANOID_DRAW.feetToTorso - HUMANOID_DRAW.bodyH / 2 + HUMANOID_DRAW.hipInset);
-  drawLimbBar(ctx, m, -bw / 4, hipY, pose.legDegL, legLen, tint ?? accent);
-  drawLimbBar(ctx, m, bw / 4, hipY, pose.legDegR, legLen, tint ?? accent);
-  const offArmY = -bh / 2 + s(m, 9);
-  drawLimbBar(ctx, m, -bw / 2 + s(m, 1), offArmY, pose.offArmDeg, HUMANOID_DRAW.offArmLen, tint ?? accent);
+  const legLenW =
+    HUMANOID_DRAW.feetToTorso - HUMANOID_DRAW.bodyH / 2 + HUMANOID_DRAW.hipInset;
+  drawLimbBar(ctx, m, -bw / 4, hipY, pose.legDegL, legLenW, tint ?? accent);
+  drawLimbBar(ctx, m, bw / 4, hipY, pose.legDegR, legLenW, tint ?? accent);
+  const offArmAttachY = opts.offArmAttachY ?? 9;
+  const offArmDeg = opts.offArmDeg ?? pose.offArmDeg;
+  const offArmY = -bh / 2 + s(m, offArmAttachY);
+  drawLimbBar(ctx, m, -bw / 2 + s(m, 1), offArmY, offArmDeg, HUMANOID_DRAW.offArmLen, tint ?? accent);
   const weaponShoulderX = bw / 2 - s(m, 1);
   drawLimbBar(
     ctx,
@@ -369,12 +378,18 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
           weaponDeg: imp.animFrame < 5 ? -35 : 50,
         }
       : heroWalkPose(imp.facing, Math.floor(imp.hopPhase * 10));
+  const impVisualPose =
+    imp.facing === 'up' || imp.facing === 'down'
+      ? { ...lungePose, armDeg: imp.facing === 'up' ? 12 : -12 }
+      : lungePose;
   ctx.translate(p.x, p.y + hop);
-  drawHumanoidPose(ctx, m, imp.facing, '#7a4a9a', '#5a3080', lungePose, {
+  drawHumanoidPose(ctx, m, imp.facing, '#7a4a9a', '#5a3080', impVisualPose, {
     weapon: false,
     squash,
     tremble,
     hurtTintFrames: imp.hurtTintFrames,
+    offArmAttachY: 13,
+    offArmDeg: 198,
   });
   ctx.fillStyle = '#c490e0';
   ctx.beginPath();
@@ -969,6 +984,12 @@ export function renderFrame(
   ctx.rect(arenaClip.x, arenaClip.y, arenaClip.w, arenaClip.h);
   ctx.clip();
 
+  ctx.save();
+  const playClip = playSurfaceScreenRect(m);
+  ctx.beginPath();
+  ctx.rect(playClip.x, playClip.y, playClip.w, playClip.h);
+  ctx.clip();
+
   drawMeadow(ctx, m);
   for (const ob of state.obstacles) {
     const clipped = clipObstacleToPlaySurface(ob);
@@ -1023,6 +1044,7 @@ export function renderFrame(
   drawAllFloatingText(ctx, m, state);
   if (state.debugHitboxes) drawHitboxDebug(ctx, m, state);
 
+  ctx.restore();
   ctx.restore();
   ctx.restore();
   drawHud(ctx, state, layout, t, touchStickVisual);
