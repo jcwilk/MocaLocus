@@ -1,3 +1,4 @@
+import { setArtifactPoseSubject } from './artifactPose.ts';
 import { POSE_STEP_FRAMES } from './animation.ts';
 import { CHOP_STRIKE_FRAME } from './combat.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
@@ -7,6 +8,7 @@ import type { SimState } from './types.ts';
 
 /** Live artifact scenes (`?snapshot=`). Sim unpaused; `main.ts` freezes stepping while frozen. */
 export function applyArtifactScene(state: SimState, id: string): void {
+  setArtifactPoseSubject(null);
   state.phase = 'playing';
   state.paused = false;
   const hero = state.hero;
@@ -233,7 +235,96 @@ export function applyArtifactScene(state: SimState, id: string): void {
         c.stance = 'spread';
       }
       break;
-    default:
+    default: {
+      const poseMatch = id.match(
+        /^pose-(hero|companion|imp)-(idle|walk0|walk1|chop0|chop1|chop2)-(right|left|up|down)$/,
+      );
+      if (!poseMatch) break;
+      const who = poseMatch[1] as 'hero' | 'companion' | 'imp';
+      const mode = poseMatch[2] as 'idle' | 'walk0' | 'walk1' | 'chop0' | 'chop1' | 'chop2';
+      const facing = poseMatch[3] as import('./types.ts').Facing4;
+      setArtifactPoseSubject(who);
+      state.boss.alive = false;
+      state.hero.x = 480;
+      state.hero.y = 360;
+      state.hero.swingActive = false;
+      state.hero.state = 'idle';
+      state.hero.vx = 0;
+      state.hero.vy = 0;
+      for (const imp of state.imps) imp.alive = false;
+      for (const c of state.companions) {
+        c.alive = false;
+        c.ko = false;
+        c.swingActive = false;
+        c.animPhase = 0;
+      }
+      const cx = 480;
+      const cy = 360;
+      const applyChop = (swingFrame: number) => {
+        hero.swingActive = true;
+        hero.swingFrame = swingFrame;
+        hero.facing = facing;
+        hero.state = 'idle';
+        hero.x = cx;
+        hero.y = cy;
+      };
+      const applyWalk = (walkFrame: number) => {
+        hero.swingActive = false;
+        hero.facing = facing;
+        hero.state = 'move';
+        hero.walkCycleFrame = walkFrame;
+        hero.vx = 2;
+        hero.vy = 0;
+        hero.x = cx;
+        hero.y = cy;
+      };
+      if (who === 'hero') {
+        hero.facing = facing;
+        hero.vx = 0;
+        hero.vy = 0;
+        if (mode === 'idle') {
+          hero.swingActive = false;
+          hero.state = 'idle';
+        } else if (mode === 'walk0') applyWalk(0);
+        else if (mode === 'walk1') applyWalk(15);
+        else applyChop(Number(mode.replace('chop', '')) * POSE_STEP_FRAMES + 2);
+      } else if (who === 'companion') {
+        const comp = state.companions.find((c) => c.role === 'front')!;
+        comp.alive = true;
+        comp.x = cx;
+        comp.y = cy;
+        comp.facing = facing;
+        if (mode === 'idle') {
+          comp.swingActive = false;
+          comp.animPhase = 0;
+        } else if (mode === 'walk0') {
+          comp.swingActive = false;
+          comp.animPhase = 0;
+        } else if (mode === 'walk1') {
+          comp.swingActive = false;
+          comp.animPhase = 0.78;
+        } else {
+          comp.swingActive = true;
+          comp.swingFrame = Number(mode.replace('chop', '')) * POSE_STEP_FRAMES + 2;
+        }
+      } else {
+        const imp = state.imps[0]!;
+        imp.alive = true;
+        imp.x = cx;
+        imp.y = cy;
+        imp.facing = facing;
+        imp.charging = false;
+        if (mode === 'idle') {
+          imp.hopPhase = 0;
+        } else if (mode === 'walk0') {
+          imp.hopPhase = 0;
+        } else if (mode === 'walk1') {
+          imp.hopPhase = 1.55;
+        } else {
+          imp.hopPhase = Number(mode.replace('chop', '')) * 0.45 + 0.2;
+        }
+      }
       break;
+    }
   }
 }

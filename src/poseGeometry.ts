@@ -18,7 +18,9 @@ export const HUMANOID_DRAW = {
   bodyW: 12,
   bodyH: 16,
   headR: 6,
+  hipInset: 2,
   armLen: 7,
+  offArmLen: 4,
   bladeLen: 13,
   bladeThick: 6,
 } as const;
