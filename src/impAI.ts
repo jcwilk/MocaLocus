@@ -1,5 +1,10 @@
 import { IMP_LUNGE } from './animation.ts';
 import {
+  armPostChopSlow,
+  impWalkSpeedMultiplier,
+  tickPostChopSlow,
+} from './heroPostChopSlow.ts';
+import {
   bodiesOverlap,
   facingFromAxes,
   trySlideMove,
@@ -205,6 +210,7 @@ function moveImp(
   speed: number,
   deps: ImpAiDeps,
 ): number {
+  speed *= impWalkSpeedMultiplier(imp);
   const mag = Math.hypot(dx, dy);
   if (mag < 0.01) return 0;
   const step = mag <= 1.05 ? speed : Math.min(speed, mag);
@@ -274,8 +280,13 @@ export function impChargeLimbTuck(imp: Imp): {
   };
 }
 
-export function beginImpRetreat(imp: Imp, fromTarget: ImpTarget): void {
+export function beginImpRetreat(
+  imp: Imp,
+  fromTarget: ImpTarget,
+  opts?: { postAttackSlow?: boolean },
+): void {
   imp.aiPhase = 'retreat';
+  if (opts?.postAttackSlow) armPostChopSlow(imp);
   imp.charging = false;
   imp.animKind = 'hop';
   imp.animFrame = 0;
@@ -299,7 +310,7 @@ export function beginImpRetreat(imp: Imp, fromTarget: ImpTarget): void {
 
 export function cancelImpChargeForFastHit(imp: Imp, target: ImpTarget): void {
   if (imp.aiPhase !== 'charge' && !imp.charging) return;
-  beginImpRetreat(imp, target);
+  beginImpRetreat(imp, target, { postAttackSlow: false });
 }
 
 export function impTakeFastHit(imp: Imp): void {
@@ -735,6 +746,7 @@ export function stepImpAi(
   impIndex: number,
 ): void {
   if (!imp.alive) return;
+  tickPostChopSlow(imp, dt);
   nudgeImpOutOfObstacles(imp, deps.obstacles, deps.bounds);
   const target = resolveImpTarget(state, imp);
   if (!target) {
@@ -759,12 +771,15 @@ export function stepImpAi(
       if (hero.alive) nudgeImpOffActor(imp, hero.x, hero.y, hero.bodyR);
       const awayH = norm(imp.x - target.x, imp.y - target.y);
       const tangent = { x: -awayH.y, y: awayH.y };
+      const slowMult = impWalkSpeedMultiplier(imp);
+      const retreatProgressMin = 0.12 * Math.max(0.5, slowMult);
+      const retreatStuckMoveMin = 0.08 * Math.max(0.5, slowMult);
       let moved = 0;
       for (const h of retreatHeadings(imp, target, imp.retreatHeadingSlot)) {
         moved = moveImp(imp, h.x, h.y, WALK_SPEED * 1.35, deps);
-        if (moved > 0.12) break;
+        if (moved > retreatProgressMin) break;
       }
-      if (moved < 0.08) {
+      if (moved < retreatStuckMoveMin && imp.postChopSlowTimeLeft <= 0) {
         imp.retreatStuckFrames += 1;
         const sign = imp.retreatTangentSign >= 0 ? 1 : -1;
         const slideMoved = moveImp(
@@ -869,7 +884,7 @@ export function stepImpAi(
         }
       }
       if (imp.animFrame >= IMP_LUNGE.totalFrames) {
-        beginImpRetreat(imp, target);
+        beginImpRetreat(imp, target, { postAttackSlow: true });
       }
       break;
     }
@@ -895,7 +910,10 @@ export function stepImpAi(
         } else if (standDist <= imp.approachStuckAnchorDist - 3) {
           imp.approachStuckSince = state.elapsed;
           imp.approachStuckAnchorDist = standDist;
-        } else if (state.elapsed - imp.approachStuckSince >= 0.75) {
+        } else if (
+          imp.postChopSlowTimeLeft <= 0 &&
+          state.elapsed - imp.approachStuckSince >= 0.75
+        ) {
           const perp = { x: -toTarget.y, y: toTarget.x };
           const slot = imp.retreatHeadingSlot % 2 === 0 ? 1 : -1;
           imp.approachDetourDirX = perp.x * slot;
@@ -1019,6 +1037,8 @@ export function stepImpAi(
       } else if (goalDistBefore <= imp.approachStuckAnchorDist - 4) {
         imp.approachStuckSince = state.elapsed;
         imp.approachStuckAnchorDist = goalDistBefore;
+      } else if (imp.postChopSlowTimeLeft > 0) {
+        imp.approachStuckSince = state.elapsed;
       } else if (state.elapsed - imp.approachStuckSince >= 1) {
         const gained = imp.approachStuckAnchorDist - goalDistBefore;
         if (gained < 4) {
@@ -1064,7 +1084,7 @@ export function stepImpAi(
       if (goalDist <= imp.approachStuckBestDist - APPROACH_UNSTICK_DIST) {
         imp.approachStuckFrames = 0;
         imp.approachStuckBestDist = goalDist;
-      } else if (goalDist >= imp.approachStuckBestDist - 0.4) {
+      } else if (goalDist >= imp.approachStuckBestDist - 0.4 && imp.postChopSlowTimeLeft <= 0) {
         imp.approachStuckFrames += 1;
         if (imp.approachStuckFrames >= 4 && !imp.approachWaypointActive) {
           const block =
@@ -1120,4 +1140,5 @@ export function initImpAiFields(imp: Imp, index: number): void {
   imp.retreatStartY = 0;
   imp.retreatStartDistFromTarget = 0;
   imp.lungeDirLocked = false;
+  imp.postChopSlowTimeLeft = 0;
 }

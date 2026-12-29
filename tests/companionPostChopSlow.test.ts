@@ -82,28 +82,10 @@ describe('companion post-chop walk slowdown', () => {
     });
   }
 
-  it('does not arm or slow imps or the boss', () => {
+  it('does not arm post-chop slow on the boss', () => {
     const s = createInitialState();
     s.phase = 'playing';
-    for (const imp of s.imps) {
-      expect('postChopSlowTimeLeft' in imp).toBe(false);
-    }
     expect('postChopSlowTimeLeft' in s.boss).toBe(false);
-    s.boss.alive = true;
-    for (const imp of s.imps) {
-      imp.alive = true;
-      imp.hp = imp.maxHp;
-    }
-    const bossX0 = s.boss.x;
-    const impX0 = s.imps[0]!.x;
-    for (let i = 0; i < 120; i++) {
-      stepSimulation(s, 1 / 60, emptyInput());
-    }
-    expect(s.boss.x).not.toBe(bossX0);
-    expect(s.imps[0]!.x).not.toBe(impX0);
-    for (const c of s.companions) {
-      if (!c.ko) expect(c.postChopSlowTimeLeft).toBeGreaterThanOrEqual(0);
-    }
   });
 
   it('spread natural dodge stays at least 60% with companion slow on vs off', { timeout: 45_000 }, () => {

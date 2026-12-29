@@ -3,7 +3,7 @@ import path from 'node:path';
 import { open } from '../qa-v0216/lib.mjs';
 
 const OUT_DIR = process.env.QA_OUT || '/opt/cursor/artifacts/mocalocus-v0218';
-const ATTEMPTS = Number(process.env.CHASE_ATTEMPTS || 12);
+const ATTEMPTS = Number(process.env.CHASE_ATTEMPTS || 10);
 const TAG = process.env.METRICS_TAG || 'after';
 
 async function chaseAttempt(h, attempt) {

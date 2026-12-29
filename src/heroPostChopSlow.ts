@@ -61,3 +61,23 @@ export function scaleCompanionMeleeStep<T extends { dx: number; dy: number }>(
   if (m === 1) return step;
   return { ...step, dx: step.dx * m, dy: step.dy * m };
 }
+
+let impSlowTestOverride: boolean | null = null;
+
+/** Vitest / chase metrics: disable imp post-lunge slow to compare against older builds. */
+export function __testSetImpPostAttackSlowOverride(active: boolean | null): void {
+  impSlowTestOverride = active;
+}
+
+export function impPostAttackSlowEnabled(): boolean {
+  return impSlowTestOverride ?? true;
+}
+
+/** Imp walk speed mult after a lunge ends; never applies during charge/lunge travel. */
+export function impWalkSpeedMultiplier(
+  imp: PostChopSlowActor & { aiPhase?: string },
+): number {
+  if (!impPostAttackSlowEnabled()) return 1;
+  if (imp.aiPhase === 'lunge' || imp.aiPhase === 'charge') return 1;
+  return postChopWalkSpeedMultiplier(imp);
+}

@@ -557,6 +557,7 @@ export function createInitialState(): SimState {
       approachDetourDirY: 0,
       alternateTargetId: null,
       alternateTargetUntil: 0,
+      postChopSlowTimeLeft: 0,
     };
     initImpAiFields(imp, i);
     return imp;
@@ -688,7 +689,7 @@ function tickHeroRecharge(hero: Hero): void {
 function cancelImpCharge(state: SimState, imp: Imp, _fromJab: boolean): void {
   if (imp.aiPhase !== 'charge' && !imp.charging) return;
   const target = pickImpTarget(state, imp);
-  if (target) beginImpRetreat(imp, target);
+  if (target) beginImpRetreat(imp, target, { postAttackSlow: false });
   else imp.aiPhase = 'recharge';
   imp.chargeTimer = 0;
   imp.lungeCooldown = 0.85;

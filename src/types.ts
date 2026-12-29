@@ -172,6 +172,8 @@ export interface Imp extends EntityBase {
   approachDetourDirY: number;
   alternateTargetId: string | null;
   alternateTargetUntil: number;
+  /** Post-lunge walk slow (same curve as hero post-chop). */
+  postChopSlowTimeLeft: number;
 }
 
 export interface Boss extends EntityBase {
