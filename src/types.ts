@@ -93,6 +93,8 @@ export interface Hero extends EntityBase {
   walkSpotTarget: Vec2 | null;
   walkCycleFrame: number;
   flinchAnimFrame: number;
+  /** Seconds remaining of post-chop walk slowdown (hero only). */
+  postChopSlowTimeLeft: number;
 }
 
 export interface Companion extends EntityBase {
@@ -273,7 +275,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.16-boss-quick-sweep';
+export const VERSION = 'v0.2.18-post-chop-slowdown';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {

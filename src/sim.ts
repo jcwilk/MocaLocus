@@ -27,6 +27,11 @@ import {
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
 import { circlesOverlap } from './combat.ts';
+import {
+  armHeroPostChopSlow,
+  heroWalkSpeedMultiplier,
+  tickHeroPostChopSlow,
+} from './heroPostChopSlow.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import { applyBossHitFeel, applyImpHitFeel, tickHurtTint } from './hitFeel.ts';
 import {
@@ -351,6 +356,7 @@ export function createInitialState(): SimState {
     walkSpotTarget: null,
     walkCycleFrame: 0,
     flinchAnimFrame: 0,
+    postChopSlowTimeLeft: 0,
   };
 
   const companions: Companion[] = [
@@ -621,6 +627,7 @@ function finishHeroSwing(hero: Hero): void {
   hero.swingFrame = 0;
   hero.recharge = 0;
   if (hero.state === 'attack') hero.state = 'idle';
+  armHeroPostChopSlow(hero);
 }
 
 function tickHeroRecharge(hero: Hero): void {
@@ -1003,6 +1010,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   const hero = state.hero;
   if (hero.iFrames > 0) hero.iFrames -= dt;
   if (hero.shieldActive > 0) hero.shieldActive -= dt;
+  tickHeroPostChopSlow(hero, dt);
 
   if (hero.stateTimer > 0) {
     hero.stateTimer -= dt;
@@ -1071,7 +1079,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   if (canMove) {
       let stepVx = 0;
       let stepVy = 0;
-      const speedScale = 1;
+      const speedScale = heroWalkSpeedMultiplier(hero);
       if (keyboardMoving) {
         const vel = axisVelocity(input.moveAxis);
         stepVx = vel.vx * speedScale;
