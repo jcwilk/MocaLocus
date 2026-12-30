@@ -399,6 +399,27 @@ function drawEntityShadows(ctx: CanvasRenderingContext2D, m: RenderMetrics, stat
   if (state.boss.alive) drawOvalShadow(ctx, m, state.boss.x, state.boss.y, 28);
 }
 
+/** Ground stomp AoE telegraph — exact damage radius, under actor bodies. */
+function drawBossCloseStompGroundRing(
+  ctx: CanvasRenderingContext2D,
+  m: RenderMetrics,
+  state: SimState,
+): void {
+  const b = state.boss;
+  if (!state.boss.alive || b.state !== 'stompWindup') return;
+  const ringP = worldToScreen(b.x, b.y + 20, m);
+  const t = b.stompPhaseT;
+  const fillA = 0.12 + t * 0.18;
+  const rad = s(m, BOSS_CLOSE_PRESSURE.stompRadius);
+  ctx.fillStyle = `rgba(255, 120, 60, ${fillA})`;
+  ctx.beginPath();
+  ctx.ellipse(ringP.x, ringP.y, rad, rad * 0.35, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 120, 60, 0.92)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+}
+
 function drawHero(
   ctx: CanvasRenderingContext2D,
   m: RenderMetrics,
@@ -562,15 +583,6 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
     ctx.strokeStyle = `rgba(255, 235, 100, ${b.armorBreakFlash * 2})`;
     ctx.lineWidth = 5;
     ctx.strokeRect(p.x - s(m, 38), p.y - s(m, 34), s(m, 76), s(m, 62));
-  }
-  if (inCloseStomp && b.state === 'stompWindup') {
-    const ringP = worldToScreen(b.x, b.y + 20, m);
-    const rad = s(m, BOSS_CLOSE_PRESSURE.stompRadius * (0.55 + b.stompPhaseT * 0.45));
-    ctx.strokeStyle = `rgba(255, 120, 60, ${0.35 + b.stompPhaseT * 0.45})`;
-    ctx.lineWidth = 2 + b.stompPhaseT * 2;
-    ctx.beginPath();
-    ctx.ellipse(ringP.x, ringP.y, rad, rad * 0.35, 0, 0, Math.PI * 2);
-    ctx.stroke();
   }
   if (inQuickSweep) {
     const hub = worldToScreen(b.x, b.y + 14, m);
@@ -1152,6 +1164,7 @@ export function renderFrame(
   }
 
   drawEntityShadows(ctx, m, state);
+  drawBossCloseStompGroundRing(ctx, m, state);
   drawCompanionStanceOverlays(ctx, m, layout, state, t);
 
   type ActorLayer = { sortY: number; tie: string; draw: () => void };

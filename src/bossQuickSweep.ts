@@ -107,7 +107,12 @@ export function sweepHitsPartyMember(
   const rect = bossQuickSweepHitRect(bossX, bossY, dir);
   const box = bodyHurtboxRect(feetX, feetY, BODY_HURTBOXES[kind]);
   if (rectsOverlap(rect, box)) return true;
-  if (Math.hypot(feetX - bossX, feetY - bossY) <= bossBodyR + bodyR - 1) return true;
+  if (
+    kind === 'hero' &&
+    Math.hypot(feetX - bossX, feetY - bossY) <= bossBodyR + bodyR - 1
+  ) {
+    return true;
+  }
   if (!entityTouchesBoss(bossX, bossY, bossBodyR, feetX, feetY, bodyR)) return false;
   return partySideOfBoss(bossX, bossY, feetX, feetY) === dir;
 }

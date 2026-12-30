@@ -7,11 +7,11 @@ const BASE = process.env.PREVIEW_URL ?? 'http://127.0.0.1:4173';
 const OUT = '/opt/cursor/artifacts/boss-stomp-strip-v0225';
 
 const FRAMES = [
-  { label: 'windup-0', state: 'stompWindup', t: 0 },
-  { label: 'windup-mid', state: 'stompWindup', t: 0.55 },
-  { label: 'rise', state: 'stompStrike', t: 0.25 },
-  { label: 'drop', state: 'stompStrike', t: 0.75 },
-  { label: 'recover', state: 'stompRecover', t: 0.6 },
+  { label: 'crouch', state: 'stompWindup', t: 0.12 },
+  { label: 'rise', state: 'stompWindup', t: 0.45 },
+  { label: 'hold+ring', state: 'stompWindup', t: 0.92 },
+  { label: 'land', state: 'stompStrike', t: 0.98 },
+  { label: 'recover', state: 'stompRecover', t: 0.35 },
 ];
 
 async function waitPreview(page, tries = 30) {

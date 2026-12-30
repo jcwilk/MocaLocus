@@ -128,7 +128,7 @@ export function stepBossCloseStomp(state: SimState, dt: number): void {
     boss.stompPhaseT = 0;
     boss.stompStrikeResolved = false;
   } else if (boss.state === 'stompStrike') {
-    if (!boss.stompStrikeResolved && boss.stompPhaseT >= 0.5) {
+    if (!boss.stompStrikeResolved && boss.stompPhaseT >= 0.98) {
       resolveBossCloseStompHits(state);
       boss.stompStrikeResolved = true;
     }
@@ -156,47 +156,103 @@ export function tickBossCloseRangeHeroLinger(state: SimState, dt: number): void 
   }
 }
 
-/** Stomp wind-up / strike / recover poses (feet anchored). */
-export function bossCloseStompPose(
-  bossState: Boss['state'],
-  t: number,
-): { scaleY: number; scaleX: number; torsoOy: number; legLift: number; armDeg: number; offArmDeg: number } {
+export type BossCloseStompShape = {
+  scaleY: number;
+  scaleX: number;
+  torsoOy: number;
+  legLift: number;
+  armDeg: number;
+  offArmDeg: number;
+};
+
+function easeInQuad(u: number): number {
+  return u * u;
+}
+
+/** Feet stay on the boss ground anchor; shadow drawn separately at feet. */
+export function bossCloseStompPose(bossState: Boss['state'], t: number): BossCloseStompShape {
   const windup = bossState === 'stompWindup';
   const strike = bossState === 'stompStrike';
   const recover = bossState === 'stompRecover';
+
+  const CROUCH: BossCloseStompShape = {
+    scaleY: 0.85,
+    scaleX: 1.12,
+    torsoOy: 5,
+    legLift: 0,
+    armDeg: 38,
+    offArmDeg: -38,
+  };
+  const TALL: BossCloseStompShape = {
+    scaleY: 1.12,
+    scaleX: 0.93,
+    torsoOy: -6,
+    legLift: 18,
+    armDeg: -72,
+    offArmDeg: 72,
+  };
+  const LAND: BossCloseStompShape = {
+    scaleY: 0.8,
+    scaleX: 1.2,
+    torsoOy: 8,
+    legLift: 0,
+    armDeg: 52,
+    offArmDeg: -52,
+  };
+
   if (windup) {
-    const crouch = Math.min(1, t * 1.4);
-    return {
-      scaleY: 1 - crouch * 0.15,
-      scaleX: 1 + crouch * 0.12,
-      torsoOy: 4 + crouch * 6,
-      legLift: 0,
-      armDeg: 30 + crouch * 20,
-      offArmDeg: -30 - crouch * 20,
-    };
+    const u = Math.max(0, Math.min(1, t));
+    if (u < 1 / 3) {
+      const k = u / (1 / 3);
+      return {
+        scaleY: 1 + (CROUCH.scaleY - 1) * k,
+        scaleX: 1 + (CROUCH.scaleX - 1) * k,
+        torsoOy: CROUCH.torsoOy * k,
+        legLift: 0,
+        armDeg: CROUCH.armDeg * k,
+        offArmDeg: CROUCH.offArmDeg * k,
+      };
+    }
+    if (u < 2 / 3) {
+      const k = (u - 1 / 3) / (1 / 3);
+      return {
+        scaleY: CROUCH.scaleY + (TALL.scaleY - CROUCH.scaleY) * k,
+        scaleX: CROUCH.scaleX + (TALL.scaleX - CROUCH.scaleX) * k,
+        torsoOy: CROUCH.torsoOy + (TALL.torsoOy - CROUCH.torsoOy) * k,
+        legLift: TALL.legLift * k,
+        armDeg: CROUCH.armDeg + (TALL.armDeg - CROUCH.armDeg) * k,
+        offArmDeg: CROUCH.offArmDeg + (TALL.offArmDeg - CROUCH.offArmDeg) * k,
+      };
+    }
+    return { ...TALL };
   }
+
   if (strike) {
-    const rise = t < 0.35 ? t / 0.35 : 1;
-    const drop = t >= 0.55 ? (t - 0.55) / 0.45 : 0;
+    const drop = easeInQuad(Math.max(0, Math.min(1, t)));
     return {
-      scaleY: rise < 1 ? 1.05 + rise * 0.08 : 1.05 - drop * 0.25,
-      scaleX: rise < 1 ? 0.95 : 0.95 + drop * 0.15,
-      torsoOy: -8 * rise + 10 * drop,
-      legLift: rise * 14,
-      armDeg: -40 - rise * 50 + drop * 80,
-      offArmDeg: 40 + rise * 50 - drop * 80,
+      scaleY: TALL.scaleY + (LAND.scaleY - TALL.scaleY) * drop,
+      scaleX: TALL.scaleX + (LAND.scaleX - TALL.scaleX) * drop,
+      torsoOy: TALL.torsoOy + (LAND.torsoOy - TALL.torsoOy) * drop,
+      legLift: TALL.legLift * (1 - drop),
+      armDeg: TALL.armDeg + (LAND.armDeg - TALL.armDeg) * drop,
+      offArmDeg: TALL.offArmDeg + (LAND.offArmDeg - TALL.offArmDeg) * drop,
     };
   }
+
   if (recover) {
+    const holdEnd = 0.08 / BOSS_CLOSE_PRESSURE.stompRecoverSec;
+    if (t < holdEnd) return { ...LAND };
+    const k = (t - holdEnd) / (1 - holdEnd);
     return {
-      scaleY: 0.92 + t * 0.08,
-      scaleX: 1.08 - t * 0.08,
-      torsoOy: 4 - t * 4,
-      legLift: (1 - t) * 4,
-      armDeg: 20 - t * 20,
-      offArmDeg: -20 + t * 20,
+      scaleY: LAND.scaleY + (1 - LAND.scaleY) * k,
+      scaleX: LAND.scaleX + (1 - LAND.scaleX) * k,
+      torsoOy: LAND.torsoOy * (1 - k),
+      legLift: 0,
+      armDeg: LAND.armDeg * (1 - k),
+      offArmDeg: LAND.offArmDeg * (1 - k),
     };
   }
+
   return { scaleY: 1, scaleX: 1, torsoOy: 0, legLift: 0, armDeg: 0, offArmDeg: 0 };
 }
 
