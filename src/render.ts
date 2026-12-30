@@ -23,11 +23,8 @@ import {
 import {
   bossClawPose,
   heroChopPose,
-  heroFlinchOffset,
   heroIdlePose,
   heroWalkPose,
-  impFlinchSquash,
-  impFlinchTremble,
   type MinimalLimbPose,
 } from './animation.ts';
 import { artifactPoseActive, artifactPoseHides } from './artifactPose.ts';
@@ -42,6 +39,12 @@ import {
   isBossCloseStompState,
 } from './bossCloseStomp.ts';
 import { stompAoEScreenCircle } from './bossCloseStompGeometry.ts';
+import {
+  DEATH_ANIM_FRAMES,
+  applyVictimDrawToPose,
+  heroHurtDrawMods,
+  victimDrawMods,
+} from './victimHitVisual.ts';
 import { impChargeLimbTuck, impChargePoseLean } from './impAI.ts';
 import {
   PLAY_FIELD_FILL_COLOR,
@@ -324,9 +327,21 @@ function drawHumanoidPose(
     hurtTintFrames?: number;
     offArmAttachY?: number;
     offArmDeg?: number;
+    scaleX?: number;
+    scaleY?: number;
+    bodyRotDeg?: number;
+    liftPx?: number;
+    weaponBright?: boolean;
+    alpha?: number;
   },
 ): void {
   const shake = opts.tremble ? s(m, opts.tremble) : 0;
+  if (opts.alpha != null && opts.alpha < 1) ctx.globalAlpha *= opts.alpha;
+  ctx.translate(0, s(m, -(opts.liftPx ?? 0)));
+  if (opts.bodyRotDeg) ctx.rotate((opts.bodyRotDeg * Math.PI) / 180);
+  const sx = opts.scaleX ?? 1;
+  const sy = opts.scaleY ?? 1;
+  if (sx !== 1 || sy !== 1) ctx.scale(sx, sy);
   ctx.translate(s(m, pose.torsoOx + pose.torsoLeanX + shake), s(m, pose.torsoOy));
   const bw = s(m, 12);
   const bh = s(m, 16 - (opts.squash ?? 0));
@@ -375,8 +390,8 @@ function drawHumanoidPose(
     const chain = humanoidWeaponChainLocal(pose, facing);
     const hand = { x: s(m, chain.hand.x), y: s(m, chain.hand.y) };
     const tip = { x: s(m, chain.tip.x), y: s(m, chain.tip.y) };
-    ctx.strokeStyle = '#d8c880';
-    ctx.lineWidth = Math.max(2.5, s(m, 3));
+    ctx.strokeStyle = opts.weaponBright ? '#fff6b0' : '#d8c880';
+    ctx.lineWidth = Math.max(2.5, s(m, opts.weaponBright ? 3.6 : 3));
     ctx.beginPath();
     ctx.moveTo(hand.x, hand.y);
     ctx.lineTo(tip.x, tip.y);
@@ -423,24 +438,34 @@ function drawHero(
   ctx: CanvasRenderingContext2D,
   m: RenderMetrics,
   state: SimState,
-  t: number,
+  _t: number,
 ): void {
   if (artifactPoseHides('hero')) return;
   const h = state.hero;
   const p = worldToScreen(h.x, h.y - 14, m);
-  const hurtBlink = h.iFrames > 0 || h.hitReactionTimer > 0 || h.hurtTintFrames > 0;
   let pose =
     h.swingActive
       ? heroChopPose(h.facing, h.swingFrame)
       : h.state === 'move'
         ? heroWalkPose(h.facing, h.walkCycleFrame)
         : heroIdlePose();
-  const flinch = heroFlinchOffset(h.flinchAnimFrame, h.facing);
+  const hurtMods =
+    h.heroHurtFrame > 0 || h.hurtTintFrames > 0
+      ? heroHurtDrawMods(h)
+      : victimDrawMods(h);
+  pose = applyVictimDrawToPose(pose, hurtMods);
   ctx.save();
-  if (hurtBlink && Math.floor(t * 28) % 2 === 0) ctx.globalAlpha = 0.38;
-  ctx.translate(p.x + s(m, flinch.x), p.y + s(m, flinch.y));
-  if (flinch.tiltDeg) ctx.rotate((flinch.tiltDeg * Math.PI) / 180);
-  drawHumanoidPose(ctx, m, h.facing, '#3d6bb5', '#2d5088', pose, { weapon: true });
+  ctx.translate(p.x, p.y);
+  drawHumanoidPose(ctx, m, h.facing, '#3d6bb5', '#2d5088', pose, {
+    weapon: true,
+    hurtTintFrames: h.iFrames > 0 ? h.hurtTintFrames || 1 : h.hurtTintFrames,
+    scaleX: hurtMods.scaleX,
+    scaleY: hurtMods.scaleY,
+    bodyRotDeg: hurtMods.bodyRotDeg,
+    liftPx: hurtMods.liftPx,
+    weaponBright: h.weaponReadyFlash > 0,
+    alpha: hurtMods.alpha,
+  });
   if (h.shieldActive > 0) {
     ctx.strokeStyle = 'rgba(120, 200, 255, 0.75)';
     ctx.lineWidth = 3;
@@ -448,17 +473,14 @@ function drawHero(
     ctx.arc(0, 0, s(m, 22), 0, Math.PI * 2);
     ctx.stroke();
   }
-  if (h.rechargeReadyFlash > 0 && Math.floor(t * 20) % 2 === 0) {
-    ctx.strokeStyle = 'rgba(255, 255, 180, 0.9)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(-s(m, 12), -s(m, 18), s(m, 24), s(m, 30));
-  }
   ctx.restore();
 }
 
 function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState['imps'][0], t: number): void {
   if (artifactPoseHides('imp')) return;
-  if (!imp.alive) return;
+  const corpse =
+    !imp.alive && imp.deathAnimFrame >= 0 && imp.deathAnimFrame < DEATH_ANIM_FRAMES;
+  if (!imp.alive && !corpse) return;
   const p = worldToScreen(imp.x, imp.y - 12, m);
   const hop = Math.sin(imp.hopPhase) * s(m, 3);
   ctx.save();
@@ -470,11 +492,7 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
     ctx.arc(p.x, p.y + hop, s(m, 18), 0, Math.PI * 2);
     ctx.stroke();
   }
-  const squash =
-    imp.hitReactionTimer > 0 || imp.hurtTintFrames > 0
-      ? impFlinchSquash(Math.floor(Math.max(imp.hitReactionTimer, imp.hurtTintFrames / 60) * 60))
-      : 0;
-  const tremble = imp.hitReactionTimer > 0 ? impFlinchTremble(Math.floor(imp.hitReactionTimer * 60)) : 0;
+  const vMods = victimDrawMods(imp);
   const inLungeMotion = imp.aiPhase === 'lunge' || (imp.charging && imp.animKind === 'lunge');
   const inChargeWindup = imp.aiPhase === 'charge';
   const chargeTuck = inChargeWindup ? impChargeLimbTuck(imp) : null;
@@ -505,14 +523,18 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
     imp.facing === 'up' || imp.facing === 'down'
       ? { ...lungePose, armDeg: imp.facing === 'up' ? 12 : -12 }
       : lungePose;
+  const drawPose = applyVictimDrawToPose(impVisualPose, vMods);
   ctx.translate(p.x, p.y + hop);
-  drawHumanoidPose(ctx, m, imp.facing, '#7a4a9a', '#5a3080', impVisualPose, {
+  drawHumanoidPose(ctx, m, imp.facing, '#7a4a9a', '#5a3080', drawPose, {
     weapon: false,
-    squash,
-    tremble,
     hurtTintFrames: imp.hurtTintFrames,
     offArmAttachY: 13,
     offArmDeg: 198,
+    scaleX: vMods.scaleX,
+    scaleY: vMods.scaleY,
+    bodyRotDeg: vMods.bodyRotDeg,
+    liftPx: vMods.liftPx,
+    alpha: vMods.alpha,
   });
   ctx.fillStyle = '#c490e0';
   ctx.beginPath();
@@ -523,7 +545,21 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
 
 function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimState, t: number): void {
   const b = state.boss;
-  if (!b.alive) return;
+  const bossCorpse =
+    !b.alive && b.deathAnimFrame >= 0 && b.deathAnimFrame < DEATH_ANIM_FRAMES;
+  if (!b.alive && !bossCorpse) return;
+  if (bossCorpse) {
+    const p = worldToScreen(b.x, b.y - 22, m);
+    const mods = victimDrawMods(b, { bossHalf: true });
+    ctx.save();
+    ctx.globalAlpha = mods.alpha;
+    ctx.translate(p.x, p.y + s(m, -mods.liftPx));
+    ctx.rotate((mods.bodyRotDeg * Math.PI) / 180);
+    ctx.fillStyle = '#5a5a62';
+    ctx.fillRect(-s(m, 22), -s(m, 12), s(m, 44), s(m, 24));
+    ctx.restore();
+    return;
+  }
   const p = worldToScreen(b.x, b.y - 22, m);
   const inQuickSweep = isBossQuickSweepState(b.state);
   const inCloseStomp = isBossCloseStompState(b.state);
@@ -683,12 +719,23 @@ function drawCompanion(
   const accents = { front: '#2a6a42', flank: '#6a5030', back: '#3a5a72' };
   ctx.save();
   ctx.translate(p.x, p.y);
-  const pose = c.swingActive
-    ? heroChopPose(c.facing, c.swingFrame)
-    : c.animPhase < 0.01
-      ? heroIdlePose()
-      : heroWalkPose(c.facing, Math.floor(c.animPhase * 20));
-  drawHumanoidPose(ctx, m, c.facing, colors[c.role], accents[c.role], pose, { weapon: true });
+  const pose0 =
+    c.swingActive
+      ? heroChopPose(c.facing, c.swingFrame)
+      : c.animPhase < 0.01
+        ? heroIdlePose()
+        : heroWalkPose(c.facing, Math.floor(c.animPhase * 20));
+  const cMods = victimDrawMods(c);
+  const pose = applyVictimDrawToPose(pose0, cMods);
+  drawHumanoidPose(ctx, m, c.facing, colors[c.role], accents[c.role], pose, {
+    weapon: true,
+    hurtTintFrames: c.hurtTintFrames,
+    scaleX: cMods.scaleX,
+    scaleY: cMods.scaleY,
+    bodyRotDeg: cMods.bodyRotDeg,
+    liftPx: cMods.liftPx,
+    alpha: cMods.alpha,
+  });
   ctx.restore();
   if (c.swingActive && !artifactPoseActive()) {
     ctx.strokeStyle = 'rgba(255, 240, 180, 0.75)';

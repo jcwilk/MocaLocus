@@ -19,6 +19,9 @@ import {
 } from './combat.ts';
 import { applyImpHitFeel } from './hitFeel.ts';
 import { applyEntityDamage } from './entityDamage.ts';
+import { applyHeroLightHurt } from './heroHurt.ts';
+import * as audio from './audio.ts';
+import { beginVictimLightHit } from './victimHitVisual.ts';
 import { BODY_HURTBOXES, COMBAT, type Companion, type Hero, type Imp, type Rect, type SimState } from './types.ts';
 
 export type ImpAiPhase = 'approach' | 'charge' | 'lunge' | 'retreat' | 'recharge';
@@ -534,17 +537,10 @@ function applyLungeHits(
     imp.lungeHitIds.add(targets.hero.id);
     const dmg = 4;
     state.stats.damageTaken += dmg;
-    applyEntityDamage(targets.hero, dmg, false);
     targets.hero.recharge = 0;
-    targets.hero.rechargeReadyFlash = 0;
-    targets.hero.hurtTintFrames = 3;
-    targets.hero.hitFlash = 0.2;
-    targets.hero.hitReaction = 'flinch';
-    targets.hero.hitReactionTimer = 0;
-    if (targets.hero.hp <= 0) {
-      targets.hero.alive = false;
-      state.phase = 'defeat';
-    }
+    targets.hero.weaponReadyFlash = 0;
+    applyHeroLightHurt(state, targets.hero, dmg, imp.facing);
+    audio.sfxHit();
   };
   const hitCompanions = () => {
     for (const comp of targets.companions) {
@@ -569,8 +565,7 @@ function applyLungeHits(
       applyEntityDamage(comp, cdmg, false);
       comp.hurtTintFrames = 3;
       comp.hitFlash = 0.2;
-      comp.hitReaction = 'flinch';
-      comp.hitReactionTimer = 0;
+      beginVictimLightHit(comp, imp.facing);
       if (comp.hp <= 0) {
         comp.hp = 0;
         comp.ko = true;

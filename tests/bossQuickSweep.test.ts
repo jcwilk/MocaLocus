@@ -127,7 +127,8 @@ describe('boss quick sweep', () => {
     resolveBossQuickSweepHits(s);
     expect(s.hero.vx).toBe(4);
     expect(s.hero.vy).toBe(-2);
-    expect(s.hero.hitReactionTimer).toBe(0);
+    expect(s.hero.hitReactionTimer).toBeGreaterThan(0);
+    expect(s.hero.heroHurtFrame).toBe(0);
   });
 
   it('runs sweeps in chase without entering windup at the same time', () => {

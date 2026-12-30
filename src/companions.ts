@@ -8,6 +8,7 @@ import {
 import { bodyHurtboxRect, damageWithArmorBreak } from './combat.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import { applyBossHitFeel, applyImpHitFeel } from './hitFeel.ts';
+import { beginDeathAnim } from './victimHitVisual.ts';
 import { bossDrawnBodyRects, rectsOverlap as geomRectsOverlap } from './poseGeometry.ts';
 import { BODY_HURTBOXES, type Boss } from './types.ts';
 
@@ -257,6 +258,7 @@ export function applyCompanionStrikeDamage(
     applyBossHitFeel(state.boss, 'flinch', { movementLock: false });
     if (state.boss.hp <= 0) {
       state.boss.hp = 0;
+      beginDeathAnim(state.boss);
       state.boss.alive = false;
       state.boss.state = 'dead';
     }
@@ -266,9 +268,13 @@ export function applyCompanionStrikeDamage(
   if (imp) {
     dmg = damageWithArmorBreak(dmg, imp.armorBreakTimer);
     applyEntityDamage(imp, dmg, false);
-    applyImpHitFeel(imp, 'flinch', { movementLock: false });
+    applyImpHitFeel(imp, 'flinch', {
+      movementLock: false,
+      fromFacing: comp.facing,
+    });
     if (imp.hp <= 0) {
       imp.hp = 0;
+      beginDeathAnim(imp);
       imp.alive = false;
     }
     return dmg;

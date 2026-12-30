@@ -59,7 +59,22 @@ import {
   tickPostChopSlow,
 } from './heroPostChopSlow.ts';
 import { applyEntityDamage } from './entityDamage.ts';
-import { applyBossHitFeel, applyImpHitFeel, tickHurtTint } from './hitFeel.ts';
+import {
+  applyBossHitFeel,
+  applyEnemyHitFeel,
+  applyImpHitFeel,
+  tickHurtTint,
+} from './hitFeel.ts';
+import * as audio from './audio.ts';
+import { applyHeroBossHitHurt } from './heroHurt.ts';
+import {
+  beginDeathAnim,
+  knockbackTravelDeltaPx,
+  KNOCKBACK_TRAVEL_FRAMES,
+  tickHeroHurtFrame,
+  tickVictimVisualFrame,
+  victimVisualDefaults,
+} from './victimHitVisual.ts';
 import {
   ARENA,
   ARENA_OBSTACLES,
@@ -87,7 +102,6 @@ import {
   damageNumberOffset,
   damageWithArmorBreak,
   axisVelocity,
-  classifyHitReaction,
   facingFromAxes,
   heroSwingMoveInputLocked,
   isDamageNumberSettling,
@@ -116,7 +130,7 @@ import {
   stepImpAi,
   type ImpAiDeps,
 } from './impAI.ts';
-import { heroChopHitFrame, HERO_FLINCH } from './animation.ts';
+import { heroChopHitFrame } from './animation.ts';
 import {
   heroChopConnectsToImp,
   pickHeroCloseSwingFacing,
@@ -313,6 +327,26 @@ function pushKnockbackClipped(
   );
 }
 
+function stepKnockbackVictims(state: SimState): void {
+  const victims = [
+    state.boss,
+    ...state.imps,
+    ...state.companions.filter((c) => c.alive && !c.ko),
+  ];
+  for (const victim of victims) {
+    if (victim.hitReaction !== 'knockback') continue;
+    if (victim.knockbackTravelFrame >= KNOCKBACK_TRAVEL_FRAMES) continue;
+    const delta = knockbackTravelDeltaPx(
+      victim.knockbackTravelFrame,
+      victim.knockbackTravelTotal,
+    );
+    if (delta > 0) {
+      pushKnockbackClipped(state, victim, victim.hitFromFacing, delta);
+    }
+    victim.knockbackTravelFrame += 1;
+  }
+}
+
 /** Collision actors for a mover; only the hero passes through party and enemies. */
 function actorsBlockingMover(state: SimState, selfId: string): ActorBody[] {
   if (selfId === state.hero.id) return [];
@@ -359,6 +393,7 @@ export function createInitialState(): SimState {
     hurtTintFrames: 0,
     armorBreakTimer: 0,
     armorBreakFlash: 0,
+    ...victimVisualDefaults(),
     state: 'idle',
     stateTimer: 0,
     dodgeDir: vec(1, 0),
@@ -380,6 +415,10 @@ export function createInitialState(): SimState {
     walkSpotTarget: null,
     walkCycleFrame: 0,
     flinchAnimFrame: 0,
+    heroHurtFrame: 0,
+    heroHurtStrong: false,
+    heroHurtFromFacing: 'down',
+    weaponReadyFlash: 0,
     postChopSlowTimeLeft: 0,
   };
 
@@ -400,6 +439,7 @@ export function createInitialState(): SimState {
       hurtTintFrames: 0,
       armorBreakTimer: 0,
       armorBreakFlash: 0,
+      ...victimVisualDefaults(),
       attackCooldown: 0.6,
       animPhase: 0,
       facing: 'down',
@@ -420,6 +460,7 @@ export function createInitialState(): SimState {
       hurtTintFrames: 0,
       armorBreakTimer: 0,
       armorBreakFlash: 0,
+      ...victimVisualDefaults(),
       attackCooldown: 0.8,
       animPhase: 0.3,
       facing: 'left',
@@ -440,6 +481,7 @@ export function createInitialState(): SimState {
       hurtTintFrames: 0,
       armorBreakTimer: 0,
       armorBreakFlash: 0,
+      ...victimVisualDefaults(),
       attackCooldown: 1.1,
       animPhase: 0.6,
       facing: 'down',
@@ -461,6 +503,7 @@ export function createInitialState(): SimState {
     hurtTintFrames: 0,
     armorBreakTimer: 0,
     armorBreakFlash: 0,
+    ...victimVisualDefaults(),
     state: 'chase',
     windupTimer: 0,
     windupTotal: TIMING.windupDuration,
@@ -518,6 +561,7 @@ export function createInitialState(): SimState {
       hurtTintFrames: 0,
       armorBreakTimer: 0,
       armorBreakFlash: 0,
+      ...victimVisualDefaults(),
       hopPhase: i * 0.7,
       lungeCooldown: 0.8 + i * 0.2,
       facing: 'down',
@@ -679,13 +723,15 @@ function finishHeroSwing(hero: Hero): void {
 
 function tickHeroRecharge(hero: Hero): void {
   if (hero.swingActive) return;
+  const wasFull = hero.recharge >= hero.rechargeMax;
   if (hero.recharge < hero.rechargeMax) {
     hero.recharge = Math.min(hero.rechargeMax, hero.recharge + 1);
   }
-  if (hero.recharge >= hero.rechargeMax) {
-    hero.rechargeReadyFlash = Math.max(hero.rechargeReadyFlash, 12);
-  } else if (hero.rechargeReadyFlash > 0) {
-    hero.rechargeReadyFlash -= 1;
+  if (!wasFull && hero.recharge >= hero.rechargeMax) {
+    hero.weaponReadyFlash = 2;
+  }
+  if (hero.weaponReadyFlash > 0) {
+    hero.weaponReadyFlash -= 1;
   }
 }
 
@@ -778,18 +824,40 @@ function applyMeleeToTarget(
   }
   const reaction = swingHitReaction(recharge, rechargeMax);
   const fast = !full;
+  const knock = full ? swingPushPower(recharge, rechargeMax) : 0;
   if (target === state.boss) {
     applyBossHitFeel(target, reaction, { movementLock: false });
+    const boss = state.boss;
+    const bossBusy =
+      boss.state === 'windup' ||
+      boss.state === 'detonate' ||
+      boss.state === 'sweepWindup' ||
+      boss.state === 'sweepStrike' ||
+      boss.state === 'sweepRecover' ||
+      boss.state === 'stompWindup' ||
+      boss.state === 'stompStrike' ||
+      boss.state === 'stompRecover';
+    if (!bossBusy) {
+      applyEnemyHitFeel(target, reaction, {
+        fromFacing: attackerFacing,
+        knockbackPx: knock > 0 ? knock : undefined,
+        movementLock: false,
+      });
+    }
   } else if ('hopPhase' in target) {
-    applyImpHitFeel(target, reaction, { movementLock: !fast });
+    applyImpHitFeel(target, reaction, {
+      movementLock: !fast && reaction !== 'flinch',
+      fromFacing: attackerFacing,
+      knockbackPx: knock > 0 ? knock : undefined,
+    });
   }
-  if (full) {
-    const knock = swingPushPower(recharge, rechargeMax);
-    pushKnockbackClipped(state, target, attackerFacing, knock);
+  if (willApplyDamage) {
+    audio.sfxHit();
   }
-  spawnParticle(state, target.x, target.y - 16, 'spark', 42, 5);
+  spawnParticle(state, target.x, target.y - 16, 'spark', 42, 8);
   if (target.hp <= 0) {
     target.hp = 0;
+    beginDeathAnim(target);
     target.alive = false;
     if (target === state.boss) state.boss.state = 'dead';
   }
@@ -886,7 +954,7 @@ export function resolveMagmaBurst(state: SimState): void {
     invalidateActorPathsAfterObstacleChange(state.boss, state.imps);
   }
 
-  spawnParticle(state, cx, cy, 'magma', 25, 24);
+  spawnParticle(state, cx, cy, 'magma', 25, 16);
   state.screenShake = 0.35;
 
   if (state.hero.shieldActive > 0) {
@@ -910,20 +978,9 @@ export function resolveMagmaBurst(state: SimState): void {
     attackLineBlockedByObstacles(coverOx, coverOy, state.hero.x, state.hero.y, standingForCover);
   if (heroDist <= MAGMA_SLAM_RADIUS && !entitySettling(state.hero) && !heroCovered) {
     const dmg = BOSS_DANGER.magmaSlamHeroDamage;
-    state.hero.hp = Math.max(0, state.hero.hp - dmg);
-    state.stats.damageTaken += dmg;
     spawnDamageNumber(state.hero, `-${dmg}`, false);
-    state.hero.hitReaction = classifyHitReaction(dmg, state.hero.maxHp);
-    state.hero.hitReactionTimer =
-      state.hero.hitReaction === 'knockback' || state.hero.hitReaction === 'knockdown'
-        ? 0.35
-        : 0;
-    state.hero.hurtTintFrames = 3;
-    state.hero.hitFlash = 0.35;
-    if (state.hero.hp <= 0) {
-      state.hero.alive = false;
-      state.phase = 'defeat';
-    }
+    audio.sfxHit();
+    applyHeroBossHitHurt(state, state.hero, dmg, state.boss.facing, true);
   }
 
   for (const comp of state.companions) {
@@ -1103,14 +1160,11 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
   };
 
-  if (hero.hitReaction !== 'none' || hero.hurtTintFrames > 0) {
-    hero.flinchAnimFrame = Math.min(
-      HERO_FLINCH.totalFrames - 1,
-      hero.flinchAnimFrame + 1,
-    );
-  } else {
-    hero.flinchAnimFrame = 0;
-  }
+  tickHeroHurtFrame(hero, dt);
+  stepKnockbackVictims(state);
+  for (const imp of state.imps) tickVictimVisualFrame(imp, dt);
+  tickVictimVisualFrame(state.boss, dt);
+  for (const comp of state.companions) tickVictimVisualFrame(comp, dt);
   tickDamageNumbers(hero);
   tickDamageNumbers(state.boss);
   for (const imp of state.imps) tickDamageNumbers(imp);

@@ -1,6 +1,7 @@
 import { attackLineBlockedByObstacles } from './obstacleCover.ts';
 import { applyEntityDamage } from './entityDamage.ts';
-import { applyEnemyHitFeel } from './hitFeel.ts';
+import { applyHeroBossHitHurt } from './heroHurt.ts';
+import { beginVictimLightHit } from './victimHitVisual.ts';
 import { BOSS_CLOSE_PRESSURE } from './bossDanger.ts';
 import { bossAttackWarningAllowed, scheduleBossAttackGap } from './bossAttackGap.ts';
 import { entityInBossCloseRange } from './bossCloseRange.ts';
@@ -59,20 +60,14 @@ function applyStompHero(state: SimState, hero: Hero): void {
   }
   const dmg = BOSS_CLOSE_PRESSURE.stompHeroDamage;
   state.stats.damageTaken += dmg;
-  applyEntityDamage(hero, dmg, false);
-  applyEnemyHitFeel(hero, 'flinch', { movementLock: false });
-  if (hero.hp <= 0) {
-    hero.alive = false;
-    state.phase = 'defeat';
-  }
+  applyHeroBossHitHurt(state, hero, dmg, state.boss.facing, true);
 }
 
 function applyStompCompanion(comp: Companion, dmg: number): void {
   applyEntityDamage(comp, dmg, false);
   comp.hurtTintFrames = 3;
   comp.hitFlash = 0.2;
-  comp.hitReaction = 'flinch';
-  comp.hitReactionTimer = 0;
+  beginVictimLightHit(comp, 'down');
   if (comp.hp <= 0) {
     comp.hp = 0;
     comp.ko = true;
