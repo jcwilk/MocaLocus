@@ -111,6 +111,9 @@ export function resolveTacticalBannerRect(base: Rect, canvasW: number, measuredT
   return { ...base, x, w };
 }
 
+/** Landscape screens this short (CSS px) are treated as phones held sideways. */
+export const PHONE_LANDSCAPE_MAX_H = 480;
+
 export function computeHudLayout(
   width: number,
   height: number,
@@ -242,6 +245,10 @@ export function computeHudLayout(
   );
 
   const touchControls = computeTouchControlsLayout(arena, width, height, touchSignals);
+  // A phone held sideways is too short to give the bars their own strips, so the
+  // field fills the screen and the bars and buttons sit on top of it.
+  const phoneLandscape = !isPortrait && height <= PHONE_LANDSCAPE_MAX_H;
+  const fieldArena = phoneLandscape ? r('arena', 0, 0, width, height) : arena;
 
   const allInteractive = [
     pauseBtn,
@@ -271,7 +278,7 @@ export function computeHudLayout(
     pausedActions,
     pausedStances,
     pausedCompanionSelect,
-    arena,
+    arena: fieldArena,
     splashPlay,
     summaryPlayAgain,
     allInteractive,
