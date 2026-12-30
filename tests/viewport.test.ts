@@ -33,13 +33,20 @@ describe('world shown per screen', () => {
     }
   });
 
-  it('upright phones show 180 units across, sideways phones 230 units tall', () => {
+  it('upright phones show 180 units across, sideways phones 250 units tall', () => {
     for (const [w, h] of [[412, 915], [412, 785], [360, 640]] as const) {
       expect(shown(w, h).viewW).toBeCloseTo(PHONE_PORTRAIT_VIEW_W, 4);
     }
     for (const [w, h] of [[915, 412], [850, 360], [740, 360]] as const) {
       expect(shown(w, h).viewH).toBeCloseTo(PHONE_LANDSCAPE_VIEW_H, 4);
     }
+  });
+
+  it('sideways phones keep about 160 units visible above the hero', () => {
+    const layout = computeHudLayout(915, 412, false);
+    let cam = createArenaCamera(480, 300);
+    for (let i = 0; i < 240; i++) cam = stepArenaCamera(cam, 480, 270, layout, 1 / 60);
+    expect(270 - computeArenaViewport(layout, cam).viewTop).toBeCloseTo(160, 0);
   });
 
   it('never shows more than the field and its margin', () => {

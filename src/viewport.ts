@@ -34,7 +34,9 @@ export function createArenaCamera(cx: number, cy: number): ArenaCamera {
 /** Phones show a fixed slice of the world: this many units across when upright... */
 export const PHONE_PORTRAIT_VIEW_W = 180;
 /** ...and this many units top to bottom when held sideways. */
-export const PHONE_LANDSCAPE_VIEW_H = 230;
+export const PHONE_LANDSCAPE_VIEW_H = 250;
+/** Sideways phones keep the hero this far below center, so raised weapons above stay in view. */
+export const PHONE_LANDSCAPE_LOOK_UP = 35;
 
 export type ArenaScreenKind = 'desktop' | 'phone-portrait' | 'phone-landscape';
 
@@ -104,7 +106,8 @@ export function stepArenaCamera(
   const { viewW, viewH } = visibleWorldView(layout);
   const alpha = 1 - Math.exp(-CAMERA_FOLLOW_LAMBDA * dt);
   let cx = cam.cx + (targetX - cam.cx) * alpha;
-  let cy = cam.cy + (targetY - cam.cy) * alpha;
+  const lookUp = arenaScreenKind(layout) === 'phone-landscape' ? PHONE_LANDSCAPE_LOOK_UP : 0;
+  let cy = cam.cy + (targetY - lookUp - cam.cy) * alpha;
 
   let viewLeft = cx - viewW / 2;
   let viewTop = cy - viewH / 2;
