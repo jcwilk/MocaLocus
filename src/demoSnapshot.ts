@@ -3,12 +3,6 @@ import { POSE_STEP_FRAMES } from './animation.ts';
 import { CHOP_STRIKE_FRAME } from './combat.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { HURT_TINT_FRAMES } from './hitFeel.ts';
-import {
-  beginHeroHurt,
-  beginVictimKnockback,
-  beginVictimLightHit,
-} from './victimHitVisual.ts';
-import { COMBAT } from './types.ts';
 import { setPartyCompanionStance, stepSimulation, emptyInput } from './sim.ts';
 import type { SimState } from './types.ts';
 
