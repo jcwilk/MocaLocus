@@ -3,11 +3,14 @@ import { BOSS_CLOSE_PRESSURE } from '../src/bossDanger.ts';
 import {
   clubComboContactPhaseT,
   clubComboFacingVector,
-  clubComboHitboxFarEdgeDistance,
   clubComboHitsFeet,
   clubComboSwingActive,
-  clubComboTipWorld,
+  clubComboTipGroundWorld,
   feetBehindBoss,
+  farthestForwardHitAlongFacing,
+  partyInClubReach,
+  clubComboModelFrame,
+  clubComboWorldPoints,
 } from '../src/bossClubComboGeometry.ts';
 import {
   bossClubComboPose,
@@ -22,6 +25,13 @@ import { createInitialState, emptyInput, stepSimulation } from '../src/sim.ts';
 import * as audio from '../src/audio.ts';
 
 const FACINGS: Facing4[] = ['left', 'right', 'up', 'down'];
+const BX = 500;
+const BY = 320;
+
+function heroInFront(bossX: number, bossY: number, facing: Facing4, dist: number) {
+  const fv = clubComboFacingVector(facing);
+  return { x: bossX + fv.x * dist, y: bossY + fv.y * dist };
+}
 
 describe('v0.2.28 boss club combo', () => {
   it('has no stomp states or symbols left in boss module exports', () => {
@@ -35,15 +45,17 @@ describe('v0.2.28 boss club combo', () => {
     const s = createInitialState();
     s.phase = 'playing';
     for (const imp of s.imps) imp.alive = false;
-    s.hero.x = s.boss.x + 24;
-    s.hero.y = s.boss.y;
+    s.boss.clubComboSweepAnglePrev = 80;
+    const h = heroInFront(s.boss.x, s.boss.y, 'right', 54);
+    s.hero.x = h.x;
+    s.hero.y = h.y;
     s.boss.state = 'clubStrike1';
     s.boss.clubComboFacing = 'right';
     s.boss.clubComboPhaseTotal = BOSS_CLOSE_PRESSURE.clubStrike1Sec;
-    s.boss.clubComboPhaseT = 0.55;
+    s.boss.clubComboPhaseT = 0.98;
     s.boss.clubComboHitIds = new Set();
     const hp0 = s.hero.hp;
-  let hits1 = 0;
+    let hits1 = 0;
     if (clubComboHitsFeet(s.boss, 1, s.hero.x, s.hero.y, 'hero')) {
       resolveClubComboStrikeHits(s, 1);
       hits1 = hp0 - s.hero.hp;
@@ -51,7 +63,10 @@ describe('v0.2.28 boss club combo', () => {
     expect(hits1).toBeGreaterThan(0);
     s.boss.state = 'clubStrike2';
     s.boss.clubComboHitIds = new Set();
-    s.boss.clubComboPhaseT = 0.6;
+    s.boss.clubComboPhaseT = 0.78;
+    s.boss.clubComboSweepAnglePrev = 80;
+    s.hero.x = s.boss.x + 26;
+    s.hero.y = s.boss.y;
     const hpMid = s.hero.hp;
     let hits2 = 0;
     if (clubComboHitsFeet(s.boss, 2, s.hero.x, s.hero.y, 'hero')) {
@@ -61,45 +76,74 @@ describe('v0.2.28 boss club combo', () => {
     expect(hits2).toBeGreaterThan(0);
   });
 
-  it('club tip near hitbox far edge in four directions (both swings)', () => {
+  it('farthest in-front hit distance within 4 units in four directions (each swing)', () => {
+    const chops: number[] = [];
+    const backs: number[] = [];
+    for (const facing of FACINGS) {
+      chops.push(
+        farthestForwardHitAlongFacing(BX, BY, facing, 1, clubComboContactPhaseT(1)),
+      );
+      backs.push(
+        farthestForwardHitAlongFacing(BX, BY, facing, 2, clubComboContactPhaseT(2)),
+      );
+    }
+    for (const d of chops) {
+      expect(d).toBeGreaterThanOrEqual(58);
+      expect(d).toBeLessThanOrEqual(76);
+    }
+    for (const d of backs) {
+      expect(d).toBeGreaterThanOrEqual(58);
+      expect(d).toBeLessThanOrEqual(72);
+    }
+    const chopSpread = Math.max(...chops) - Math.min(...chops);
+    const backSpread = Math.max(...backs) - Math.min(...backs);
+    expect(chopSpread).toBeLessThanOrEqual(4);
+    expect(backSpread).toBeLessThanOrEqual(4);
+  });
+
+  it('drawn tip ground point matches hit line end at contact', () => {
     for (const facing of FACINGS) {
       for (const swing of [1, 2] as const) {
         const boss = {
-          x: 500,
-          y: 320,
-          facing,
+          x: BX,
+          y: BY,
           state: swing === 1 ? ('clubStrike1' as const) : ('clubStrike2' as const),
           clubComboPhaseT: clubComboContactPhaseT(swing),
           clubComboFacing: facing,
+          clubComboSweepAnglePrev: 80,
         };
-        const tip = clubComboTipWorld(boss, swing);
-        const far = clubComboHitboxFarEdgeDistance(boss, swing, clubComboContactPhaseT(swing));
-        const fv = clubComboFacingVector(facing);
-        const tipAlong = Math.max(
-          0,
-          (tip.x - boss.x) * fv.x + (tip.y - boss.y) * fv.y,
+        const tip = clubComboTipGroundWorld(boss, swing);
+        const frame = clubComboModelFrame(boss.state, boss.clubComboPhaseT, facing);
+        const pts = clubComboWorldPoints(BX, BY, facing, frame);
+        expect(Math.hypot(tip.x - pts.tipGround.x, tip.y - pts.tipGround.y)).toBeLessThan(
+          0.01,
         );
-        expect(Math.abs(far - tipAlong)).toBeLessThanOrEqual(4.5);
-        if (facing === 'right' && swing === 1) {
-          expect(far).toBeGreaterThan(28);
-        }
-        if (facing === 'left' && swing === 1) {
-          expect(tipAlong).toBeGreaterThan(20);
-        }
       }
     }
   });
 
-  it('pose mirrors left/right and differs for up/down', () => {
-    const right = bossClubComboPose('clubStrike1', 0.5, 'right');
-    const left = bossClubComboPose('clubStrike1', 0.5, 'left');
-    const down = bossClubComboPose('clubStrike1', 0.5, 'down');
-    const up = bossClubComboPose('clubStrike1', 0.5, 'up');
+  it('left mirrors right (hand and tip world)', () => {
+    const t = 0.7;
+    const rl = clubComboWorldPoints(
+      BX,
+      BY,
+      'right',
+      clubComboModelFrame('clubStrike1', t, 'right'),
+    );
+    const ll = clubComboWorldPoints(
+      BX,
+      BY,
+      'left',
+      clubComboModelFrame('clubStrike1', t, 'left'),
+    );
+    expect(Math.abs(rl.hand.x - BX - (BX - ll.hand.x))).toBeLessThan(0.5);
+    expect(Math.abs(rl.tip.x - BX - (BX - ll.tip.x))).toBeLessThan(0.5);
+    expect(Math.abs(rl.hand.y - ll.hand.y)).toBeLessThan(1);
+    expect(Math.abs(rl.tip.y - ll.tip.y)).toBeLessThan(1);
+    const right = bossClubComboPose('clubStrike1', t, 'right');
+    const left = bossClubComboPose('clubStrike1', t, 'left');
     expect(right.torsoLeanX).toBeGreaterThan(0);
     expect(left.torsoLeanX).toBeLessThan(0);
-    expect(Math.abs(right.armDeg - left.armDeg)).toBeGreaterThan(20);
-    expect(Math.abs(down.armDeg - up.armDeg)).toBeGreaterThan(15);
-    expect(down.torsoOy).not.toBe(up.torsoOy);
   });
 
   it('no large pose jumps between consecutive frames and phase handoffs', () => {
@@ -124,14 +168,14 @@ describe('v0.2.28 boss club combo', () => {
     }
     const jump = (a: (typeof samples)[0]['shape'], b: (typeof samples)[0]['shape']) =>
       Math.max(
-        Math.abs(a.armDeg - b.armDeg),
-        Math.abs(a.weaponDeg - b.weaponDeg),
         Math.abs(a.torsoLeanX - b.torsoLeanX),
         Math.abs(a.torsoOy - b.torsoOy),
         Math.abs(a.headTiltDeg - b.headTiltDeg),
+        Math.abs(a.scaleX - b.scaleX),
+        Math.abs(a.scaleY - b.scaleY),
       );
     for (let i = 1; i < samples.length; i++) {
-      expect(jump(samples[i - 1]!.shape, samples[i]!.shape)).toBeLessThan(46);
+      expect(jump(samples[i - 1]!.shape, samples[i]!.shape)).toBeLessThan(22);
     }
   });
 
@@ -204,6 +248,7 @@ describe('v0.2.28 boss club combo', () => {
     s.boss.clubComboPhaseT = 0.7;
     s.boss.clubComboStrike2Resolved = false;
     s.boss.clubComboHitIds = new Set();
+    s.boss.clubComboSweepAnglePrev = 40;
     s.hero.x = s.boss.x - 30;
     s.hero.y = s.boss.y;
     expect(feetBehindBoss(s.boss.x, s.boss.y, 'right', s.hero.x, s.hero.y)).toBe(
@@ -248,11 +293,13 @@ describe('v0.2.28 boss club combo', () => {
       s.phase = 'playing';
       s.boss.state = 'clubStrike1';
       s.boss.clubComboFacing = 'right';
-      s.boss.clubComboPhaseT = 0.65;
+      s.boss.clubComboPhaseT = 0.98;
       s.boss.clubComboStrike1Resolved = false;
       s.boss.clubComboHitIds = new Set();
-      s.hero.x = s.boss.x + 24;
-      s.hero.y = s.boss.y;
+      s.boss.clubComboSweepAnglePrev = 80;
+      const h = heroInFront(s.boss.x, s.boss.y, 'right', 54);
+      s.hero.x = h.x;
+      s.hero.y = h.y;
       resolveClubComboStrikeHits(s, 1);
       expect(audio.sfxHit).toHaveBeenCalled();
     });
@@ -280,22 +327,30 @@ describe('v0.2.28 boss club combo', () => {
 
   it('damage only when club swing phase is active', () => {
     const boss = {
-      x: 500,
-      y: 320,
+      x: BX,
+      y: BY,
       facing: 'right' as const,
       state: 'clubStrike1' as const,
       clubComboPhaseT: 0.2,
       clubComboFacing: 'right' as const,
+      clubComboSweepAnglePrev: 80,
     };
-    expect(clubComboSwingActive('clubStrike1', 0.2, 1)).toBe(false);
-    expect(clubComboSwingActive('clubStrike1', 0.6, 1)).toBe(true);
-    boss.clubComboPhaseT = 0.6;
+    const frEarly = clubComboModelFrame(boss.state, 0.2, 'right');
+    const frLate = clubComboModelFrame(boss.state, 0.98, 'right');
+    expect(clubComboSwingActive('clubStrike1', frEarly, 1)).toBe(false);
+    expect(clubComboSwingActive('clubStrike1', frLate, 1)).toBe(true);
+    boss.clubComboPhaseT = 0.98;
     expect(
-      clubComboHitsFeet(boss, 1, boss.x + 24, boss.y, 'hero'),
+      clubComboHitsFeet(boss, 1, heroInFront(BX, BY, 'right', 52).x, BY, 'hero'),
     ).toBe(true);
-    boss.clubComboPhaseT = 0.1;
+    boss.clubComboPhaseT = 0.15;
     expect(
-      clubComboHitsFeet(boss, 1, boss.x + 24, boss.y, 'hero'),
+      clubComboHitsFeet(boss, 1, heroInFront(BX, BY, 'right', 52).x, BY, 'hero'),
     ).toBe(false);
+  });
+
+  it('party still in club reach uses unified reach', () => {
+    expect(partyInClubReach(0, 0, 20, 70, 0, 14)).toBe(true);
+    expect(partyInClubReach(0, 0, 20, 200, 0, 14)).toBe(false);
   });
 });

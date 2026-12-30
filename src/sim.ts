@@ -543,6 +543,7 @@ export function createInitialState(): SimState {
     clubComboHitIds: new Set(),
     clubComboStrike1Resolved: false,
     clubComboStrike2Resolved: false,
+    clubComboSweepAnglePrev: 80,
   };
 
   const imps: Imp[] = IMP_IDS.map((id, i) => {

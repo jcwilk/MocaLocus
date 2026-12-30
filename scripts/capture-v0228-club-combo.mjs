@@ -8,13 +8,20 @@ const OUT = '/opt/cursor/artifacts/v0228-club-combo';
 const CLUB_SEQUENCE = [
   { state: 'clubWindup1', t: 0.25 },
   { state: 'clubWindup1', t: 0.85 },
-  { state: 'clubStrike1', t: 0.55 },
-  { state: 'clubStrike1', t: 0.9 },
+  { state: 'clubStrike1', t: 0.45 },
+  { state: 'clubStrike1', t: 0.98 },
   { state: 'clubBetween', t: 0.5 },
   { state: 'clubStrike2', t: 0.55 },
-  { state: 'clubStrike2', t: 0.9 },
+  { state: 'clubStrike2', t: 0.85 },
   { state: 'clubRecover', t: 0.4 },
 ];
+
+const FACING_VEC = {
+  right: [1, 0],
+  left: [-1, 0],
+  up: [0, -1],
+  down: [0, 1],
+};
 
 async function waitPreview(page) {
   for (let i = 0; i < 30; i++) {
@@ -57,15 +64,14 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 800, height: 700 }, deviceScaleFactor: 2 });
 await waitPreview(page);
 
+const BOSS_X = 480;
+const BOSS_Y = 360;
+const HERO_DIST = 34;
+
 for (const facing of ['right', 'left', 'up', 'down']) {
-  const heroOffset =
-    facing === 'right'
-      ? [34, 0]
-      : facing === 'left'
-        ? [-34, 0]
-        : facing === 'up'
-          ? [0, -34]
-          : [0, 34];
+  const [fvx, fvy] = FACING_VEC[facing];
+  const hx = BOSS_X + fvx * HERO_DIST;
+  const hy = BOSS_Y + fvy * HERO_DIST;
   let i = 0;
   for (const frame of CLUB_SEQUENCE) {
     const tick = i * 3;
@@ -74,10 +80,11 @@ for (const facing of ['right', 'left', 'up', 'down']) {
       page,
       `club-${facing}-${frame.state}-t${Math.round(frame.t * 100)}-tick${tick}`,
       `const s = window.__RWU__.state;
-        s.boss.x = 480; s.boss.y = 360;
-        s.hero.x = 480 + ${heroOffset[0]}; s.hero.y = 360 + ${heroOffset[1]};
+        s.boss.x = ${BOSS_X}; s.boss.y = ${BOSS_Y};
+        s.hero.x = ${hx}; s.hero.y = ${hy};
         s.boss.state = '${frame.state}';
         s.boss.clubComboFacing = '${facing}';
+        s.boss.clubComboSweepAnglePrev = 80;
         s.boss.clubComboPhaseT = ${frame.t};
         s.boss.clubComboPhaseTotal = 0.5;
         s.boss.clubComboTimer = 0.5 * (1 - ${frame.t});`,
@@ -89,8 +96,8 @@ await captureBossPose(
   page,
   'sweep-strike-right',
   `const s = window.__RWU__.state;
-    s.boss.x = 480; s.boss.y = 360;
-    s.hero.x = 520; s.hero.y = 360;
+    s.boss.x = ${BOSS_X}; s.boss.y = ${BOSS_Y};
+    s.hero.x = ${BOSS_X + 34}; s.hero.y = ${BOSS_Y};
     s.boss.state = 'sweepStrike';
     s.boss.quickSweepDir = 'right';
     s.boss.quickSweepPhaseT = 0.65;
@@ -102,8 +109,8 @@ await captureBossPose(
   page,
   'slam-windup',
   `const s = window.__RWU__.state;
-    s.boss.x = 480; s.boss.y = 360;
-    s.hero.x = 520; s.hero.y = 400;
+    s.boss.x = ${BOSS_X}; s.boss.y = ${BOSS_Y};
+    s.hero.x = ${BOSS_X + 34}; s.hero.y = ${BOSS_Y + 40};
     s.boss.state = 'windup';
     s.boss.ringProgress = 0.72;
     s.boss.windupTimer = 0.4;

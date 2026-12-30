@@ -39,15 +39,18 @@ import {
   isBossClubComboState,
 } from './bossClubCombo.ts';
 import {
-  BOSS_CLUB_ARM_LEN,
   BOSS_CLUB_BAR_THICK,
+  clubComboArmSegmentWorld,
   clubComboFacingVector,
-  clubComboSwingActive,
+  clubComboDrawLayer,
   clubComboTipWorld,
   clubComboWeaponSegmentWorld,
-  clubComboDrawLayer,
   type ClubSwing,
 } from './bossClubComboGeometry.ts';
+import {
+  clubComboModelFrame,
+  clubComboSwingActive,
+} from './bossClubComboModel.ts';
 import {
   applyVictimDrawToPose,
   heroHurtDrawMods,
@@ -568,10 +571,12 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   const bossTint = hurtTintStyle(b.hurtTintFrames);
 
   const drawClubTrail = (swing: ClubSwing) => {
-    if (!clubComboSwingActive(b.state, b.clubComboPhaseT, swing)) return;
+    const fr0 = clubComboModelFrame(b.state, b.clubComboPhaseT, b.clubComboFacing);
+    if (!clubComboSwingActive(b.state, fr0, swing)) return;
     for (let i = 1; i <= 7; i++) {
       const tt = Math.max(0, b.clubComboPhaseT - i * 0.035);
-      if (!clubComboSwingActive(b.state, tt, swing)) continue;
+      const fr = clubComboModelFrame(b.state, tt, b.clubComboFacing);
+      if (!clubComboSwingActive(b.state, fr, swing)) continue;
       const tip = clubComboTipWorld(
         { ...b, clubComboPhaseT: tt },
         swing,
@@ -587,15 +592,29 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
     ctx.globalAlpha = 1;
   };
 
-  const drawClubBarWorld = () => {
+  const drawClubWorld = () => {
     const facing = b.clubComboFacing;
-    const shape = bossClubComboPose(b.state, b.clubComboPhaseT, facing);
     const swing: ClubSwing =
       b.state === 'clubStrike2' || b.state === 'clubRecover' ? 2 : 1;
-    const seg = clubComboWeaponSegmentWorld(b.x, b.y, facing, shape, swing);
-    const h = worldToScreen(seg.x1, seg.y1, m);
+    const arm = clubComboArmSegmentWorld(b.x, b.y, facing, b.state, b.clubComboPhaseT);
+    const seg = clubComboWeaponSegmentWorld(
+      b.x,
+      b.y,
+      facing,
+      b.state,
+      b.clubComboPhaseT,
+    );
+    const sh = worldToScreen(arm.x1, arm.y1, m);
+    const h = worldToScreen(arm.x2, arm.y2, m);
     const tip = worldToScreen(seg.x2, seg.y2, m);
     drawClubTrail(swing);
+    ctx.strokeStyle = bossTint ?? '#3a3a42';
+    ctx.lineWidth = Math.max(3, s(m, 5));
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(sh.x, sh.y);
+    ctx.lineTo(h.x, h.y);
+    ctx.stroke();
     ctx.strokeStyle = '#6a2828';
     ctx.lineWidth = Math.max(4, s(m, BOSS_CLUB_BAR_THICK * 0.85));
     ctx.lineCap = 'round';
@@ -610,6 +629,7 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
 
   if (inClubCombo) {
     const facing = b.clubComboFacing;
+    const modelFrame = clubComboModelFrame(b.state, b.clubComboPhaseT, facing);
     const clubShape = bossClubComboPose(b.state, b.clubComboPhaseT, facing);
     const claw = bossClubComboClawOverlay(
       b.state,
@@ -617,13 +637,11 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
       facing,
     )!;
     const fv = clubComboFacingVector(facing);
-    const leanDeg =
-      (Math.atan2(clubShape.torsoLeanX, 28) * 180) / Math.PI +
-      (hitMods.bodyRotDeg ?? 0);
-    const stepX = fv.x * clubShape.torsoOy * 0.42;
-    const stepY = fv.y * clubShape.torsoOy * 0.42 + clubShape.torsoOy * 0.12;
-    const layer = clubComboDrawLayer(facing, b.state);
-    if (layer === 'behind') drawClubBarWorld();
+    const leanDeg = modelFrame.body.leanDeg + (hitMods.bodyRotDeg ?? 0);
+    const stepX = fv.x * modelFrame.body.shiftF * 0.55;
+    const stepY = fv.y * modelFrame.body.shiftF * 0.55;
+    const layer = clubComboDrawLayer(b.x, b.y, facing, b.state, b.clubComboPhaseT);
+    if (layer === 'behind') drawClubWorld();
     ctx.save();
     ctx.translate(feetBase.x, feetBase.y);
     ctx.translate(s(m, stepX), s(m, stepY));
@@ -663,7 +681,6 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
     ctx.fillRect(-bw / 2 - s(m, 8), -s(m, 4), s(m, 10), s(m, 22));
     const shoulderY = -bh * 0.35 + s(m, 4);
     const strikeOnLeft = facing === 'left' || facing === 'up';
-    const strikeSx = strikeOnLeft ? -bw / 2 - s(m, 4) : bw / 2 - s(m, 2);
     const offSx = strikeOnLeft ? bw / 2 - s(m, 2) : -bw / 2 - s(m, 4);
     drawLimbBar(
       ctx,
@@ -674,17 +691,8 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
       14,
       bossTint ?? '#3a3a42',
     );
-    drawLimbBar(
-      ctx,
-      m,
-      strikeSx,
-      shoulderY,
-      claw.armDeg,
-      BOSS_CLUB_ARM_LEN,
-      bossTint ?? '#3a3a42',
-    );
     ctx.restore();
-    if (layer === 'front') drawClubBarWorld();
+    if (layer === 'front') drawClubWorld();
   } else {
   ctx.save();
   const claw = inQuickSweep

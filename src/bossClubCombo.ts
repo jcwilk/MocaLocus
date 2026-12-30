@@ -6,11 +6,13 @@ import { bossAttackWarningAllowed, scheduleBossAttackGap } from './bossAttackGap
 import { bossAttackAimPoint } from './bossCompanionBlock.ts';
 import { entityInBossCloseRange } from './bossCloseRange.ts';
 import { isBossQuickSweepState, tryStartBossQuickSweep } from './bossQuickSweep.ts';
+import { clubComboHitsFeet, partyInClubReach } from './bossClubComboGeometry.ts';
 import {
-  clubComboHitsFeet,
+  BACKHAND_START_DEG,
+  clubComboModelFrame,
   clubComboSwingActive,
-  partyInClubReach,
-} from './bossClubComboGeometry.ts';
+  clubComboWorldPoints,
+} from './bossClubComboModel.ts';
 import { facingFromAxes } from './combat.ts';
 import type { Boss, Companion, Facing4, Hero, SimState } from './types.ts';
 import { COMBAT } from './types.ts';
@@ -111,6 +113,7 @@ export function tryStartBossClubCombo(state: SimState): boolean {
   boss.clubComboPhaseTotal = BOSS_CLOSE_PRESSURE.clubWindup1Sec;
   boss.clubComboTimer = boss.clubComboPhaseTotal;
   boss.clubComboPhaseT = 0;
+  boss.clubComboSweepAnglePrev = BACKHAND_START_DEG;
   return true;
 }
 
@@ -218,7 +221,8 @@ export function stepBossClubCombo(state: SimState, dt: number): void {
     boss.clubComboPhaseT = 0;
     boss.clubComboStrike1Resolved = false;
   } else if (boss.state === 'clubStrike1') {
-    if (clubComboSwingActive(boss.state, boss.clubComboPhaseT, 1)) {
+    const fr1 = clubComboModelFrame(boss.state, boss.clubComboPhaseT, boss.clubComboFacing);
+    if (clubComboSwingActive(boss.state, fr1, 1)) {
       resolveClubComboStrikeHits(state, 1);
     }
     if (boss.clubComboTimer <= 0) {
@@ -240,6 +244,7 @@ export function stepBossClubCombo(state: SimState, dt: number): void {
         boss.clubComboTimer = boss.clubComboPhaseTotal;
         boss.clubComboPhaseT = 0;
         boss.clubComboStrike2Resolved = false;
+        boss.clubComboSweepAnglePrev = BACKHAND_START_DEG;
       } else {
         boss.state = 'clubRecover';
         boss.clubComboPhaseTotal = BOSS_CLOSE_PRESSURE.clubRecoverSec;
@@ -248,8 +253,12 @@ export function stepBossClubCombo(state: SimState, dt: number): void {
       }
     }
   } else if (boss.state === 'clubStrike2') {
-    if (clubComboSwingActive(boss.state, boss.clubComboPhaseT, 2)) {
+    const fr2 = clubComboModelFrame(boss.state, boss.clubComboPhaseT, boss.clubComboFacing);
+    if (clubComboSwingActive(boss.state, fr2, 2)) {
       resolveClubComboStrikeHits(state, 2);
+    }
+    if (fr2.backhandAngleDeg !== null) {
+      boss.clubComboSweepAnglePrev = fr2.backhandAngleDeg;
     }
     if (boss.clubComboTimer <= 0) {
       boss.state = 'clubRecover';
@@ -283,12 +292,8 @@ function heroInCloseRangeForClub(state: SimState): boolean {
   );
 }
 
-function easeOutQuad(u: number): number {
-  return 1 - (1 - u) ** 2;
-}
-
-function easeInOut(u: number): number {
-  return u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2;
+function limbDegFromWorldDelta(dx: number, dy: number): number {
+  return (Math.atan2(dx, -dy) * 180) / Math.PI;
 }
 
 export interface BossClubComboShape {
@@ -303,55 +308,28 @@ export interface BossClubComboShape {
   headTiltDeg: number;
 }
 
-function neutralClubShape(): BossClubComboShape {
-  const n = bossClawPose(0);
+function shapeFromModel(
+  bossState: Boss['state'],
+  t: number,
+  facing: Facing4,
+): BossClubComboShape {
+  const frame = clubComboModelFrame(bossState, t, facing);
+  const pts = clubComboWorldPoints(480, 340, facing, frame);
+  const ax = pts.hand.x - pts.shoulder.x;
+  const ay = pts.hand.y - pts.shoulder.y;
+  const wx = pts.tip.x - pts.hand.x;
+  const wy = pts.tip.y - pts.hand.y;
+  const base = bossClawPose(0);
   return {
-    scaleY: 1,
-    scaleX: 1,
-    torsoOy: n.torsoOy,
-    torsoLeanX: n.torsoLeanX,
-    armDeg: n.armDeg,
-    offArmDeg: n.offArmDeg,
-    weaponDeg: n.weaponDeg,
-    weaponOx: n.weaponOx,
-    headTiltDeg: n.headTiltDeg,
-  };
-}
-
-function facingSign(f: Facing4): number {
-  return f === 'left' ? -1 : f === 'right' ? 1 : 0;
-}
-
-function aimShape(base: BossClubComboShape, facing: Facing4): BossClubComboShape {
-  const sign = facingSign(facing);
-  const leanMul = facing === 'up' || facing === 'down' ? 0.55 : 1;
-  let armDeg = base.armDeg;
-  let weaponDeg = base.weaponDeg;
-  let offArmDeg = base.offArmDeg;
-  if (facing === 'down') {
-    armDeg = base.armDeg + 78;
-    weaponDeg = base.weaponDeg + 78;
-    offArmDeg = base.offArmDeg + 40;
-  } else if (facing === 'up') {
-    armDeg = base.armDeg - 72;
-    weaponDeg = base.weaponDeg - 72;
-    offArmDeg = base.offArmDeg - 35;
-  } else if (facing === 'left') {
-    armDeg = 180 - base.armDeg;
-    weaponDeg = 180 - base.weaponDeg;
-    offArmDeg = 180 - base.offArmDeg;
-  }
-  return {
-    ...base,
-    armDeg,
-    weaponDeg,
-    offArmDeg,
-    torsoLeanX: base.torsoLeanX * sign * leanMul,
-    torsoOy:
-      base.torsoOy +
-      (facing === 'down' ? 4 : facing === 'up' ? -3 : 0) +
-      (facing === 'left' || facing === 'right' ? 0 : base.torsoLeanX * 0.08),
-    headTiltDeg: base.headTiltDeg + (facing === 'down' ? 6 : facing === 'up' ? -6 : 0),
+    scaleY: frame.body.scaleY,
+    scaleX: frame.body.scaleX,
+    torsoOy: frame.body.torsoOy,
+    torsoLeanX: frame.body.torsoLeanX,
+    armDeg: limbDegFromWorldDelta(ax, ay),
+    offArmDeg: base.offArmDeg,
+    weaponDeg: limbDegFromWorldDelta(wx, wy),
+    weaponOx: Math.hypot(wx, wy),
+    headTiltDeg: frame.body.headTiltDeg,
   };
 }
 
@@ -359,118 +337,10 @@ export function bossClubComboPose(
   bossState: Boss['state'],
   t: number,
   facing: Facing4,
-  swing: 1 | 2 = 1,
+  _swing: 1 | 2 = 1,
 ): BossClubComboShape {
-  const windup1 = bossState === 'clubWindup1';
-  const strike1 = bossState === 'clubStrike1';
-  const between = bossState === 'clubBetween';
-  const strike2 = bossState === 'clubStrike2';
-  const recover = bossState === 'clubRecover';
-
-  const WINDUP: BossClubComboShape = {
-    scaleY: 1.08,
-    scaleX: 0.94,
-    torsoOy: -5,
-    torsoLeanX: -14,
-    armDeg: -108,
-    offArmDeg: 38,
-    weaponDeg: -118,
-    weaponOx: -4,
-    headTiltDeg: -12,
-  };
-  const CHOP: BossClubComboShape = {
-    scaleY: 0.78,
-    scaleX: 1.16,
-    torsoOy: 8,
-    torsoLeanX: 18,
-    armDeg: 52,
-    offArmDeg: 8,
-    weaponDeg: 48,
-    weaponOx: 14,
-    headTiltDeg: 16,
-  };
-  const BETWEEN: BossClubComboShape = {
-    scaleY: 0.9,
-    scaleX: 1.06,
-    torsoOy: 6,
-    torsoLeanX: -6,
-    armDeg: 95,
-    offArmDeg: -22,
-    weaponDeg: 88,
-    weaponOx: 8,
-    headTiltDeg: -10,
-  };
-  const BACKHAND: BossClubComboShape = {
-    scaleY: 0.86,
-    scaleX: 1.12,
-    torsoOy: 5,
-    torsoLeanX: -16,
-    armDeg: -38,
-    offArmDeg: 42,
-    weaponDeg: -52,
-    weaponOx: -6,
-    headTiltDeg: 12,
-  };
-  const OVERSHOOT: BossClubComboShape = {
-    scaleY: 0.92,
-    scaleX: 1.04,
-    torsoOy: 14,
-    torsoLeanX: 2,
-    armDeg: 78,
-    offArmDeg: -12,
-    weaponDeg: 74,
-    weaponOx: 6,
-    headTiltDeg: -8,
-  };
-  void swing;
-
-  const lerp = (a: BossClubComboShape, b: BossClubComboShape, k: number): BossClubComboShape => ({
-    scaleY: a.scaleY + (b.scaleY - a.scaleY) * k,
-    scaleX: a.scaleX + (b.scaleX - a.scaleX) * k,
-    torsoOy: a.torsoOy + (b.torsoOy - a.torsoOy) * k,
-    torsoLeanX: a.torsoLeanX + (b.torsoLeanX - a.torsoLeanX) * k,
-    armDeg: a.armDeg + (b.armDeg - a.armDeg) * k,
-    offArmDeg: a.offArmDeg + (b.offArmDeg - a.offArmDeg) * k,
-    weaponDeg: a.weaponDeg + (b.weaponDeg - a.weaponDeg) * k,
-    weaponOx: a.weaponOx + (b.weaponOx - a.weaponOx) * k,
-    headTiltDeg: a.headTiltDeg + (b.headTiltDeg - a.headTiltDeg) * k,
-  });
-
-  const fWindup = aimShape(WINDUP, facing);
-  const fChop = aimShape(CHOP, facing);
-  const fBetween = aimShape(BETWEEN, facing);
-  const fBack = aimShape(BACKHAND, facing);
-  const fOver = aimShape(OVERSHOOT, facing);
-
-  if (windup1) {
-    const k = easeOutQuad(Math.min(1, t));
-    const n0 = aimShape(neutralClubShape(), facing);
-    return lerp({ ...n0, torsoLeanX: 0, headTiltDeg: -4 }, fWindup, k);
-  }
-  if (strike1) {
-    const u = Math.min(1, t);
-    const k = u * u * (3 - 2 * u);
-    return lerp(fWindup, fChop, k);
-  }
-  if (between) {
-    const k = easeInOut(Math.min(1, t));
-    return lerp(fChop, fBetween, k);
-  }
-  if (strike2) {
-    const u = Math.min(1, t);
-    const k = u * u * (3 - 2 * u);
-    return lerp(fBetween, fBack, k);
-  }
-  if (recover) {
-    const u = Math.min(1, t);
-    if (u < 0.45) {
-      const k = easeInOut(u / 0.45);
-      return lerp(fBack, fOver, k);
-    }
-    const k = easeOutQuad((u - 0.45) / 0.55);
-    return lerp(fOver, aimShape(neutralClubShape(), facing), k);
-  }
-  return aimShape(neutralClubShape(), facing);
+  void _swing;
+  return shapeFromModel(bossState, t, facing);
 }
 
 export function bossClubComboClawOverlay(
@@ -495,7 +365,7 @@ export function bossClubComboClawOverlay(
     legDegR: 182,
     weaponDeg: p.weaponDeg,
     weaponOx: p.weaponOx,
-    weaponReach: 38,
+    weaponReach: p.weaponOx,
     weaponThickness: 16,
   };
 }

@@ -245,6 +245,7 @@ export interface Boss extends EntityBase {
   clubComboHitIds: Set<string>;
   clubComboStrike1Resolved: boolean;
   clubComboStrike2Resolved: boolean;
+  clubComboSweepAnglePrev: number;
 }
 
 export interface Particle {

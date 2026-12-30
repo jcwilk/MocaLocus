@@ -63,6 +63,7 @@ function windupBoss(y: number, ringProgress: number): Boss {
     clubComboHitIds: new Set(),
     clubComboStrike1Resolved: false,
     clubComboStrike2Resolved: false,
+    clubComboSweepAnglePrev: 80,
   };
 }
 
