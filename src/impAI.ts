@@ -389,28 +389,6 @@ export function beginImpChargeFromBlockedRetreat(
   beginCharge(imp, target);
 }
 
-function retreatHeadings(
-  imp: Imp,
-  target: ImpTarget,
-  slot: number,
-): { x: number; y: number }[] {
-  const away = norm(imp.x - target.x, imp.y - target.y);
-  const perp = { x: -away.y, y: away.x };
-  const perp2 = { x: away.y, y: -away.x };
-  const base = [
-    away,
-    perp,
-    perp2,
-    norm(away.x + perp.x, away.y + perp.y),
-    norm(away.x - perp.x, away.y - perp.y),
-    norm(away.x * 0.7 + perp.x, away.y * 0.7 + perp.y),
-    norm(away.x * 0.7 - perp.x, away.y * 0.7 - perp.y),
-    norm(-target.x + imp.x, -target.y + imp.y),
-  ];
-  const rot = slot % base.length;
-  return [...base.slice(rot), ...base.slice(0, rot)];
-}
-
 export function impChargeWindupFraction(imp: Imp): number {
   if (imp.chargeTotal <= 0) return 0;
   return 1 - Math.max(0, imp.chargeTimer) / imp.chargeTotal;
@@ -442,6 +420,8 @@ export function beginImpRetreat(
   opts?: { postAttackSlow?: boolean },
 ): void {
   imp.aiPhase = 'retreat';
+  imp.moveHeadingX = 0;
+  imp.moveHeadingY = 0;
   if (opts?.postAttackSlow) armPostChopSlow(imp);
   imp.charging = false;
   imp.animKind = 'hop';
@@ -776,44 +756,28 @@ export function stepImpAi(
     }
     case 'retreat': {
       imp.retreatTimeLeft -= dt;
-      const awayH = norm(imp.x - target.x, imp.y - target.y);
-      const tangent = { x: -awayH.y, y: awayH.y };
-      const slowMult = impWalkSpeedMultiplier(imp);
-      const retreatProgressMin = 0.12 * Math.max(0.5, slowMult);
-      const retreatStuckMoveMin = 0.08 * Math.max(0.5, slowMult);
-      let moved = 0;
-      for (const h of retreatHeadings(imp, target, imp.retreatHeadingSlot)) {
-        moved = moveImp(imp, h.x, h.y, WALK_SPEED * 1.35, deps);
-        if (moved > retreatProgressMin) break;
+      // One direction is chosen at the start and kept, so the enemy never dithers.
+      const retreatStep = WALK_SPEED * 1.35;
+      if (Math.hypot(imp.moveHeadingX, imp.moveHeadingY) < 0.5) {
+        const away = norm(imp.x - target.x, imp.y - target.y);
+        imp.moveHeadingX = away.x;
+        imp.moveHeadingY = away.y;
       }
-      if (moved < retreatStuckMoveMin && imp.postChopSlowTimeLeft <= 0) {
+      const moved = moveImp(imp, imp.moveHeadingX, imp.moveHeadingY, retreatStep, deps);
+      if (moved < retreatStep * impWalkSpeedMultiplier(imp) * 0.35) {
         imp.retreatStuckFrames += 1;
-        const sign = imp.retreatTangentSign >= 0 ? 1 : -1;
-        const slideMoved = moveImp(
-          imp,
-          tangent.x * sign,
-          tangent.y * sign,
-          WALK_SPEED * 1.25,
-          deps,
-        );
-        if (slideMoved < 0.08) {
-          imp.retreatTangentSign = -imp.retreatTangentSign;
-          moveImp(
-            imp,
-            tangent.x * -sign,
-            tangent.y * -sign,
-            WALK_SPEED * 1.25,
-            deps,
-          );
-        }
         if (imp.retreatStuckFrames >= 4) {
+          imp.retreatStuckFrames = 0;
           if (impRetreatBlockedByWorld(imp, deps)) {
+            // Backed into an edge or obstacle: turn and fight.
             beginImpChargeFromBlockedRetreat(state, imp, target);
-            imp.retreatStuckFrames = 0;
             break;
           }
-          imp.retreatHeadingSlot += 1;
-          imp.retreatStuckFrames = 0;
+          // Backed into somebody: turn a quarter and keep going.
+          const sign = imp.retreatTangentSign >= 0 ? 1 : -1;
+          const hx = imp.moveHeadingX;
+          imp.moveHeadingX = -imp.moveHeadingY * sign;
+          imp.moveHeadingY = hx * sign;
         }
       } else {
         imp.retreatStuckFrames = 0;

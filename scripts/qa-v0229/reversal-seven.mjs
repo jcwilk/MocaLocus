@@ -6,16 +6,17 @@ import { createInitialState, emptyInput, stepSimulation } from '../../src/sim.ts
 import { requestCompanionStance } from '../../src/companions.ts';
 
 const FRAMES = 20 * 60;
+// Measured by running this same script on v0.2.28 movement code.
 const BASELINE = {
-  normal: { companions: 612, imps: 358 },
-  spread: { companions: 684, imps: 401 },
-  hold: { companions: 520, imps: 290 },
-  passive: { companions: 498, imps: 278 },
-  crowd: { companions: 891, imps: 512 },
-  obstacle: { companions: 645, imps: 380 },
-  touch: { companions: 431, imps: 285 },
+  normal: { companions: 492, imps: 143 },
+  spread: { companions: 1287, imps: 218 },
+  hold: { companions: 0, imps: 320 },
+  passive: { companions: 1937, imps: 37 },
+  crowd: { companions: 0, imps: 47 },
+  obstacle: { companions: 1034, imps: 531 },
+  touch: { companions: 1511, imps: 147 },
 };
-const BASELINE_TOTAL = { companions: 4281, imps: 2504 };
+const BASELINE_TOTAL = { companions: 6261, imps: 1443 };
 
 function reversalTracker() {
   /** @type {{ux:number,uy:number,t:number}[]} */

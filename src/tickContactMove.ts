@@ -1,6 +1,5 @@
 import {
   clearMoveHeading,
-  resolveMoveHeading,
   tryContactMove,
 } from './contactMove.ts';
 import { trySlideMove } from './combat.ts';
@@ -10,6 +9,7 @@ import {
   actorsBlockingImp,
   passThroughIdsForMover,
 } from './movementPolicy.ts';
+import { bossDrawnBodyRects } from './poseGeometry.ts';
 import type { ActorBody, MoveBounds } from './combat.ts';
 import type { Companion, Hero, Imp, SimState } from './types.ts';
 
@@ -29,15 +29,6 @@ function companionMoveGoal(comp: Companion): { gx: number; gy: number } {
   return { gx: comp.standGoalX || comp.standX, gy: comp.standGoalY || comp.standY };
 }
 
-function goalChanged(entity: Hero | Companion | Imp, gx: number, gy: number): boolean {
-  const prevX = entity.moveGoalPrevX;
-  const prevY = entity.moveGoalPrevY;
-  entity.moveGoalPrevX = gx;
-  entity.moveGoalPrevY = gy;
-  if (prevX === 0 && prevY === 0 && gx === 0 && gy === 0) return false;
-  return dist(prevX, prevY, gx, gy) > 0.5;
-}
-
 export interface ContactMoveResult {
   moved: number;
   blocked: boolean;
@@ -50,24 +41,8 @@ export function applyHeroContactMove(
   dy: number,
   bounds: MoveBounds,
 ): ContactMoveResult {
-  const intent = Math.hypot(dx, dy);
-  let arrived = false;
-  let goalMoved = false;
-  if (hero.walkSpotTarget) {
-    const gx = hero.walkSpotTarget.x;
-    const gy = hero.walkSpotTarget.y;
-    arrived = dist(hero.x, hero.y, gx, gy) <= 6 && intent < 0.02;
-    goalMoved = goalChanged(hero, gx, gy);
-  } else {
-    hero.moveGoalPrevX = hero.x;
-    hero.moveGoalPrevY = hero.y;
-  }
-  const headed = resolveMoveHeading(hero, dx, dy, {
-    blocked: false,
-    arrived,
-    goalChanged: goalMoved,
-    intentLen: intent,
-  });
+  // Player input is applied as given; holding a heading here would feel like lag.
+  const headed = { dx, dy };
   const pass = passThroughIdsForMover(state, hero.id);
   const bodies = actorsBlockingHero(state).filter((b) => !pass.has(b.id));
   const prevX = hero.x;
@@ -88,7 +63,6 @@ export function applyHeroContactMove(
   const movedDist = Math.hypot(hero.x - prevX, hero.y - prevY);
   hero.lastMoveDist = movedDist;
   const headedLen = Math.hypot(headed.dx, headed.dy);
-  if (movedDist < headedLen - 0.08 && headedLen > 0.05) clearMoveHeading(hero);
   if (movedDist > 0.08) {
     hero.calmBreathPhase = 0;
   } else {
@@ -112,14 +86,18 @@ function companionSlideStep(
   const prevX = comp.x;
   const prevY = comp.y;
   const headedLen = Math.hypot(dx, dy);
-  const landed = trySlideMove(
+  // The boss is solid along his drawn body, so allies can still reach him with a swing.
+  const solids = state.boss.alive
+    ? [...state.obstacles, ...bossDrawnBodyRects(state.boss)]
+    : state.obstacles;
+  const landed = tryContactMove(
     comp.x,
     comp.y,
     dx,
     dy,
     comp.bodyR,
-    state.obstacles,
-    bodies,
+    solids,
+    bodies.filter((b) => b.id !== state.boss.id),
     bounds,
     comp.id,
   );
@@ -140,15 +118,7 @@ export function applyCompanionContactMove(
   const intent = Math.hypot(dx, dy);
   const { gx, gy } = companionMoveGoal(comp);
   const arrived = dist(comp.x, comp.y, gx, gy) <= STAND_EPS && intent < 0.04;
-  const headed =
-    comp.sweepDodgePhase === 'moving'
-      ? { dx, dy }
-      : resolveMoveHeading(comp, dx, dy, {
-          blocked: false,
-          arrived,
-          goalChanged: goalChanged(comp, gx, gy),
-          intentLen: intent,
-        });
+  const headed = { dx, dy };
   if (arrived && intent < 0.04) {
     clearMoveHeading(comp);
     comp.lastMoveDist = 0;
@@ -198,18 +168,12 @@ export function applyImpContactMove(
   dy: number,
   bounds: MoveBounds,
 ): ContactMoveResult {
-  const intent = Math.hypot(dx, dy);
-  const headed = resolveMoveHeading(imp, dx, dy, {
-    blocked: false,
-    arrived: intent < 0.01,
-    goalChanged: false,
-    intentLen: intent,
-  });
+  const headed = { dx, dy };
   const pass = passThroughIdsForMover(state, imp.id);
   const bodies = actorsBlockingImp(state, imp.id).filter((b) => !pass.has(b.id));
   const prevX = imp.x;
   const prevY = imp.y;
-  const landed = trySlideMove(
+  const landed = tryContactMove(
     imp.x,
     imp.y,
     headed.dx,
@@ -225,7 +189,6 @@ export function applyImpContactMove(
   const movedDist = Math.hypot(imp.x - prevX, imp.y - prevY);
   imp.lastMoveDist = movedDist;
   const headedLen = Math.hypot(headed.dx, headed.dy);
-  if (movedDist < headedLen - 0.08 && headedLen > 0.05) clearMoveHeading(imp);
   if (movedDist > 0.08) {
     imp.calmBreathPhase = 0;
   } else {

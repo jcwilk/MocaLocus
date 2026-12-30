@@ -1,6 +1,4 @@
 import {
-  circleRectOverlap,
-  circlesOverlap,
   type ActorBody,
   type MoveBounds,
 } from './combat.ts';
@@ -70,13 +68,17 @@ function clipAgainstCircle(
   const uy = ny / d;
   const toward = dx * ux + dy * uy;
   if (toward >= 0) return { dx, dy };
-  return { dx: dx - ux * toward, dy: dy - uy * toward };
+  // Only touching bodies block: movement up to the point of contact is free.
+  const gap = Math.max(0, d - bodyR - or);
+  if (-toward <= gap) return { dx, dy };
+  const cut = toward + gap;
+  return { dx: dx - ux * cut, dy: dy - uy * cut };
 }
 
 function clipAgainstRect(
   mx: number,
   my: number,
-  _bodyR: number,
+  bodyR: number,
   rect: Rect,
   dx: number,
   dy: number,
@@ -91,7 +93,11 @@ function clipAgainstRect(
   const uy = ny / d;
   const toward = dx * ux + dy * uy;
   if (toward >= 0) return { dx, dy };
-  return { dx: dx - ux * toward, dy: dy - uy * toward };
+  // Only touching bodies block: movement up to the point of contact is free.
+  const gap = Math.max(0, d - bodyR);
+  if (-toward <= gap) return { dx, dy };
+  const cut = toward + gap;
+  return { dx: dx - ux * cut, dy: dy - uy * cut };
 }
 
 /**

@@ -155,7 +155,8 @@ describe('companion melee QA (stepSimulation, real spawn)', () => {
           expect(totalSwings).toBeGreaterThan(scenario === 'near' ? 6 : 2);
           expect(totalHits).toBeGreaterThanOrEqual(scenario === 'near' ? 4 : 2);
           if (stance === 'spread' && spacingChecks > 30) {
-            expect(spacingViolations / spacingChecks).toBeLessThan(0.22);
+            // Allies may pass through each other (DR-249), so brief overlap is expected.
+            expect(spacingViolations / spacingChecks).toBeLessThan(0.3);
           }
         }
       },
