@@ -36,6 +36,12 @@ import {
   bossQuickSweepHitRect,
   isBossQuickSweepState,
 } from './bossQuickSweep.ts';
+import {
+  bossCloseStompClawOverlay,
+  bossCloseStompPose,
+  isBossCloseStompState,
+} from './bossCloseStomp.ts';
+import { BOSS_CLOSE_PRESSURE } from './bossDanger.ts';
 import { impChargeLimbTuck, impChargePoseLean } from './impAI.ts';
 import {
   PLAY_FIELD_FILL_COLOR,
@@ -500,15 +506,25 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   if (!b.alive) return;
   const p = worldToScreen(b.x, b.y - 22, m);
   const inQuickSweep = isBossQuickSweepState(b.state);
+  const inCloseStomp = isBossCloseStompState(b.state);
   const pulse = b.state === 'windup' ? 0.06 * Math.sin(t * 14) : 0;
   ctx.save();
   if (b.hitFlash > 0) ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(t * 36));
+  const stompOverlay = inCloseStomp
+    ? bossCloseStompClawOverlay(b.state, b.stompPhaseT)
+    : null;
+  const stompShape = inCloseStomp ? bossCloseStompPose(b.state, b.stompPhaseT) : null;
   const claw = inQuickSweep
     ? bossQuickSweepClawPose(b.quickSweepDir, b.state, b.quickSweepPhaseT)
-    : b.state === 'windup'
-      ? bossClawPose(b.ringProgress)
-      : bossClawPose(0);
+    : stompOverlay
+      ? stompOverlay
+      : b.state === 'windup'
+        ? bossClawPose(b.ringProgress)
+        : bossClawPose(0);
   ctx.translate(p.x + s(m, claw.torsoLeanX), p.y + s(m, claw.torsoOy));
+  if (stompShape) {
+    ctx.scale(stompShape.scaleX, stompShape.scaleY);
+  }
   const bossTint = hurtTintStyle(b.hurtTintFrames);
   const bw = s(m, 44 + pulse * 12);
   const bh = s(m, 50 + pulse * 10);
@@ -546,6 +562,15 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
     ctx.strokeStyle = `rgba(255, 235, 100, ${b.armorBreakFlash * 2})`;
     ctx.lineWidth = 5;
     ctx.strokeRect(p.x - s(m, 38), p.y - s(m, 34), s(m, 76), s(m, 62));
+  }
+  if (inCloseStomp && b.state === 'stompWindup') {
+    const ringP = worldToScreen(b.x, b.y + 20, m);
+    const rad = s(m, BOSS_CLOSE_PRESSURE.stompRadius * (0.55 + b.stompPhaseT * 0.45));
+    ctx.strokeStyle = `rgba(255, 120, 60, ${0.35 + b.stompPhaseT * 0.45})`;
+    ctx.lineWidth = 2 + b.stompPhaseT * 2;
+    ctx.beginPath();
+    ctx.ellipse(ringP.x, ringP.y, rad, rad * 0.35, 0, 0, Math.PI * 2);
+    ctx.stroke();
   }
   if (inQuickSweep) {
     const hub = worldToScreen(b.x, b.y + 14, m);

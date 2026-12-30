@@ -1,4 +1,5 @@
 import { isBossQuickSweepState, partySideOfBoss } from './bossQuickSweep.ts';
+import { isBossCloseStompState } from './bossCloseStomp.ts';
 import type { ActorBody } from './combat.ts';
 import type { Boss, BossState, Companion, Facing4, Hero } from './types.ts';
 
@@ -22,7 +23,12 @@ function clearBossCompanionFocus(boss: Boss): void {
 }
 
 export function isBossCompanionFocusAttackState(state: BossState): boolean {
-  return state === 'windup' || state === 'detonate' || isBossQuickSweepState(state);
+  return (
+    state === 'windup' ||
+    state === 'detonate' ||
+    isBossQuickSweepState(state) ||
+    isBossCloseStompState(state)
+  );
 }
 
 export function companionTouchingBoss(boss: Boss, comp: Companion): boolean {

@@ -40,7 +40,7 @@ describe('v0.2.25 boss danger ramp', () => {
 
   it('uses higher hero-only slam and sweep damage constants', () => {
     expect(BOSS_DANGER.magmaSlamHeroDamage).toBe(42);
-    expect(BOSS_DANGER.quickSweepHeroDamage).toBe(20);
+    expect(BOSS_DANGER.quickSweepHeroDamage).toBe(28);
     expect(BOSS_DANGER.slamGapSeconds[0]).toBeGreaterThanOrEqual(6);
     expect(BOSS_DANGER.slamGapSeconds[3]).toBeLessThanOrEqual(9);
   });

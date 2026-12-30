@@ -25,6 +25,9 @@ export type BossState =
   | 'sweepWindup'
   | 'sweepStrike'
   | 'sweepRecover'
+  | 'stompWindup'
+  | 'stompStrike'
+  | 'stompRecover'
   | 'dead';
 
 export type FormationRole = 'front' | 'flank' | 'back';
@@ -216,6 +219,13 @@ export interface Boss extends EntityBase {
   chaseStuckTimer: number;
   chaseFocusAttackOpen: boolean;
   chaseFocusExpireAfterAttack: boolean;
+  closeRangeHeroTimer: number;
+  nextStompAt: number;
+  stompTimer: number;
+  stompPhaseTotal: number;
+  stompPhaseT: number;
+  stompHitIds: Set<string>;
+  stompStrikeResolved: boolean;
 }
 
 export interface Particle {
@@ -239,6 +249,8 @@ export interface RunStats {
   healsUsed: number;
   quickSweeps: number;
   quickSweepPartyHits: number;
+  closeStomps: number;
+  closeStompPartyHits: number;
   spreadSweepThreats: number;
   spreadSweepAvoided: number;
   spreadSweepCompHits: number;
@@ -296,6 +308,7 @@ export interface SimState {
   pendingExecuteQueue: boolean;
   nextWindupAt: number;
   nextQuickSweepAt: number;
+  bossAttackReadyAt: number;
   quickSweepLog: QuickSweepLogEntry[];
   magmaBurstTimer: number;
   screenShake: number;

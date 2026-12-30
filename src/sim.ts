@@ -21,6 +21,14 @@ import {
   tryStartBossQuickSweep,
 } from './bossQuickSweep.ts';
 import {
+  isBossCloseStompState,
+  stepBossCloseStomp,
+  tickBossCloseRangeHeroLinger,
+  tryStartBossCloseStomp,
+} from './bossCloseStomp.ts';
+import { bossAttackWarningAllowed, scheduleBossAttackGap } from './bossAttackGap.ts';
+import { heroStackedOnBoss } from './bossCloseRange.ts';
+import {
   applySpreadSweepDodgeSlide,
   spreadSweepDodgeStep,
 } from './companionSpreadSweepDodge.ts';
@@ -34,7 +42,7 @@ import {
   tickBossCompanionFocus,
   updateBossCompanionBlockFocus,
 } from './bossCompanionBlock.ts';
-import { BOSS_DANGER, bossSlamGapSeconds } from './bossDanger.ts';
+import { BOSS_CLOSE_PRESSURE, BOSS_DANGER, bossSlamGapSeconds } from './bossDanger.ts';
 import {
   attackLineBlockedByObstacles,
   smashStandingObstaclesInSlam,
@@ -485,6 +493,13 @@ export function createInitialState(): SimState {
     chaseStuckTimer: 0,
     chaseFocusAttackOpen: false,
     chaseFocusExpireAfterAttack: false,
+    closeRangeHeroTimer: 0,
+    nextStompAt: 0,
+    stompTimer: 0,
+    stompPhaseTotal: 0,
+    stompPhaseT: 0,
+    stompHitIds: new Set(),
+    stompStrikeResolved: false,
   };
 
   const imps: Imp[] = IMP_IDS.map((id, i) => {
@@ -571,6 +586,8 @@ export function createInitialState(): SimState {
       spreadSweepAvoided: 0,
       spreadSweepCompHits: 0,
       spreadSweepFailLog: [],
+      closeStomps: 0,
+      closeStompPartyHits: 0,
     },
     particles: [],
     obstacles: [...ARENA_OBSTACLES],
@@ -579,6 +596,7 @@ export function createInitialState(): SimState {
     pendingExecuteQueue: false,
     nextWindupAt: TIMING.firstWindupAt,
     nextQuickSweepAt: 2.75,
+    bossAttackReadyAt: 0,
     quickSweepLog: [],
     magmaBurstTimer: 0,
     screenShake: 0,
@@ -828,6 +846,14 @@ function tryStartScheduledWindup(state: SimState): void {
   const boss = state.boss;
   if (!boss.alive || boss.state !== 'chase') return;
   if (state.elapsed + 0.001 < state.nextWindupAt) return;
+  if (!bossAttackWarningAllowed(state)) return;
+  if (
+    heroStackedOnBoss(state) &&
+    boss.closeRangeHeroTimer >= BOSS_CLOSE_PRESSURE.stompTriggerLingerSec
+  ) {
+    state.nextWindupAt = state.elapsed + 0.85;
+    return;
+  }
   startBossWindup(state);
 }
 
@@ -1059,8 +1085,6 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
 
   state.elapsed += dt;
   state.screenShake = Math.max(0, state.screenShake - dt * 2.5);
-
-  tryStartScheduledWindup(state);
 
   const hero = state.hero;
   if (hero.iFrames > 0) hero.iFrames -= dt;
@@ -1341,8 +1365,14 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (isBossQuickSweepState(boss.state)) {
       stepBossQuickSweep(state, dt);
       clampBossFeetForVisual(boss);
+    } else if (isBossCloseStompState(boss.state)) {
+      stepBossCloseStomp(state, dt);
+      clampBossFeetForVisual(boss);
     } else if (boss.state === 'chase') {
+      tickBossCloseRangeHeroLinger(state, dt);
       tryStartBossQuickSweep(state);
+      tryStartBossCloseStomp(state);
+      tryStartScheduledWindup(state);
       const bossChaseActors = actorsBlockingMover(state, boss.id).filter((b) =>
         state.companions.some((c) => c.alive && !c.ko && c.id === b.id),
       );
@@ -1387,6 +1417,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       if (state.magmaBurstTimer <= 0) {
         resolveMagmaBurst(state);
         boss.state = boss.interrupted ? 'stagger' : 'chase';
+        scheduleBossAttackGap(state);
         if (!boss.interrupted) scheduleNextWindup(state);
       }
     }
