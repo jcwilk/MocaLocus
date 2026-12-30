@@ -1,10 +1,9 @@
 import { cameraWorldRect } from './playField.ts';
 import { ARENA, type Boss, type Hero } from './types.ts';
-import type { HudLayout } from './ui.ts';
+import { PHONE_LANDSCAPE_MAX_H, type HudLayout } from './ui.ts';
 
-/** Visible world window is ARENA / zoom (uniform DR-144 scaling). */
+/** Desktop: visible world window is ARENA / zoom (uniform DR-144 scaling). */
 export const CAMERA_ZOOM_DESKTOP = 1.85;
-export const CAMERA_ZOOM_PORTRAIT_NARROW = 2.75;
 export const CAMERA_FOLLOW_LAMBDA = 14;
 /** World units kept visible around hero feet when panning. */
 export const HERO_VIEW_MARGIN = 30;
@@ -26,51 +25,58 @@ export interface ArenaViewport {
   viewTop: number;
   viewW: number;
   viewH: number;
-  zoom: number;
 }
 
 export function createArenaCamera(cx: number, cy: number): ArenaCamera {
   return { cx, cy };
 }
 
-export function arenaZoomForLayout(layout: HudLayout): number {
+/** Phones show a fixed slice of the world: this many units across when upright... */
+export const PHONE_PORTRAIT_VIEW_W = 180;
+/** ...and this many units top to bottom when held sideways. */
+export const PHONE_LANDSCAPE_VIEW_H = 230;
+
+export type ArenaScreenKind = 'desktop' | 'phone-portrait' | 'phone-landscape';
+
+export function arenaScreenKind(layout: HudLayout): ArenaScreenKind {
   const { w, h } = layout.canvas;
-  const isPortrait = h > w;
-  if (isPortrait && w <= 480) return CAMERA_ZOOM_PORTRAIT_NARROW;
-  return CAMERA_ZOOM_DESKTOP;
+  if (h > w) return w <= 480 ? 'phone-portrait' : 'desktop';
+  return h <= PHONE_LANDSCAPE_MAX_H ? 'phone-landscape' : 'desktop';
 }
 
-/** Portrait phone: zoom/crop (cover) so the arena fill uses vertical HUD space. */
+/** Desktop letterboxes a fixed-aspect view; phones fill the whole arena rect. */
 export function arenaViewportFitMode(layout: HudLayout): 'contain' | 'cover' {
-  const { w, h } = layout.canvas;
-  return h > w && w <= 480 ? 'cover' : 'contain';
+  return arenaScreenKind(layout) === 'desktop' ? 'contain' : 'cover';
+}
+
+/** Uniform px per world unit (DR-144). */
+export function arenaScaleForLayout(layout: HudLayout): number {
+  const a = layout.arena;
+  const kind = arenaScreenKind(layout);
+  if (kind === 'desktop') {
+    return Math.min(
+      a.w / (ARENA.w / CAMERA_ZOOM_DESKTOP),
+      a.h / (ARENA.h / CAMERA_ZOOM_DESKTOP),
+    );
+  }
+  const bounds = cameraWorldRect();
+  const target =
+    kind === 'phone-portrait' ? a.w / PHONE_PORTRAIT_VIEW_W : a.h / PHONE_LANDSCAPE_VIEW_H;
+  // Never zoom out past the edges of the field.
+  return Math.max(target, a.w / bounds.w, a.h / bounds.h);
 }
 
 export function cameraViewDimensions(zoom: number): { viewW: number; viewH: number } {
   return { viewW: ARENA.w / zoom, viewH: ARENA.h / zoom };
 }
 
-/** World units actually visible inside the arena rect (cover mode crops the logical view). */
-export function visibleWorldView(layout: HudLayout): {
-  viewW: number;
-  viewH: number;
-  viewWFull: number;
-  viewHFull: number;
-} {
-  const zoom = arenaZoomForLayout(layout);
-  const viewWFull = ARENA.w / zoom;
-  const viewHFull = ARENA.h / zoom;
-  const a = layout.arena;
-  const fit = arenaViewportFitMode(layout);
-  const scale =
-    fit === 'cover'
-      ? Math.max(a.w / viewWFull, a.h / viewHFull)
-      : Math.min(a.w / viewWFull, a.h / viewHFull);
-  const drawW = viewWFull * scale;
-  const drawH = viewHFull * scale;
-  const viewW = Math.min(a.w, drawW) / scale;
-  const viewH = Math.min(a.h, drawH) / scale;
-  return { viewW, viewH, viewWFull, viewHFull };
+/** World units visible inside the arena rect. */
+export function visibleWorldView(layout: HudLayout): { viewW: number; viewH: number } {
+  if (arenaViewportFitMode(layout) === 'contain') {
+    return cameraViewDimensions(CAMERA_ZOOM_DESKTOP);
+  }
+  const scale = arenaScaleForLayout(layout);
+  return { viewW: layout.arena.w / scale, viewH: layout.arena.h / scale };
 }
 
 export function clampViewOrigin(
@@ -148,51 +154,26 @@ export function computeArenaViewport(
   camera: ArenaCamera,
 ): ArenaViewport {
   const a = layout.arena;
-  const zoom = arenaZoomForLayout(layout);
-  const viewWFull = ARENA.w / zoom;
-  const viewHFull = ARENA.h / zoom;
   const { viewW, viewH } = visibleWorldView(layout);
-  const fit = arenaViewportFitMode(layout);
-  const scaleFull =
-    fit === 'cover'
-      ? Math.max(a.w / viewWFull, a.h / viewHFull)
-      : Math.min(a.w / viewWFull, a.h / viewHFull);
-  const drawWFull = viewWFull * scaleFull;
-  const drawHFull = viewHFull * scaleFull;
-
-  let viewLeft = camera.cx - viewW / 2;
-  let viewTop = camera.cy - viewH / 2;
-  ({ viewLeft, viewTop } = clampViewOrigin(viewLeft, viewTop, viewW, viewH));
-
-  if (fit === 'cover') {
-    const scale = a.w / viewW;
-    return {
-      drawX: a.x,
-      drawY: a.y,
-      drawW: a.w,
-      drawH: a.h,
-      scale,
-      viewLeft,
-      viewTop,
-      viewW,
-      viewH,
-      zoom,
-    };
-  }
-
-  const drawX = a.x + (a.w - drawWFull) / 2;
-  const drawY = a.y + (a.h - drawHFull) / 2;
+  const scale = arenaScaleForLayout(layout);
+  const drawW = viewW * scale;
+  const drawH = viewH * scale;
+  const { viewLeft, viewTop } = clampViewOrigin(
+    camera.cx - viewW / 2,
+    camera.cy - viewH / 2,
+    viewW,
+    viewH,
+  );
   return {
-    drawX,
-    drawY,
-    drawW: drawWFull,
-    drawH: drawHFull,
-    scale: scaleFull,
+    drawX: a.x + (a.w - drawW) / 2,
+    drawY: a.y + (a.h - drawH) / 2,
+    drawW,
+    drawH,
+    scale,
     viewLeft,
     viewTop,
     viewW,
     viewH,
-    zoom,
   };
 }
 
