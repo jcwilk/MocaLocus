@@ -10,7 +10,7 @@ import {
   victimDrawMods,
   KNOCKBACK_TRAVEL_FRAMES,
 } from '../src/victimHitVisual.ts';
-import { resolveBossCloseStompHits } from '../src/bossCloseStomp.ts';
+import { resolveClubComboStrikeHits } from '../src/bossClubCombo.ts';
 import { listActorLayerTiesForTest } from '../src/render.ts';
 import * as audio from '../src/audio.ts';
 
@@ -76,27 +76,31 @@ describe('v0.2.26 fix round', () => {
     expect(comp.hitReactionTimer).toBe(0);
   });
 
-  describe('10: hit sounds on stomp and companion', () => {
+  describe('10: hit sounds on club and companion', () => {
     beforeEach(() => {
       vi.spyOn(audio, 'sfxHit').mockImplementation(() => {});
     });
 
-    it('plays on stomp hero and companion hits', () => {
+    it('plays on club hero and companion hits', () => {
       const s = createInitialState();
       s.phase = 'playing';
       s.boss.alive = true;
-      s.boss.state = 'stompStrike';
-      s.boss.stompHitIds = new Set();
+      s.boss.state = 'clubStrike1';
+      s.boss.clubComboFacing = 'right';
+      s.boss.clubComboPhaseT = 0.98;
+      s.boss.clubComboStrike1Resolved = false;
+      s.boss.clubComboHitIds = new Set();
+      s.boss.clubComboSweepAnglePrev = 80;
       s.boss.x = 400;
       s.boss.y = 320;
-      s.hero.x = s.boss.x;
+      s.hero.x = s.boss.x + 54;
       s.hero.y = s.boss.y;
       s.hero.hp = 100;
       s.companions[0]!.alive = true;
       s.companions[0]!.ko = false;
-      s.companions[0]!.x = s.boss.x + 10;
+      s.companions[0]!.x = s.boss.x + 52;
       s.companions[0]!.y = s.boss.y;
-      resolveBossCloseStompHits(s);
+      resolveClubComboStrikeHits(s, 1);
       expect(audio.sfxHit).toHaveBeenCalled();
       expect((audio.sfxHit as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThanOrEqual(2);
     });

@@ -29,7 +29,7 @@ describe('v0.2.17 regressions (master failures)', () => {
       s.boss.y = 248 + seed;
       s.hero.x = 96;
       s.hero.y = 386;
-      s.boss.nextStompAt = 1e9;
+      s.boss.nextClubComboAt = 1e9;
       s.hero.vx = 0;
       s.hero.vy = 0;
       for (const c of s.companions) {

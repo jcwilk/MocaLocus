@@ -5,7 +5,7 @@ import {
   beginHeroHurt,
 } from './victimHitVisual.ts';
 
-/** Boss / environmental hit on the hero — strong pose for slam and stomp. */
+/** Boss / environmental hit on the hero — strong pose for slam and club combo. */
 export function applyHeroBossHitHurt(
   state: SimState,
   hero: Hero,

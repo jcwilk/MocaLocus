@@ -11,7 +11,7 @@ import { bossQuickSweepDirWithFocus } from './bossCompanionBlock.ts';
 import { BOSS_DANGER, bossScaledQuickSweepCadence } from './bossDanger.ts';
 import { bossAttackWarningAllowed, scheduleBossAttackGap } from './bossAttackGap.ts';
 import { heroInBossSweepReach, heroStackedOnBoss } from './bossCloseRange.ts';
-import { isBossCloseStompState } from './bossCloseStomp.ts';
+import { isBossClubComboState } from './bossClubCombo.ts';
 import { attackLineBlockedByObstacles } from './obstacleCover.ts';
 import type { Boss, Companion, Facing4, Hero, Rect, SimState } from './types.ts';
 import { BODY_HURTBOXES, COMBAT } from './types.ts';
@@ -175,7 +175,7 @@ export function bossQuickSweepBlocked(state: SimState): boolean {
     b.state === 'windup' ||
     b.state === 'detonate' ||
     b.state === 'stagger' ||
-    isBossCloseStompState(b.state) ||
+    isBossClubComboState(b.state) ||
     state.magmaBurstTimer > 0
   );
 }

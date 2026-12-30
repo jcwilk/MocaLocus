@@ -25,9 +25,11 @@ export type BossState =
   | 'sweepWindup'
   | 'sweepStrike'
   | 'sweepRecover'
-  | 'stompWindup'
-  | 'stompStrike'
-  | 'stompRecover'
+  | 'clubWindup1'
+  | 'clubStrike1'
+  | 'clubBetween'
+  | 'clubStrike2'
+  | 'clubRecover'
   | 'dead';
 
 export type FormationRole = 'front' | 'flank' | 'back';
@@ -206,7 +208,6 @@ export interface Boss extends EntityBase {
   ringProgress: number;
   staggerTimer: number;
   vulnerable: boolean;
-  stompPhase: number;
   interrupted: boolean;
   facing: Facing4;
   windupIndex: number;
@@ -235,12 +236,16 @@ export interface Boss extends EntityBase {
   chaseFocusAttackOpen: boolean;
   chaseFocusExpireAfterAttack: boolean;
   closeRangeHeroTimer: number;
-  nextStompAt: number;
-  stompTimer: number;
-  stompPhaseTotal: number;
-  stompPhaseT: number;
-  stompHitIds: Set<string>;
-  stompStrikeResolved: boolean;
+  lastCloseAttack: 'none' | 'sweep' | 'club';
+  nextClubComboAt: number;
+  clubComboTimer: number;
+  clubComboPhaseTotal: number;
+  clubComboPhaseT: number;
+  clubComboFacing: Facing4;
+  clubComboHitIds: Set<string>;
+  clubComboStrike1Resolved: boolean;
+  clubComboStrike2Resolved: boolean;
+  clubComboSweepAnglePrev: number;
 }
 
 export interface Particle {
@@ -264,8 +269,8 @@ export interface RunStats {
   healsUsed: number;
   quickSweeps: number;
   quickSweepPartyHits: number;
-  closeStomps: number;
-  closeStompPartyHits: number;
+  closeClubCombos: number;
+  closeClubPartyHits: number;
   spreadSweepThreats: number;
   spreadSweepAvoided: number;
   spreadSweepCompHits: number;
@@ -332,7 +337,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.27';
+export const VERSION = 'v0.2.28';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {

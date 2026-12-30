@@ -34,11 +34,20 @@ import {
   isBossQuickSweepState,
 } from './bossQuickSweep.ts';
 import {
-  bossCloseStompClawOverlay,
-  bossCloseStompPose,
-  isBossCloseStompState,
-} from './bossCloseStomp.ts';
-import { stompAoEScreenCircle } from './bossCloseStompGeometry.ts';
+  bossClubComboClawOverlay,
+  bossClubComboPose,
+  isBossClubComboState,
+} from './bossClubCombo.ts';
+import {
+  BOSS_CLUB_BAR_THICK,
+  clubComboArmSegmentWorld,
+  clubComboFacingVector,
+  clubComboDrawLayer,
+  clubComboWeaponSegmentWorld,
+} from './bossClubComboGeometry.ts';
+import {
+  clubComboModelFrame,
+} from './bossClubComboModel.ts';
 import {
   applyVictimDrawToPose,
   heroHurtDrawMods,
@@ -422,26 +431,6 @@ function drawEntityShadows(ctx: CanvasRenderingContext2D, m: RenderMetrics, stat
   }
 }
 
-/** Ground stomp AoE telegraph — exact damage radius, under actor bodies. */
-function drawBossCloseStompGroundRing(
-  ctx: CanvasRenderingContext2D,
-  m: RenderMetrics,
-  state: SimState,
-): void {
-  const b = state.boss;
-  if (!state.boss.alive || b.state !== 'stompWindup') return;
-  const t = b.stompPhaseT;
-  const fillA = 0.12 + t * 0.18;
-  const ring = stompAoEScreenCircle(b, (x, y) => worldToScreen(x, y, m), (w) => s(m, w));
-  ctx.fillStyle = `rgba(255, 120, 60, ${fillA})`;
-  ctx.beginPath();
-  ctx.arc(ring.cx, ring.cy, ring.radiusPx, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 120, 60, 0.92)';
-  ctx.lineWidth = 3;
-  ctx.stroke();
-}
-
 function drawHero(
   ctx: CanvasRenderingContext2D,
   m: RenderMetrics,
@@ -568,36 +557,156 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
     ctx.restore();
     return;
   }
-  const torsoBase = worldToScreen(b.x, b.y - 22, m);
   const feetBase = worldToScreen(b.x, b.y, m);
+  const torsoBase = worldToScreen(b.x, b.y - 22, m);
   const inQuickSweep = isBossQuickSweepState(b.state);
-  const inCloseStomp = isBossCloseStompState(b.state);
+  const inClubCombo = isBossClubComboState(b.state);
   const pulse = b.state === 'windup' ? 0.06 * Math.sin(t * 14) : 0;
   const hitMods = victimDrawMods(b, {
     bossHalf: b.hitReaction === 'flinch' && !b.victimHitStrong,
   });
+  const bossTint = hurtTintStyle(b.hurtTintFrames);
+
+  const drawClubTrail = () => {
+    if (b.state !== 'clubStrike1' && b.state !== 'clubStrike2') return;
+    const tipAt = (tt: number) => {
+      const seg = clubComboWeaponSegmentWorld(b.x, b.y, b.clubComboFacing, b.state, tt);
+      return worldToScreen(seg.x2, seg.y2, m);
+    };
+    ctx.lineCap = 'butt';
+    ctx.strokeStyle = 'rgb(255, 214, 180)';
+    let from = tipAt(b.clubComboPhaseT);
+    for (let i = 1; i <= 8; i++) {
+      const tt = b.clubComboPhaseT - i * 0.05;
+      if (tt < 0) break;
+      const to = tipAt(tt);
+      ctx.globalAlpha = 0.6 * (1 - i / 9);
+      ctx.lineWidth = Math.max(1, s(m, 9 * (1 - i / 10)));
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
+      ctx.stroke();
+      from = to;
+    }
+    ctx.globalAlpha = 1;
+  };
+
+  const drawClubWorld = () => {
+    const facing = b.clubComboFacing;
+    const arm = clubComboArmSegmentWorld(b.x, b.y, facing, b.state, b.clubComboPhaseT);
+    const seg = clubComboWeaponSegmentWorld(
+      b.x,
+      b.y,
+      facing,
+      b.state,
+      b.clubComboPhaseT,
+    );
+    const sh = worldToScreen(arm.x1, arm.y1, m);
+    const h = worldToScreen(arm.x2, arm.y2, m);
+    const tip = worldToScreen(seg.x2, seg.y2, m);
+    drawClubTrail();
+    ctx.strokeStyle = bossTint ?? '#3a3a42';
+    ctx.lineWidth = Math.max(3, s(m, 5));
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(sh.x, sh.y);
+    ctx.lineTo(h.x, h.y);
+    ctx.stroke();
+    ctx.strokeStyle = '#6a2828';
+    ctx.lineWidth = Math.max(4, s(m, BOSS_CLUB_BAR_THICK * 0.85));
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(h.x, h.y);
+    ctx.lineTo(tip.x, tip.y);
+    ctx.stroke();
+    ctx.lineWidth = Math.max(2, s(m, 4));
+    ctx.strokeStyle = '#a84838';
+    ctx.stroke();
+  };
+
+  if (inClubCombo) {
+    const facing = b.clubComboFacing;
+    const modelFrame = clubComboModelFrame(b.state, b.clubComboPhaseT, facing);
+    const clubShape = bossClubComboPose(b.state, b.clubComboPhaseT, facing);
+    const claw = bossClubComboClawOverlay(
+      b.state,
+      b.clubComboPhaseT,
+      facing,
+    )!;
+    const fv = clubComboFacingVector(facing);
+    const leanDeg =
+      modelFrame.body.leanDeg * (facing === 'left' ? -1 : 1) + (hitMods.bodyRotDeg ?? 0);
+    const stepX = fv.x * modelFrame.body.shiftF * 0.55;
+    const stepY = fv.y * modelFrame.body.shiftF * 0.55;
+    const layer = clubComboDrawLayer(b.x, b.y, facing, b.state, b.clubComboPhaseT);
+    if (layer === 'behind') drawClubWorld();
+    ctx.save();
+    ctx.translate(feetBase.x, feetBase.y);
+    ctx.translate(s(m, stepX), s(m, stepY));
+    ctx.rotate((leanDeg * Math.PI) / 180);
+    ctx.translate(s(m, hitMods.torsoOx), s(m, hitMods.torsoOy));
+    const sx = clubShape.scaleX * hitMods.scaleX;
+    const sy = clubShape.scaleY * hitMods.scaleY;
+    if (sx !== 1 || sy !== 1) ctx.scale(sx, sy);
+    const bw = s(m, 44 + pulse * 12);
+    const bh = s(m, 50 + pulse * 10);
+    const torsoLift = s(m, 22);
+    ctx.translate(0, -torsoLift);
+    ctx.fillStyle = bossTint ?? '#5a5a62';
+    ctx.beginPath();
+    ctx.roundRect(-bw / 2, -bh * 0.35, bw, bh * 0.75, s(m, 6));
+    ctx.fill();
+    const headCx = 0;
+    const headCy = -bh * 0.55;
+    ctx.save();
+    ctx.translate(headCx, headCy);
+    ctx.rotate((clubShape.headTiltDeg * Math.PI) / 180);
+    ctx.translate(-headCx, -headCy);
+    ctx.fillStyle = bossTint ?? '#7a3530';
+    ctx.beginPath();
+    ctx.arc(headCx, headCy, s(m, 16), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = bossTint ?? '#e8c0a0';
+    ctx.fillRect(-s(m, 5), headCy - s(m, 7), s(m, 10), s(m, 4));
+    const eye = facingEyeOffset(facing, m);
+    ctx.fillStyle = '#ff4040';
+    ctx.beginPath();
+    ctx.arc(eye.ex - s(m, 3), headCy + eye.ey, s(m, 3), 0, Math.PI * 2);
+    ctx.arc(eye.ex + s(m, 3), headCy + eye.ey, s(m, 3), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = bossTint ?? '#4a4a52';
+    ctx.fillRect(-bw / 2 - s(m, 8), -s(m, 4), s(m, 10), s(m, 22));
+    const shoulderY = -bh * 0.35 + s(m, 4);
+    const strikeOnLeft = facing === 'left' || facing === 'up';
+    const offSx = strikeOnLeft ? bw / 2 - s(m, 2) : -bw / 2 - s(m, 4);
+    drawLimbBar(
+      ctx,
+      m,
+      offSx,
+      shoulderY,
+      claw.offArmDeg,
+      14,
+      bossTint ?? '#3a3a42',
+    );
+    ctx.restore();
+    if (layer === 'front') drawClubWorld();
+  } else {
   ctx.save();
-  const stompOverlay = inCloseStomp
-    ? bossCloseStompClawOverlay(b.state, b.stompPhaseT)
-    : null;
-  const stompShape = inCloseStomp ? bossCloseStompPose(b.state, b.stompPhaseT) : null;
   const claw = inQuickSweep
     ? bossQuickSweepClawPose(b.quickSweepDir, b.state, b.quickSweepPhaseT)
-    : stompOverlay
-      ? stompOverlay
-      : b.state === 'windup'
-        ? bossClawPose(b.ringProgress)
-        : bossClawPose(0);
+    : b.state === 'windup'
+      ? bossClawPose(b.ringProgress)
+      : bossClawPose(0);
   ctx.translate(torsoBase.x + s(m, claw.torsoLeanX), torsoBase.y + s(m, claw.torsoOy));
   const footPivotY = feetBase.y - (torsoBase.y + s(m, claw.torsoOy));
   ctx.translate(s(m, hitMods.torsoOx), s(m, hitMods.torsoOy));
   ctx.translate(0, footPivotY);
   ctx.rotate((hitMods.bodyRotDeg * Math.PI) / 180);
-  const sx = (stompShape?.scaleX ?? 1) * hitMods.scaleX;
-  const sy = (stompShape?.scaleY ?? 1) * hitMods.scaleY;
+  const sx = hitMods.scaleX;
+  const sy = hitMods.scaleY;
   if (sx !== 1 || sy !== 1) ctx.scale(sx, sy);
   ctx.translate(0, -footPivotY);
-  const bossTint = hurtTintStyle(b.hurtTintFrames);
   const bw = s(m, 44 + pulse * 12);
   const bh = s(m, 50 + pulse * 10);
   ctx.fillStyle = bossTint ?? '#5a5a62';
@@ -630,6 +739,7 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   ctx.lineTo(clawTip.x, clawTip.y);
   ctx.stroke();
   ctx.restore();
+  }
   if (b.armorBreakFlash > 0) {
     ctx.strokeStyle = `rgba(255, 235, 100, ${b.armorBreakFlash * 2})`;
     ctx.lineWidth = 5;
@@ -1240,7 +1350,6 @@ export function renderFrame(
   }
 
   drawEntityShadows(ctx, m, state);
-  drawBossCloseStompGroundRing(ctx, m, state);
   drawCompanionStanceOverlays(ctx, m, layout, state, t);
 
   type ActorLayer = { sortY: number; tie: string; draw: () => void };

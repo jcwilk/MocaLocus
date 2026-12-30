@@ -70,7 +70,12 @@ export function applyBossHitFeel(
     boss.state === 'detonate' ||
     boss.state === 'sweepWindup' ||
     boss.state === 'sweepStrike' ||
-    boss.state === 'sweepRecover';
+    boss.state === 'sweepRecover' ||
+    boss.state === 'clubWindup1' ||
+    boss.state === 'clubStrike1' ||
+    boss.state === 'clubBetween' ||
+    boss.state === 'clubStrike2' ||
+    boss.state === 'clubRecover';
   const movementLock = opts?.movementLock ?? false;
   if (!uninterruptible) {
     boss.hitReaction = reaction;

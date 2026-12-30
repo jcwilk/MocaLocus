@@ -100,6 +100,7 @@ describe('companion post-chop walk slowdown', () => {
         s.elapsed = 4;
         s.nextQuickSweepAt = 3;
         s.nextWindupAt = 120;
+        s.boss.nextClubComboAt = 1e9;
         for (const imp of s.imps) imp.alive = false;
         s.boss.state = 'chase';
         s.boss.x = 480;
