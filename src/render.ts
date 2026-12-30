@@ -41,7 +41,7 @@ import {
   bossCloseStompPose,
   isBossCloseStompState,
 } from './bossCloseStomp.ts';
-import { BOSS_CLOSE_PRESSURE } from './bossDanger.ts';
+import { stompAoEScreenCircle } from './bossCloseStompGeometry.ts';
 import { impChargeLimbTuck, impChargePoseLean } from './impAI.ts';
 import {
   PLAY_FIELD_FILL_COLOR,
@@ -407,13 +407,12 @@ function drawBossCloseStompGroundRing(
 ): void {
   const b = state.boss;
   if (!state.boss.alive || b.state !== 'stompWindup') return;
-  const ringP = worldToScreen(b.x, b.y + 20, m);
   const t = b.stompPhaseT;
   const fillA = 0.12 + t * 0.18;
-  const rad = s(m, BOSS_CLOSE_PRESSURE.stompRadius);
+  const ring = stompAoEScreenCircle(b, (x, y) => worldToScreen(x, y, m), (w) => s(m, w));
   ctx.fillStyle = `rgba(255, 120, 60, ${fillA})`;
   ctx.beginPath();
-  ctx.ellipse(ringP.x, ringP.y, rad, rad * 0.35, 0, 0, Math.PI * 2);
+  ctx.arc(ring.cx, ring.cy, ring.radiusPx, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = 'rgba(255, 120, 60, 0.92)';
   ctx.lineWidth = 3;

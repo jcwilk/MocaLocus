@@ -8,6 +8,7 @@ import { isBossQuickSweepState } from './bossQuickSweep.ts';
 import type { Boss, Companion, Hero, SimState } from './types.ts';
 import { COMBAT } from './types.ts';
 import type { MinimalLimbPose } from './animation.ts';
+import { partyFeetInStompAoE } from './bossCloseStompGeometry.ts';
 
 export function isBossCloseStompState(state: Boss['state']): boolean {
   return state === 'stompWindup' || state === 'stompStrike' || state === 'stompRecover';
@@ -51,12 +52,6 @@ export function tryStartBossCloseStomp(state: SimState): boolean {
   return true;
 }
 
-function pointInStompCircle(boss: Boss, px: number, py: number): boolean {
-  const dx = px - boss.x;
-  const dy = py - boss.y;
-  return dx * dx + dy * dy <= BOSS_CLOSE_PRESSURE.stompRadius ** 2;
-}
-
 function applyStompHero(state: SimState, hero: Hero): void {
   if (hero.iFrames > 0) {
     state.stats.dodges += 1;
@@ -91,7 +86,7 @@ export function resolveBossCloseStompHits(state: SimState): number {
   const hero = state.hero;
   if (hero.alive && !boss.stompHitIds.has(hero.id)) {
     if (
-      pointInStompCircle(boss, hero.x, hero.y) &&
+      partyFeetInStompAoE(boss, hero.x, hero.y) &&
       !attackLineBlockedByObstacles(boss.x, boss.y, hero.x, hero.y, state.obstacles)
     ) {
       boss.stompHitIds.add(hero.id);
@@ -101,7 +96,7 @@ export function resolveBossCloseStompHits(state: SimState): number {
   }
   for (const comp of state.companions) {
     if (comp.ko || !comp.alive || boss.stompHitIds.has(comp.id)) continue;
-    if (!pointInStompCircle(boss, comp.x, comp.y)) continue;
+    if (!partyFeetInStompAoE(boss, comp.x, comp.y)) continue;
     if (attackLineBlockedByObstacles(boss.x, boss.y, comp.x, comp.y, state.obstacles)) {
       continue;
     }
