@@ -34,11 +34,10 @@ import {
   isBossQuickSweepState,
 } from './bossQuickSweep.ts';
 import {
-  bossCloseStompClawOverlay,
-  bossCloseStompPose,
-  isBossCloseStompState,
-} from './bossCloseStomp.ts';
-import { stompAoEScreenCircle } from './bossCloseStompGeometry.ts';
+  bossClubComboClawOverlay,
+  bossClubComboPose,
+  isBossClubComboState,
+} from './bossClubCombo.ts';
 import {
   applyVictimDrawToPose,
   heroHurtDrawMods,
@@ -422,26 +421,6 @@ function drawEntityShadows(ctx: CanvasRenderingContext2D, m: RenderMetrics, stat
   }
 }
 
-/** Ground stomp AoE telegraph — exact damage radius, under actor bodies. */
-function drawBossCloseStompGroundRing(
-  ctx: CanvasRenderingContext2D,
-  m: RenderMetrics,
-  state: SimState,
-): void {
-  const b = state.boss;
-  if (!state.boss.alive || b.state !== 'stompWindup') return;
-  const t = b.stompPhaseT;
-  const fillA = 0.12 + t * 0.18;
-  const ring = stompAoEScreenCircle(b, (x, y) => worldToScreen(x, y, m), (w) => s(m, w));
-  ctx.fillStyle = `rgba(255, 120, 60, ${fillA})`;
-  ctx.beginPath();
-  ctx.arc(ring.cx, ring.cy, ring.radiusPx, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 120, 60, 0.92)';
-  ctx.lineWidth = 3;
-  ctx.stroke();
-}
-
 function drawHero(
   ctx: CanvasRenderingContext2D,
   m: RenderMetrics,
@@ -571,20 +550,20 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   const torsoBase = worldToScreen(b.x, b.y - 22, m);
   const feetBase = worldToScreen(b.x, b.y, m);
   const inQuickSweep = isBossQuickSweepState(b.state);
-  const inCloseStomp = isBossCloseStompState(b.state);
+  const inClubCombo = isBossClubComboState(b.state);
   const pulse = b.state === 'windup' ? 0.06 * Math.sin(t * 14) : 0;
   const hitMods = victimDrawMods(b, {
     bossHalf: b.hitReaction === 'flinch' && !b.victimHitStrong,
   });
   ctx.save();
-  const stompOverlay = inCloseStomp
-    ? bossCloseStompClawOverlay(b.state, b.stompPhaseT)
+  const clubOverlay = inClubCombo
+    ? bossClubComboClawOverlay(b.state, b.clubComboPhaseT)
     : null;
-  const stompShape = inCloseStomp ? bossCloseStompPose(b.state, b.stompPhaseT) : null;
+  const clubShape = inClubCombo ? bossClubComboPose(b.state, b.clubComboPhaseT) : null;
   const claw = inQuickSweep
     ? bossQuickSweepClawPose(b.quickSweepDir, b.state, b.quickSweepPhaseT)
-    : stompOverlay
-      ? stompOverlay
+    : clubOverlay
+      ? clubOverlay
       : b.state === 'windup'
         ? bossClawPose(b.ringProgress)
         : bossClawPose(0);
@@ -593,8 +572,8 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   ctx.translate(s(m, hitMods.torsoOx), s(m, hitMods.torsoOy));
   ctx.translate(0, footPivotY);
   ctx.rotate((hitMods.bodyRotDeg * Math.PI) / 180);
-  const sx = (stompShape?.scaleX ?? 1) * hitMods.scaleX;
-  const sy = (stompShape?.scaleY ?? 1) * hitMods.scaleY;
+  const sx = (clubShape?.scaleX ?? 1) * hitMods.scaleX;
+  const sy = (clubShape?.scaleY ?? 1) * hitMods.scaleY;
   if (sx !== 1 || sy !== 1) ctx.scale(sx, sy);
   ctx.translate(0, -footPivotY);
   const bossTint = hurtTintStyle(b.hurtTintFrames);
@@ -1240,7 +1219,6 @@ export function renderFrame(
   }
 
   drawEntityShadows(ctx, m, state);
-  drawBossCloseStompGroundRing(ctx, m, state);
   drawCompanionStanceOverlays(ctx, m, layout, state, t);
 
   type ActorLayer = { sortY: number; tie: string; draw: () => void };

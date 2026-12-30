@@ -1,5 +1,5 @@
 import { isBossQuickSweepState, partySideOfBoss } from './bossQuickSweep.ts';
-import { isBossCloseStompState } from './bossCloseStomp.ts';
+import { isBossClubComboState } from './bossClubCombo.ts';
 import type { ActorBody } from './combat.ts';
 import type { Boss, BossState, Companion, Facing4, Hero } from './types.ts';
 
@@ -27,7 +27,7 @@ export function isBossCompanionFocusAttackState(state: BossState): boolean {
     state === 'windup' ||
     state === 'detonate' ||
     isBossQuickSweepState(state) ||
-    isBossCloseStompState(state)
+    isBossClubComboState(state)
   );
 }
 

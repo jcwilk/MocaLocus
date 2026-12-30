@@ -15,17 +15,13 @@ import {
   enforcePartySoftSeparation,
   planCompanionMelee,
 } from './companionMelee.ts';
+import { isBossQuickSweepState, stepBossQuickSweep } from './bossQuickSweep.ts';
 import {
-  isBossQuickSweepState,
-  stepBossQuickSweep,
-  tryStartBossQuickSweep,
-} from './bossQuickSweep.ts';
-import {
-  isBossCloseStompState,
-  stepBossCloseStomp,
+  isBossClubComboState,
+  stepBossClubCombo,
   tickBossCloseRangeHeroLinger,
-  tryStartBossCloseStomp,
-} from './bossCloseStomp.ts';
+  tryCloseRangeBossMelee,
+} from './bossClubCombo.ts';
 import { bossAttackWarningAllowed, scheduleBossAttackGap } from './bossAttackGap.ts';
 import { heroStackedOnBoss } from './bossCloseRange.ts';
 import {
@@ -513,7 +509,6 @@ export function createInitialState(): SimState {
     staggerTimer: 0,
     vulnerable: false,
     vulnerableTimer: 0,
-    stompPhase: 0,
     interrupted: false,
     facing: 'down',
     windupIndex: 0,
@@ -539,12 +534,15 @@ export function createInitialState(): SimState {
     chaseFocusAttackOpen: false,
     chaseFocusExpireAfterAttack: false,
     closeRangeHeroTimer: 0,
-    nextStompAt: 0,
-    stompTimer: 0,
-    stompPhaseTotal: 0,
-    stompPhaseT: 0,
-    stompHitIds: new Set(),
-    stompStrikeResolved: false,
+    lastCloseAttack: 'none',
+    nextClubComboAt: 0,
+    clubComboTimer: 0,
+    clubComboPhaseTotal: 0,
+    clubComboPhaseT: 0,
+    clubComboFacing: 'down',
+    clubComboHitIds: new Set(),
+    clubComboStrike1Resolved: false,
+    clubComboStrike2Resolved: false,
   };
 
   const imps: Imp[] = IMP_IDS.map((id, i) => {
@@ -633,8 +631,8 @@ export function createInitialState(): SimState {
       spreadSweepAvoided: 0,
       spreadSweepCompHits: 0,
       spreadSweepFailLog: [],
-      closeStomps: 0,
-      closeStompPartyHits: 0,
+      closeClubCombos: 0,
+      closeClubPartyHits: 0,
     },
     particles: [],
     obstacles: [...ARENA_OBSTACLES],
@@ -836,9 +834,7 @@ function applyMeleeToTarget(
       boss.state === 'sweepWindup' ||
       boss.state === 'sweepStrike' ||
       boss.state === 'sweepRecover' ||
-      boss.state === 'stompWindup' ||
-      boss.state === 'stompStrike' ||
-      boss.state === 'stompRecover';
+      isBossClubComboState(boss.state);
     const knockPx =
       reaction === 'knockback' ? (bossBusy ? 0 : knock) : undefined;
     applyEnemyHitFeel(target, reaction, {
@@ -919,7 +915,7 @@ function tryStartScheduledWindup(state: SimState): void {
   if (!bossAttackWarningAllowed(state)) return;
   if (
     heroStackedOnBoss(state) &&
-    boss.closeRangeHeroTimer >= BOSS_CLOSE_PRESSURE.stompTriggerLingerSec
+    boss.closeRangeHeroTimer >= BOSS_CLOSE_PRESSURE.clubTriggerLingerSec
   ) {
     state.nextWindupAt = state.elapsed + 0.85;
     return;
@@ -1406,7 +1402,6 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   const boss = state.boss;
   if (boss.alive) {
     const bossStateBefore = boss.state;
-    boss.stompPhase += dt * 4;
     if (boss.vulnerableTimer > 0) {
       boss.vulnerableTimer = Math.max(0, boss.vulnerableTimer - dt);
       if (boss.vulnerableTimer <= 0) boss.vulnerable = false;
@@ -1422,13 +1417,12 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (isBossQuickSweepState(boss.state)) {
       stepBossQuickSweep(state, dt);
       clampBossFeetForVisual(boss);
-    } else if (isBossCloseStompState(boss.state)) {
-      stepBossCloseStomp(state, dt);
+    } else if (isBossClubComboState(boss.state)) {
+      stepBossClubCombo(state, dt);
       clampBossFeetForVisual(boss);
     } else if (boss.state === 'chase') {
       tickBossCloseRangeHeroLinger(state, dt);
-      tryStartBossQuickSweep(state);
-      tryStartBossCloseStomp(state);
+      tryCloseRangeBossMelee(state);
       tryStartScheduledWindup(state);
       const bossChaseActors = actorsBlockingMover(state, boss.id).filter((b) =>
         state.companions.some((c) => c.alive && !c.ko && c.id === b.id),

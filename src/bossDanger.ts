@@ -18,19 +18,20 @@ export const BOSS_DANGER = {
 } as const;
 
 /**
- * Close-range boss pressure: frequent sweeps, stomp punish, minimum spacing between attack warnings.
- * Stomp radius is capped so a slowed hero can leave from touching distance during wind-up.
+ * Close-range boss pressure: alternating sweep and frontal club combo.
  */
 export const BOSS_CLOSE_PRESSURE = {
   sweepReach: 54,
-  stompTriggerLingerSec: 0.9,
-  stompCooldownSec: 2.25,
-  stompWindupSec: 0.6,
-  stompStrikeSec: 0.12,
-  stompRecoverSec: 0.4,
-  stompHeroDamage: 45,
-  stompCompanionDamage: 12,
-  stompRadius: 68,
+  clubTriggerLingerSec: 0.9,
+  clubComboCooldownSec: 2.1,
+  clubWindup1Sec: 0.35,
+  clubStrike1Sec: 0.1,
+  clubBetweenSec: 0.3,
+  clubStrike2Sec: 0.12,
+  clubRecoverSec: 0.45,
+  clubHeroDamage: 30,
+  clubCompanionDamage: 12,
+  clubReach: 52,
   attackGapSec: 0.5,
 } as const;
 

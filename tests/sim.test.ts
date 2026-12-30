@@ -116,7 +116,7 @@ describe('encounter pacing', () => {
     const s = createInitialState();
     simAdvancePlaying(s, 6);
     expect(s.boss.alive).toBe(true);
-    expect(s.stats.windUpsRead + s.stats.closeStomps).toBeGreaterThanOrEqual(1);
+    expect(s.stats.windUpsRead + s.stats.closeClubCombos).toBeGreaterThanOrEqual(1);
     expect(s.elapsed).toBeGreaterThanOrEqual(TIMING.firstWindupAt - 0.2);
   });
 
@@ -127,7 +127,7 @@ describe('encounter pacing', () => {
       stepSimulation(s, 1 / 60, { ...emptyInput(), attack: true });
       if (s.phase !== 'playing') break;
     }
-    expect(s.stats.windUpsRead + s.stats.closeStomps).toBeGreaterThanOrEqual(1);
+    expect(s.stats.windUpsRead + s.stats.closeClubCombos).toBeGreaterThanOrEqual(1);
     expect(s.boss.alive).toBe(true);
   });
 });
