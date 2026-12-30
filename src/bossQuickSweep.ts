@@ -11,6 +11,7 @@ import {
 } from './companionSpreadSweepDodge.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import { applyEnemyHitFeel } from './hitFeel.ts';
+import { bossQuickSweepDirWithFocus } from './bossCompanionBlock.ts';
 import { attackLineBlockedByObstacles } from './obstacleCover.ts';
 import type { Boss, Companion, Facing4, Hero, Rect, SimState } from './types.ts';
 import { BODY_HURTBOXES } from './types.ts';
@@ -99,7 +100,9 @@ export function pickBossQuickSweepDirection(state: SimState): Facing4 | null {
       best = dir;
     }
   }
-  return best;
+  return bossQuickSweepDirWithFocus(boss, state.companions, best, (dir) =>
+    countPartyOnSweepSide(boss.x, boss.y, dir, state),
+  );
 }
 
 function phaseDuration(min: number, max: number, seed: number): number {

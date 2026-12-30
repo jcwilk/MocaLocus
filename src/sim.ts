@@ -26,6 +26,11 @@ import {
 } from './companionSpreadSweepDodge.ts';
 import { stepBossChaseMovement } from './bossChase.ts';
 import {
+  bossAttackAimPoint,
+  bossChaseGoalPoint,
+  updateBossCompanionBlockFocus,
+} from './bossCompanionBlock.ts';
+import {
   attackLineBlockedByObstacles,
   smashStandingObstaclesInSlam,
 } from './obstacleCover.ts';
@@ -470,6 +475,11 @@ export function createInitialState(): SimState {
     chasePathGoalX: 0,
     chasePathGoalY: 0,
     chasePathRecalcAt: 0,
+    chaseFocusCompanionId: null,
+    chaseFocusUntil: 0,
+    chaseStuckCompanionId: null,
+    chaseStuckTimer: 0,
+    chaseFocusClearTimer: 0,
   };
 
   const imps: Imp[] = IMP_IDS.map((id, i) => {
@@ -802,8 +812,9 @@ function startBossWindup(state: SimState): void {
   state.boss.ringProgress = 0;
   state.boss.interrupted = false;
   state.boss.sweepVisible = false;
-  state.boss.sweepHeroX = state.hero.x;
-  state.boss.sweepHeroY = state.hero.y;
+  const aim = bossAttackAimPoint(state);
+  state.boss.sweepHeroX = aim.x;
+  state.boss.sweepHeroY = aim.y;
   state.boss.windupIndex += 1;
   state.stats.windUpsRead += 1;
   clampBossFeetForVisual(state.boss);
@@ -1330,13 +1341,26 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       const bossChaseActors = actorsBlockingMover(state, boss.id).filter((b) =>
         state.companions.some((c) => c.alive && !c.ko && c.id === b.id),
       );
-      stepBossChaseMovement(
+      const chaseGoal = bossChaseGoalPoint(boss, hero, state.companions);
+      const chaseStep = stepBossChaseMovement(
         boss,
+        chaseGoal.x,
+        chaseGoal.y,
         hero,
         state.obstacles,
         moveBounds,
         state.elapsed,
         bossChaseActors,
+      );
+      updateBossCompanionBlockFocus(
+        boss,
+        state.companions,
+        bossChaseActors,
+        state.elapsed,
+        dt,
+        chaseStep.moved,
+        chaseStep.intentX,
+        chaseStep.intentY,
       );
       clampBossFeetForVisual(boss);
     } else if (boss.state === 'windup') {
@@ -1345,8 +1369,9 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       clampBossFeetForVisual(boss);
       if (boss.ringProgress >= BOSS_ENCOUNTER.sweepTelegraphFrom) {
         boss.sweepVisible = true;
-        boss.sweepHeroX = hero.x;
-        boss.sweepHeroY = hero.y;
+        const aimWind = bossAttackAimPoint(state);
+        boss.sweepHeroX = aimWind.x;
+        boss.sweepHeroY = aimWind.y;
       }
       if (boss.windupTimer <= 0) {
         boss.state = 'detonate';
