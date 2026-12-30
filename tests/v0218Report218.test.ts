@@ -121,7 +121,7 @@ describe('v0.2.20 report218 regressions (QA browser-aligned)', () => {
     }
   });
 
-  it('recharging imp backs away when hero closes within flee band', () => {
+  it('recharging imp holds ground and charges when hero is in lunge range after 0.5s', () => {
     const s = createInitialState();
     s.phase = 'playing';
     s.boss.alive = false;
@@ -132,17 +132,20 @@ describe('v0.2.20 report218 regressions (QA browser-aligned)', () => {
     const imp = s.imps[0]!;
     s.hero.x = 300;
     s.hero.y = ARENA.groundY - 90;
-    imp.x = s.hero.x + 42;
+    imp.x = s.hero.x + 28;
     imp.y = s.hero.y;
     imp.aiPhase = 'recharge';
     imp.rechargeTimer = 1.1;
+    imp.rechargePhaseTotal = 1.1;
+    imp.lungeCooldown = 0;
     const x0 = imp.x;
-    for (let i = 0; i < 30; i++) {
-      s.hero.x -= 0.9;
+    let charged = false;
+    for (let i = 0; i < 40; i++) {
       stepSimulation(s, 1 / 60, emptyInput());
+      if (imp.aiPhase === 'charge') charged = true;
     }
-    expect(imp.aiPhase).toBe('recharge');
-    expect(imp.x).toBeGreaterThan(x0 + 4);
+    expect(Math.abs(imp.x - x0)).toBeLessThan(8);
+    expect(charged).toBe(true);
   });
 
   it('does not auto-turn toward non-overlapping imp behind when another imp is in front', () => {

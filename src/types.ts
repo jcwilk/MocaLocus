@@ -166,6 +166,8 @@ export interface Imp extends EntityBase {
   lungeDirY: number;
   lungeHitIds: Set<string>;
   rechargeTimer: number;
+  /** Total seconds this recharge phase started with (for early-charge timing). */
+  rechargePhaseTotal: number;
   retreatTimeLeft: number;
   retreatStuckFrames: number;
   retreatHeadingSlot: number;

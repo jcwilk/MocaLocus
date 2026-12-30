@@ -578,6 +578,7 @@ export function createInitialState(): SimState {
       lungeDirY: 0,
       lungeHitIds: new Set(),
       rechargeTimer: 0,
+      rechargePhaseTotal: 0,
       retreatTimeLeft: 0,
       retreatStuckFrames: 0,
       retreatHeadingSlot: 0,

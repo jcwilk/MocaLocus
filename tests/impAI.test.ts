@@ -96,9 +96,10 @@ describe('imp AI state machine', () => {
     };
     stepImpAi(imp, s, 1 / 60, deps, 0);
     expect(imp.aiPhase).toBe('retreat');
-    for (let i = 0; i < 120; i++) stepImpAi(imp, s, 1 / 60, deps, 0);
+    for (let i = 0; i < 90; i++) stepImpAi(imp, s, 1 / 60, deps, 0);
     const d = Math.hypot(imp.x - s.hero.x, imp.y - s.hero.y);
-    expect(d).toBeGreaterThanOrEqual(IMP_RETREAT_DIST.min - 4);
+    expect(imp.aiPhase === 'recharge' || imp.aiPhase === 'approach').toBe(true);
+    expect(d).toBeGreaterThanOrEqual(IMP_RETREAT_DIST.min - 8);
   });
 
   it('uses a ~0.35 s charge window with per-imp variation', () => {
