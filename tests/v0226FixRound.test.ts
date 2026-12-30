@@ -92,12 +92,12 @@ describe('v0.2.26 fix round', () => {
       s.boss.clubComboHitIds = new Set();
       s.boss.x = 400;
       s.boss.y = 320;
-      s.hero.x = s.boss.x + 28;
+      s.hero.x = s.boss.x + 24;
       s.hero.y = s.boss.y;
       s.hero.hp = 100;
       s.companions[0]!.alive = true;
       s.companions[0]!.ko = false;
-      s.companions[0]!.x = s.boss.x + 26;
+      s.companions[0]!.x = s.boss.x + 22;
       s.companions[0]!.y = s.boss.y;
       resolveClubComboStrikeHits(s, 1);
       expect(audio.sfxHit).toHaveBeenCalled();
