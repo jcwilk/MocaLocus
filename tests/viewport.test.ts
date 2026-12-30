@@ -4,7 +4,9 @@ import { computeHudLayout } from '../src/ui.ts';
 import {
   arenaCameraFromHero,
   arenaViewportFitMode,
-  arenaZoomForLayout,
+  CAMERA_ZOOM_DESKTOP,
+  PHONE_LANDSCAPE_VIEW_H,
+  PHONE_PORTRAIT_VIEW_W,
   cameraViewDimensions,
   clampViewOrigin,
   computeArenaViewport,
@@ -20,23 +22,41 @@ import {
 import { cameraWorldRect, PLAY_FIELD_WALK_BOUNDS } from '../src/playField.ts';
 import { ARENA } from '../src/types.ts';
 
-describe('v0.2.21 view scale matches v0.2.20 ARENA dimensions', () => {
-  for (const vp of [
-    { w: 1280, h: 800 },
-    { w: 412, h: 915 },
-    { w: 780, h: 360 },
-  ]) {
-    it(`viewWFull/viewHFull on ${vp.w}×${vp.h}`, () => {
-      const layout = computeHudLayout(vp.w, vp.h, false);
-      const zoom = arenaZoomForLayout(layout);
-      const { viewWFull, viewHFull } = visibleWorldView(layout);
-      expect(viewWFull).toBeCloseTo(ARENA.w / zoom, 4);
-      expect(viewHFull).toBeCloseTo(ARENA.h / zoom, 4);
-      const view = computeArenaViewport(layout, arenaCameraFromHero(createInitialState().hero));
-      expect(view.scale).toBeCloseTo(view.drawW / view.viewW, 4);
-      expect(view.scale).toBeCloseTo(view.drawH / view.viewH, 4);
-    });
-  }
+describe('world shown per screen', () => {
+  const shown = (w: number, h: number) => visibleWorldView(computeHudLayout(w, h, false));
+
+  it('desktop view is unchanged (about 519 x 292 units)', () => {
+    for (const [w, h] of [[1280, 720], [1440, 900], [1920, 1080]] as const) {
+      const v = shown(w, h);
+      expect(v.viewW).toBeCloseTo(ARENA.w / CAMERA_ZOOM_DESKTOP, 4);
+      expect(v.viewH).toBeCloseTo(ARENA.h / CAMERA_ZOOM_DESKTOP, 4);
+    }
+  });
+
+  it('upright phones show 180 units across, sideways phones 250 units tall', () => {
+    for (const [w, h] of [[412, 915], [412, 785], [360, 640]] as const) {
+      expect(shown(w, h).viewW).toBeCloseTo(PHONE_PORTRAIT_VIEW_W, 4);
+    }
+    for (const [w, h] of [[915, 412], [850, 360], [740, 360]] as const) {
+      expect(shown(w, h).viewH).toBeCloseTo(PHONE_LANDSCAPE_VIEW_H, 4);
+    }
+  });
+
+  it('sideways phones keep about 160 units visible above the hero', () => {
+    const layout = computeHudLayout(915, 412, false);
+    let cam = createArenaCamera(480, 300);
+    for (let i = 0; i < 240; i++) cam = stepArenaCamera(cam, 480, 270, layout, 1 / 60);
+    expect(270 - computeArenaViewport(layout, cam).viewTop).toBeCloseTo(160, 0);
+  });
+
+  it('never shows more than the field and its margin', () => {
+    const b = cameraWorldRect();
+    for (const [w, h] of [[360, 900], [412, 915], [915, 412], [1000, 360]] as const) {
+      const v = shown(w, h);
+      expect(v.viewW).toBeLessThanOrEqual(b.w + 0.01);
+      expect(v.viewH).toBeLessThanOrEqual(b.h + 0.01);
+    }
+  });
 });
 
 describe('arena viewport aspect (DR-144)', () => {
@@ -67,12 +87,6 @@ describe('arena viewport aspect (DR-144)', () => {
 });
 
 describe('zoomed camera follow', () => {
-  it('uses stronger zoom on portrait mobile widths', () => {
-    const portrait = computeHudLayout(412, 915, false);
-    const desktop = computeHudLayout(1280, 800, false);
-    expect(arenaZoomForLayout(portrait)).toBeGreaterThan(arenaZoomForLayout(desktop));
-  });
-
   it('tracks the protagonist toward the target and clamps at arena edges', () => {
     const layout = computeHudLayout(412, 915, false);
     const { viewW, viewH } = visibleWorldView(layout);
@@ -114,9 +128,8 @@ describe('zoomed camera follow', () => {
 
   it('never assigns a view origin outside the play-field camera limits', () => {
     const layout = computeHudLayout(1280, 800, false);
-    const zoom = arenaZoomForLayout(layout);
     const bounds = cameraWorldRect();
-    const { viewW, viewH } = cameraViewDimensions(zoom);
+    const { viewW, viewH } = cameraViewDimensions(CAMERA_ZOOM_DESKTOP);
     const { viewLeft, viewTop } = clampViewOrigin(-200, -100, viewW, viewH);
     expect(viewLeft).toBe(bounds.minX);
     expect(viewTop).toBe(bounds.minY);
