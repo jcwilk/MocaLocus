@@ -36,6 +36,7 @@ describe('imp AI state machine', () => {
     imp.aiPhase = 'approach';
     const deps = {
       obstacles: s.obstacles,
+      state: s,
       bodiesFor: () => [],
       bounds: { minX: 40, maxX: 920, minY: 100, maxY: ARENA.groundY },
     };
@@ -52,6 +53,7 @@ describe('imp AI state machine', () => {
     s.hero.y = 360;
     const deps = {
       obstacles: s.obstacles,
+      state: s,
       bodiesFor: () => [],
       bounds: { minX: 40, maxX: 920, minY: 100, maxY: ARENA.groundY },
     };
@@ -91,6 +93,7 @@ describe('imp AI state machine', () => {
     imp.lungeHitIds = new Set();
     const deps = {
       obstacles: s.obstacles,
+      state: s,
       bodiesFor: () => [],
       bounds: { minX: 40, maxX: 920, minY: 100, maxY: ARENA.groundY },
     };
@@ -109,6 +112,7 @@ describe('imp AI state machine', () => {
     s.hero.y = 360;
     const deps = {
       obstacles: s.obstacles,
+      state: s,
       bodiesFor: () => [],
       bounds: { minX: 40, maxX: 920, minY: 100, maxY: ARENA.groundY },
     };

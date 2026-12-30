@@ -412,6 +412,13 @@ export function spreadSweepDodgeStep(
   return null;
 }
 
+export function spreadSweepDodgeLateralNudge(comp: Companion): { dx: number; dy: number } {
+  if (!comp.sweepDodgeThreatDir) return { dx: 0, dy: 0 };
+  const lat = lateralEscapeDir(comp.sweepDodgeThreatDir);
+  return { dx: lat.x * DODGE_SPEED * 0.65, dy: lat.y * DODGE_SPEED * 0.65 };
+}
+
+/** @deprecated use applyCompanionDodgeContactMove from tickContactMove */
 export function applySpreadSweepDodgeSlide(
   comp: Companion,
   step: CompanionMeleeStep,
@@ -421,6 +428,12 @@ export function applySpreadSweepDodgeSlide(
 ): void {
   const prevX = comp.x;
   const prevY = comp.y;
+  const atDodgeGoal =
+    dist(comp.x, comp.y, comp.sweepDodgeGoalX, comp.sweepDodgeGoalY) <= 5;
+  if (atDodgeGoal) {
+    noteSpreadSweepDodgeMove(comp, comp.x, comp.y, prevX, prevY);
+    return;
+  }
   let moved = trySlideMove(
     comp.x,
     comp.y,
@@ -433,13 +446,14 @@ export function applySpreadSweepDodgeSlide(
     comp.id,
   );
   let d = dist(prevX, prevY, moved.x, moved.y);
-  if (d < 0.07 && comp.sweepDodgeThreatDir) {
-    const lat = lateralEscapeDir(comp.sweepDodgeThreatDir);
+  const blocked = d < 0.07;
+  if (blocked && !atDodgeGoal && comp.sweepDodgeThreatDir) {
+    const lat = spreadSweepDodgeLateralNudge(comp);
     const nudge = trySlideMove(
       comp.x,
       comp.y,
-      lat.x * DODGE_SPEED * 0.65,
-      lat.y * DODGE_SPEED * 0.65,
+      lat.dx,
+      lat.dy,
       comp.bodyR,
       obstacles,
       bodies,

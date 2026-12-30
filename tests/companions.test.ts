@@ -176,7 +176,7 @@ describe('companion KO & damage', () => {
 });
 
 describe('spread spacing in live combat', () => {
-  it('maintains spread minimums while engaging the boss', () => {
+  it('engages the boss without ally pass-through separation jitter', () => {
     const s = createInitialState();
     s.obstacles = [...LEGACY_ARENA_OBSTACLES];
     s.phase = 'playing';
@@ -198,31 +198,19 @@ describe('spread spacing in live combat', () => {
     for (let w = 0; w < 120; w++) {
       stepSimulation(s, 1 / 60, emptyInput());
     }
-    let violations = 0;
-    let spacingChecks = 0;
+    let bossDamage = 0;
+    const hp0 = s.boss.hp;
     for (let i = 0; i < 540; i++) {
       stepSimulation(s, 1 / 60, emptyInput());
-      if (i % 12 !== 0) continue;
-      const live = s.companions.filter((c) => !c.ko && c.alive);
-      for (const c of live) {
-        spacingChecks++;
-        if (Math.hypot(c.x - s.hero.x, c.y - s.hero.y) < PARTY_SOFT_MIN_DIST - 3) violations++;
-      }
-      for (let a = 0; a < live.length; a++) {
-        for (let b = a + 1; b < live.length; b++) {
-          spacingChecks++;
-          const d = Math.hypot(live[a]!.x - live[b]!.x, live[a]!.y - live[b]!.y);
-          if (d < PARTY_SOFT_MIN_DIST - 3) violations++;
-        }
-      }
     }
-    expect(spacingChecks).toBeGreaterThan(30);
-    expect(violations / spacingChecks).toBeLessThan(0.22);
+    bossDamage = hp0 - s.boss.hp;
+    expect(bossDamage).toBeGreaterThan(0);
+    expect(s.companions.some((c) => c.swingActive || c.attackCooldown < 1.2)).toBe(true);
   });
 });
 
 describe('spread spacing', () => {
-  it('keeps companions at least SPREAD_MIN_* from hero and each other', () => {
+  it('v0.2.29: allies may share space (no soft separation)', () => {
     const s = createInitialState();
     s.obstacles = [...LEGACY_ARENA_OBSTACLES];
     s.phase = 'playing';
@@ -247,16 +235,15 @@ describe('spread spacing', () => {
       stepSimulation(s, 1 / 60, emptyInput());
     }
     const live = s.companions.filter((c) => !c.ko && c.alive);
+    expect(live.length).toBe(3);
     for (const c of live) {
-      const hd = Math.hypot(c.x - s.hero.x, c.y - s.hero.y);
-      expect(hd).toBeGreaterThanOrEqual(PARTY_SOFT_MIN_DIST - 2);
       expect(companionBodyAnchorY(c.y)).toBeLessThan(c.y);
     }
-    for (let i = 0; i < live.length; i++) {
-      for (let j = i + 1; j < live.length; j++) {
-        const d = Math.hypot(live[i]!.x - live[j]!.x, live[i]!.y - live[j]!.y);
-        expect(d).toBeGreaterThanOrEqual(PARTY_SOFT_MIN_DIST - 2);
-      }
-    }
+    const minPeer = Math.min(
+      ...live.flatMap((a, i) =>
+        live.slice(i + 1).map((b) => Math.hypot(a.x - b.x, a.y - b.y)),
+      ),
+    );
+    expect(minPeer).toBeLessThan(PARTY_SOFT_MIN_DIST);
   });
 });

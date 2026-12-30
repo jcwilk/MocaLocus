@@ -3,6 +3,7 @@ import {
   companionOverlapsBossBody,
   enemyById,
   isInBossDanger,
+  pickCompanionTarget,
   type EnemyRef,
 } from './companions.ts';
 import { facingFromAxes } from './combat.ts';
@@ -23,7 +24,6 @@ const RECOVER_SPEED = 2.8;
 const STAND_EPS = 5;
 const SPREAD_SLOT_DEG = [0, 100, -100] as const;
 const SPREAD_PREF_HERO_DIST = 40;
-const SPREAD_PREF_PEER_DIST = 40;
 export const PARTY_SOFT_MIN_DIST = 20;
 
 export const ARENA_INSET = {
@@ -143,11 +143,47 @@ function inArena(x: number, y: number): boolean {
   return x >= ARENA_INSET.x && x <= ARENA_INSET.maxX && y >= ARENA_INSET.y && y <= ARENA_INSET.maxY;
 }
 
-function clampCompanionPoint(x: number, y: number): { x: number; y: number } {
+export function clampCompanionPoint(x: number, y: number): { x: number; y: number } {
   return {
     x: Math.min(ARENA_INSET.maxX, Math.max(ARENA_INSET.x, x)),
     y: Math.min(ARENA_INSET.maxY, Math.max(ARENA_INSET.y, y)),
   };
+}
+
+function feetOverlapImpCircle(
+  cx: number,
+  cy: number,
+  bodyR: number,
+  ix: number,
+  iy: number,
+  impR: number,
+): boolean {
+  return dist(cx, cy, ix, iy) < bodyR + impR + 2;
+}
+
+/** Live imp whose body lies near the segment toward the stand goal. */
+export function impBlockingStandPath(
+  state: SimState,
+  comp: Companion,
+  goalX: number,
+  goalY: number,
+): string | null {
+  const samples = 6;
+  for (const imp of state.imps) {
+    if (!imp.alive) continue;
+    for (let i = 1; i <= samples; i++) {
+      const t = i / (samples + 1);
+      const px = comp.x + (goalX - comp.x) * t;
+      const py = comp.y + (goalY - comp.y) * t;
+      if (feetOverlapImpCircle(px, py, comp.bodyR, imp.x, imp.y, imp.bodyR)) {
+        return imp.id;
+      }
+    }
+    if (feetOverlapImpCircle(goalX, goalY, comp.bodyR, imp.x, imp.y, imp.bodyR)) {
+      return imp.id;
+    }
+  }
+  return null;
 }
 
 function spreadRoleSlot(comp: Companion): number {
@@ -390,90 +426,17 @@ function moveToward(
   return { dx: (dx / len) * step, dy: (dy / len) * step };
 }
 
-/** Weak nudges while walking; never applied when starting a swing. */
+/** Allies pass through each other and the hero (Secret of Mana style). */
 export function softenCompanionMovement(
-  state: SimState,
-  comp: Companion,
+  _state: SimState,
+  _comp: Companion,
   step: CompanionMeleeStep,
 ): CompanionMeleeStep {
-  if (step.startSwing || comp.swingActive) return step;
-  if (step.dx === 0 && step.dy === 0) return step;
-
-  let nx = 0;
-  let ny = 0;
-  const hero = state.hero;
-  const pushHard = 0.14;
-  const pushSoft = 0.07;
-
-  const dh = dist(comp.x, comp.y, hero.x, hero.y);
-  if (dh < PARTY_SOFT_MIN_DIST && dh > 0.05) {
-    const f = pushHard;
-    nx += ((comp.x - hero.x) / dh) * (PARTY_SOFT_MIN_DIST - dh) * f;
-    ny += ((comp.y - hero.y) / dh) * (PARTY_SOFT_MIN_DIST - dh) * f;
-  } else if (comp.stance === 'spread' && dh < SPREAD_PREF_HERO_DIST && dh > 0.05) {
-    nx += ((comp.x - hero.x) / dh) * (SPREAD_PREF_HERO_DIST - dh) * pushSoft;
-    ny += ((comp.y - hero.y) / dh) * (SPREAD_PREF_HERO_DIST - dh) * pushSoft;
-  }
-
-  for (const other of state.companions) {
-    if (other.id === comp.id || other.ko || !other.alive) continue;
-    const d2 = dist(comp.x, comp.y, other.x, other.y);
-    if (d2 < PARTY_SOFT_MIN_DIST && d2 > 0.05) {
-      nx += ((comp.x - other.x) / d2) * (PARTY_SOFT_MIN_DIST - d2) * pushHard;
-      ny += ((comp.y - other.y) / d2) * (PARTY_SOFT_MIN_DIST - d2) * pushHard;
-    } else if (comp.stance === 'spread' && d2 < SPREAD_PREF_PEER_DIST && d2 > 0.05) {
-      nx += ((comp.x - other.x) / d2) * (SPREAD_PREF_PEER_DIST - d2) * pushSoft;
-      ny += ((comp.y - other.y) / d2) * (SPREAD_PREF_PEER_DIST - d2) * pushSoft;
-    }
-  }
-
-  let dx = step.dx + nx;
-  let dy = step.dy + ny;
-  const max = SEEK_SPEED * 1.05;
-  const len = Math.hypot(dx, dy);
-  if (len > max) {
-    dx = (dx / len) * max;
-    dy = (dy / len) * max;
-  }
-  return { ...step, dx, dy };
+  return step;
 }
 
-/** Post-move separation so party centers stay ≥ PARTY_SOFT_MIN_DIST apart. */
-export function enforcePartySoftSeparation(state: SimState): void {
-  const hero = state.hero;
-  const live = state.companions.filter((c) => !c.ko && c.alive);
-  const min = PARTY_SOFT_MIN_DIST;
-  const strength = 0.45;
-
-  for (let pass = 0; pass < 2; pass++) {
-    for (const comp of live) {
-      if (comp.targetId && (comp.meleePhase === 'seek' || comp.recoverTime > 0 || comp.swingActive)) {
-        continue;
-      }
-      if (comp.swingActive && comp.swingFrame >= COMPANION_STRIKE.windupEnd - 2) continue;
-      let nx = 0;
-      let ny = 0;
-      const dh = dist(comp.x, comp.y, hero.x, hero.y);
-      if (dh < min && dh > 0.05) {
-        nx += ((comp.x - hero.x) / dh) * (min - dh) * strength;
-        ny += ((comp.y - hero.y) / dh) * (min - dh) * strength;
-      }
-      for (const other of live) {
-        if (other.id === comp.id) continue;
-        const d2 = dist(comp.x, comp.y, other.x, other.y);
-        if (d2 < min && d2 > 0.05) {
-          nx += ((comp.x - other.x) / d2) * (min - d2) * strength;
-          ny += ((comp.y - other.y) / d2) * (min - d2) * strength;
-        }
-      }
-      if (nx !== 0 || ny !== 0) {
-        comp.x += nx;
-        comp.y += ny;
-        clampCompanionFeet(comp);
-      }
-    }
-  }
-}
+/** Ally–ally and ally–hero separation removed (pass-through). */
+export function enforcePartySoftSeparation(_state: SimState): void {}
 
 type StandFinder = () => { x: number; y: number } | null;
 
@@ -498,14 +461,18 @@ function planAggressiveMeleeLoop(
 
   const stand = findStand();
   if (stand) {
-    comp.standX = stand.x;
-    comp.standY = stand.y;
+    const clamped = clampCompanionPoint(stand.x, stand.y);
+    comp.standX = clamped.x;
+    comp.standY = clamped.y;
     comp.meleePhase = 'seek';
   } else {
-    comp.standX = target.x;
-    comp.standY = target.y;
+    const clamped = clampCompanionPoint(target.x, target.y);
+    comp.standX = clamped.x;
+    comp.standY = clamped.y;
     comp.meleePhase = 'seek';
   }
+  comp.standGoalX = comp.standX;
+  comp.standGoalY = comp.standY;
 
   const atStand = dist(comp.x, comp.y, comp.standX, comp.standY) <= STAND_EPS;
   const face = facingFromAxes(target.x - comp.x, target.y - comp.y, comp.facing);
@@ -542,6 +509,45 @@ function planAggressiveMeleeLoop(
   return { dx: move.dx, dy: move.dy, facing: f, startSwing: false };
 }
 
+const IMP_FOCUS_REACH = 56;
+
+function impStillBlocksCompanion(
+  state: SimState,
+  comp: Companion,
+  impId: string,
+): boolean {
+  const imp = state.imps.find((i) => i.id === impId && i.alive);
+  if (!imp) return false;
+  const gx = comp.standGoalX || comp.standX;
+  const gy = comp.standGoalY || comp.standY;
+  if (dist(comp.x, comp.y, imp.x, imp.y) > IMP_FOCUS_REACH) return false;
+  return impBlockingStandPath(state, comp, gx, gy) === impId;
+}
+
+export function pickCompanionTargetResolved(
+  state: SimState,
+  comp: Companion,
+  stance: CompanionStance,
+): string | null {
+  if (comp.blockerFocusId) {
+    const ref = enemyById(state, comp.blockerFocusId);
+    if (ref?.alive && ref.id !== state.boss.id) {
+      if (impStillBlocksCompanion(state, comp, ref.id)) return ref.id;
+    }
+    comp.blockerFocusId = null;
+  }
+  const picked = pickCompanionTarget(state, comp, stance);
+  if (stance === 'hold' || !picked) return picked;
+  const gx = comp.standGoalX || comp.standX;
+  const gy = comp.standGoalY || comp.standY;
+  const blocker = impBlockingStandPath(state, comp, gx, gy);
+  if (blocker) {
+    comp.blockerFocusId = blocker;
+    return blocker;
+  }
+  return picked;
+}
+
 export function planCompanionMelee(
   state: SimState,
   comp: Companion,
@@ -553,6 +559,15 @@ export function planCompanionMelee(
 
   const target = enemyById(state, comp.targetId);
   if (stance === 'hold') {
+    if (comp.recoverTime > 0) {
+      comp.recoverTime -= dt;
+      comp.meleePhase = 'recover';
+    }
+  }
+  if (stance === 'hold') {
+    const anchor = clampCompanionPoint(comp.holdAnchorX, comp.holdAnchorY);
+    comp.holdAnchorX = anchor.x;
+    comp.holdAnchorY = anchor.y;
     if (!target || dist(comp.x, comp.y, target.x, target.y) > 52) {
       const g = moveToward(comp, comp.holdAnchorX, comp.holdAnchorY, SEEK_SPEED * 0.85);
       return { ...g, facing: g.dx || g.dy ? facingFromAxes(g.dx, g.dy, comp.facing) : null, startSwing: false };

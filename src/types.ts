@@ -113,6 +113,13 @@ export interface Hero extends EntityBase {
   weaponReadyFlash: number;
   /** Seconds remaining of post-chop walk slowdown (hero only). */
   postChopSlowTimeLeft: number;
+  moveHeadingX: number;
+  moveHeadingY: number;
+  moveHeadingTicks: number;
+  lastMoveDist: number;
+  calmBreathPhase: number;
+  moveGoalPrevX: number;
+  moveGoalPrevY: number;
 }
 
 export interface Companion extends EntityBase {
@@ -151,6 +158,17 @@ export interface Companion extends EntityBase {
   sweepDodgeTravel: number;
   /** Eased walk slow after a chop ends (same curve as hero). */
   postChopSlowTimeLeft: number;
+  moveHeadingX: number;
+  moveHeadingY: number;
+  moveHeadingTicks: number;
+  lastMoveDist: number;
+  calmBreathPhase: number;
+  /** Enemy blocking the path to stand; fight until cleared (choice 3). */
+  blockerFocusId: string | null;
+  standGoalX: number;
+  standGoalY: number;
+  moveGoalPrevX: number;
+  moveGoalPrevY: number;
 }
 
 export interface Imp extends EntityBase {
@@ -186,6 +204,13 @@ export interface Imp extends EntityBase {
   retreatTangentSign: number;
   approachStuckSince: number;
   approachStuckAnchorDist: number;
+  moveHeadingX: number;
+  moveHeadingY: number;
+  moveHeadingTicks: number;
+  lastMoveDist: number;
+  calmBreathPhase: number;
+  moveGoalPrevX: number;
+  moveGoalPrevY: number;
   /** Elapsed time when approach makes no goal progress (detours do not reset this). */
   approachNoGainSince: number;
   /** Seconds (state.elapsed) until committed sidestep/detour expires. */
@@ -337,7 +362,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.28';
+export const VERSION = 'v0.2.29';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {
