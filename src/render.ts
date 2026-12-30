@@ -40,9 +40,10 @@ import {
 } from './bossCloseStomp.ts';
 import { stompAoEScreenCircle } from './bossCloseStompGeometry.ts';
 import {
-  DEATH_ANIM_FRAMES,
   applyVictimDrawToPose,
   heroHurtDrawMods,
+  impActorLayerVisible,
+  impCorpseDrawActive,
   victimDrawMods,
 } from './victimHitVisual.ts';
 import { impChargeLimbTuck, impChargePoseLean } from './impAI.ts';
@@ -330,18 +331,23 @@ function drawHumanoidPose(
     scaleX?: number;
     scaleY?: number;
     bodyRotDeg?: number;
-    liftPx?: number;
+    feetAnchorLift?: number;
     weaponBright?: boolean;
     alpha?: number;
   },
 ): void {
   const shake = opts.tremble ? s(m, opts.tremble) : 0;
   if (opts.alpha != null && opts.alpha < 1) ctx.globalAlpha *= opts.alpha;
-  ctx.translate(0, s(m, -(opts.liftPx ?? 0)));
-  if (opts.bodyRotDeg) ctx.rotate((opts.bodyRotDeg * Math.PI) / 180);
+  const footPivot = s(m, opts.feetAnchorLift ?? HUMANOID_DRAW.feetToTorso);
+  const rot = opts.bodyRotDeg ?? 0;
   const sx = opts.scaleX ?? 1;
   const sy = opts.scaleY ?? 1;
-  if (sx !== 1 || sy !== 1) ctx.scale(sx, sy);
+  if (rot || sx !== 1 || sy !== 1) {
+    ctx.translate(0, footPivot);
+    if (rot) ctx.rotate((rot * Math.PI) / 180);
+    if (sx !== 1 || sy !== 1) ctx.scale(sx, sy);
+    ctx.translate(0, -footPivot);
+  }
   ctx.translate(s(m, pose.torsoOx + pose.torsoLeanX + shake), s(m, pose.torsoOy));
   const bw = s(m, 12);
   const bh = s(m, 16 - (opts.squash ?? 0));
@@ -408,10 +414,12 @@ function drawEntityShadows(ctx: CanvasRenderingContext2D, m: RenderMetrics, stat
     drawOvalShadow(ctx, m, c.x, c.y, 10);
   }
   for (const imp of state.imps) {
-    if (!imp.alive) continue;
+    if (!impActorLayerVisible(imp)) continue;
     drawOvalShadow(ctx, m, imp.x, imp.y, 11);
   }
-  if (state.boss.alive) drawOvalShadow(ctx, m, state.boss.x, state.boss.y, 28);
+  if (state.boss.alive || impCorpseDrawActive(state.boss)) {
+    drawOvalShadow(ctx, m, state.boss.x, state.boss.y, 28);
+  }
 }
 
 /** Ground stomp AoE telegraph — exact damage radius, under actor bodies. */
@@ -462,7 +470,7 @@ function drawHero(
     scaleX: hurtMods.scaleX,
     scaleY: hurtMods.scaleY,
     bodyRotDeg: hurtMods.bodyRotDeg,
-    liftPx: hurtMods.liftPx,
+    feetAnchorLift: 14,
     weaponBright: h.weaponReadyFlash > 0,
     alpha: hurtMods.alpha,
   });
@@ -478,13 +486,12 @@ function drawHero(
 
 function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState['imps'][0], t: number): void {
   if (artifactPoseHides('imp')) return;
-  const corpse =
-    !imp.alive && imp.deathAnimFrame >= 0 && imp.deathAnimFrame < DEATH_ANIM_FRAMES;
-  if (!imp.alive && !corpse) return;
+  const corpse = impCorpseDrawActive(imp);
+  if (!impActorLayerVisible(imp)) return;
   const p = worldToScreen(imp.x, imp.y - 12, m);
   const hop = Math.sin(imp.hopPhase) * s(m, 3);
   ctx.save();
-  if (imp.hitFlash > 0) ctx.globalAlpha = 0.35 + 0.65 * Math.abs(Math.sin(t * 40));
+  void t;
   if (imp.armorBreakFlash > 0) {
     ctx.strokeStyle = `rgba(255, 240, 120, ${imp.armorBreakFlash * 2.2})`;
     ctx.lineWidth = 4;
@@ -533,39 +540,43 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
     scaleX: vMods.scaleX,
     scaleY: vMods.scaleY,
     bodyRotDeg: vMods.bodyRotDeg,
-    liftPx: vMods.liftPx,
+    feetAnchorLift: 12,
     alpha: vMods.alpha,
   });
+  if (!corpse) {
   ctx.fillStyle = '#c490e0';
   ctx.beginPath();
   ctx.arc(0, -s(m, 16), s(m, 3), 0, Math.PI * 2);
   ctx.fill();
+  }
   ctx.restore();
 }
 
 function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimState, t: number): void {
   const b = state.boss;
-  const bossCorpse =
-    !b.alive && b.deathAnimFrame >= 0 && b.deathAnimFrame < DEATH_ANIM_FRAMES;
+  const bossCorpse = !b.alive && impCorpseDrawActive(b);
   if (!b.alive && !bossCorpse) return;
   if (bossCorpse) {
-    const p = worldToScreen(b.x, b.y - 22, m);
+    const feetP = worldToScreen(b.x, b.y, m);
     const mods = victimDrawMods(b, { bossHalf: true });
     ctx.save();
     ctx.globalAlpha = mods.alpha;
-    ctx.translate(p.x, p.y + s(m, -mods.liftPx));
+    ctx.translate(feetP.x, feetP.y);
     ctx.rotate((mods.bodyRotDeg * Math.PI) / 180);
     ctx.fillStyle = '#5a5a62';
-    ctx.fillRect(-s(m, 22), -s(m, 12), s(m, 44), s(m, 24));
+    ctx.fillRect(-s(m, 22), -s(m, 34), s(m, 44), s(m, 24));
     ctx.restore();
     return;
   }
-  const p = worldToScreen(b.x, b.y - 22, m);
+  const torsoBase = worldToScreen(b.x, b.y - 22, m);
+  const feetBase = worldToScreen(b.x, b.y, m);
   const inQuickSweep = isBossQuickSweepState(b.state);
   const inCloseStomp = isBossCloseStompState(b.state);
   const pulse = b.state === 'windup' ? 0.06 * Math.sin(t * 14) : 0;
+  const hitMods = victimDrawMods(b, {
+    bossHalf: b.hitReaction === 'flinch' && !b.victimHitStrong,
+  });
   ctx.save();
-  if (b.hitFlash > 0) ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(t * 36));
   const stompOverlay = inCloseStomp
     ? bossCloseStompClawOverlay(b.state, b.stompPhaseT)
     : null;
@@ -577,10 +588,15 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
       : b.state === 'windup'
         ? bossClawPose(b.ringProgress)
         : bossClawPose(0);
-  ctx.translate(p.x + s(m, claw.torsoLeanX), p.y + s(m, claw.torsoOy));
-  if (stompShape) {
-    ctx.scale(stompShape.scaleX, stompShape.scaleY);
-  }
+  ctx.translate(torsoBase.x + s(m, claw.torsoLeanX), torsoBase.y + s(m, claw.torsoOy));
+  const footPivotY = feetBase.y - (torsoBase.y + s(m, claw.torsoOy));
+  ctx.translate(s(m, hitMods.torsoOx), s(m, hitMods.torsoOy));
+  ctx.translate(0, footPivotY);
+  ctx.rotate((hitMods.bodyRotDeg * Math.PI) / 180);
+  const sx = (stompShape?.scaleX ?? 1) * hitMods.scaleX;
+  const sy = (stompShape?.scaleY ?? 1) * hitMods.scaleY;
+  if (sx !== 1 || sy !== 1) ctx.scale(sx, sy);
+  ctx.translate(0, -footPivotY);
   const bossTint = hurtTintStyle(b.hurtTintFrames);
   const bw = s(m, 44 + pulse * 12);
   const bh = s(m, 50 + pulse * 10);
@@ -617,7 +633,7 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   if (b.armorBreakFlash > 0) {
     ctx.strokeStyle = `rgba(255, 235, 100, ${b.armorBreakFlash * 2})`;
     ctx.lineWidth = 5;
-    ctx.strokeRect(p.x - s(m, 38), p.y - s(m, 34), s(m, 76), s(m, 62));
+    ctx.strokeRect(torsoBase.x - s(m, 38), torsoBase.y - s(m, 34), s(m, 76), s(m, 62));
   }
   if (inQuickSweep) {
     const hub = worldToScreen(b.x, b.y + 14, m);
@@ -733,7 +749,7 @@ function drawCompanion(
     scaleX: cMods.scaleX,
     scaleY: cMods.scaleY,
     bodyRotDeg: cMods.bodyRotDeg,
-    liftPx: cMods.liftPx,
+    feetAnchorLift: 14,
     alpha: cMods.alpha,
   });
   ctx.restore();
@@ -1171,6 +1187,20 @@ function drawOverlay(
   if (btn) drawBtn(ctx, btn, btnLabel);
 }
 
+/** Actor layer ties used in renderFrame (tests verify corpse imps reach drawImp). */
+export function listActorLayerTiesForTest(state: SimState): string[] {
+  const ties: string[] = ['a-hero'];
+  if (state.boss.alive || impCorpseDrawActive(state.boss)) ties.push('b-boss');
+  for (const imp of state.imps) {
+    if (impActorLayerVisible(imp)) ties.push(`c-${imp.id}`);
+  }
+  for (const c of state.companions) {
+    if (!c.alive && !c.ko) continue;
+    ties.push(`d-${c.id}`);
+  }
+  return ties;
+}
+
 export function renderFrame(
   ctx: CanvasRenderingContext2D,
   state: SimState,
@@ -1217,7 +1247,7 @@ export function renderFrame(
   const layers: ActorLayer[] = [
     { sortY: state.hero.y, tie: 'a-hero', draw: () => drawHero(ctx, m, state, t) },
   ];
-  if (state.boss.alive) {
+  if (state.boss.alive || impCorpseDrawActive(state.boss)) {
     layers.push({
       sortY: state.boss.y,
       tie: 'b-boss',
@@ -1225,7 +1255,7 @@ export function renderFrame(
     });
   }
   for (const imp of state.imps) {
-    if (!imp.alive) continue;
+    if (!impActorLayerVisible(imp)) continue;
     layers.push({
       sortY: imp.y,
       tie: `c-${imp.id}`,

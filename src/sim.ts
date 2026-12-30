@@ -69,6 +69,8 @@ import * as audio from './audio.ts';
 import { applyHeroBossHitHurt } from './heroHurt.ts';
 import {
   beginDeathAnim,
+  beginVictimStrongHit,
+  facingAwayFromPoint,
   knockbackTravelDeltaPx,
   KNOCKBACK_TRAVEL_FRAMES,
   tickHeroHurtFrame,
@@ -723,15 +725,14 @@ function finishHeroSwing(hero: Hero): void {
 
 function tickHeroRecharge(hero: Hero): void {
   if (hero.swingActive) return;
-  const wasFull = hero.recharge >= hero.rechargeMax;
-  if (hero.recharge < hero.rechargeMax) {
-    hero.recharge = Math.min(hero.rechargeMax, hero.recharge + 1);
-  }
-  if (!wasFull && hero.recharge >= hero.rechargeMax) {
-    hero.weaponReadyFlash = 2;
-  }
   if (hero.weaponReadyFlash > 0) {
     hero.weaponReadyFlash -= 1;
+  }
+  if (hero.recharge < hero.rechargeMax) {
+    hero.recharge = Math.min(hero.rechargeMax, hero.recharge + 1);
+    if (hero.recharge >= hero.rechargeMax) {
+      hero.weaponReadyFlash = 12;
+    }
   }
 }
 
@@ -837,13 +838,13 @@ function applyMeleeToTarget(
       boss.state === 'stompWindup' ||
       boss.state === 'stompStrike' ||
       boss.state === 'stompRecover';
-    if (!bossBusy) {
-      applyEnemyHitFeel(target, reaction, {
-        fromFacing: attackerFacing,
-        knockbackPx: knock > 0 ? knock : undefined,
-        movementLock: false,
-      });
-    }
+    const knockPx =
+      reaction === 'knockback' ? (bossBusy ? 0 : knock) : undefined;
+    applyEnemyHitFeel(target, reaction, {
+      fromFacing: attackerFacing,
+      knockbackPx: knockPx,
+      movementLock: false,
+    });
   } else if ('hopPhase' in target) {
     applyImpHitFeel(target, reaction, {
       movementLock: !fast && reaction !== 'flinch',
@@ -993,10 +994,11 @@ export function resolveMagmaBurst(state: SimState): void {
       const dmg = COMPANION_DAMAGE.magmaSlam;
       comp.hp = Math.max(0, comp.hp - dmg);
       spawnDamageNumber(comp, `-${dmg}`, false);
-      comp.hitFlash = 0.35;
-      comp.hitReaction = 'flinch';
-      comp.hitReactionTimer = 0;
+      audio.sfxHit();
+      const away = facingAwayFromPoint(state.boss.x, state.boss.y, comp.x, comp.y, comp.facing);
+      beginVictimStrongHit(comp, away);
       comp.hurtTintFrames = 3;
+      comp.hitFlash = 0.35;
       if (comp.hp <= 0) koCompanion(comp);
     }
   }

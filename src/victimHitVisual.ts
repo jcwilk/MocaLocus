@@ -1,5 +1,6 @@
 import type { Facing4 } from './types.ts';
 import type { MinimalLimbPose } from './animation.ts';
+import { facingFromAxes } from './combat.ts';
 
 export const LIGHT_HIT_FRAMES = 14;
 export const KNOCKBACK_TRAVEL_FRAMES = 12;
@@ -17,6 +18,7 @@ export interface VictimVisualFields {
   knockbackTravelFrame: number;
   knockbackTravelTotal: number;
   deathAnimFrame: number;
+  victimHitStrong: boolean;
 }
 
 export interface HeroHurtFields {
@@ -32,6 +34,7 @@ export function victimVisualDefaults(): Pick<
   | 'knockbackTravelFrame'
   | 'knockbackTravelTotal'
   | 'deathAnimFrame'
+  | 'victimHitStrong'
 > {
   return {
     victimVisualFrame: 0,
@@ -39,11 +42,61 @@ export function victimVisualDefaults(): Pick<
     knockbackTravelFrame: 0,
     knockbackTravelTotal: 0,
     deathAnimFrame: -1,
+    victimHitStrong: false,
   };
 }
 
 export function heroHurtDefaults(): HeroHurtFields {
   return { heroHurtFrame: 0, heroHurtStrong: false, heroHurtFromFacing: 'right' };
+}
+
+/** Unit vector in the facing direction (lean / victim shift “away from attacker”). */
+export function facingUnitVector(facing: Facing4): { x: number; y: number } {
+  switch (facing) {
+    case 'left':
+      return { x: -1, y: 0 };
+    case 'right':
+      return { x: 1, y: 0 };
+    case 'up':
+      return { x: 0, y: -1 };
+    case 'down':
+      return { x: 0, y: 1 };
+  }
+}
+
+export function facingAwayFromPoint(
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+  prev: Facing4 = 'down',
+): Facing4 {
+  return facingFromAxes(toX - fromX, toY - fromY, prev);
+}
+
+export function impKnockbackBlocksAiMovement(imp: VictimVisualFields): boolean {
+  return (
+    imp.hitReaction === 'knockback' &&
+    imp.knockbackTravelFrame < KNOCKBACK_TRAVEL_FRAMES
+  );
+}
+
+export function impCorpseDrawActive(imp: {
+  alive: boolean;
+  deathAnimFrame: number;
+}): boolean {
+  return (
+    !imp.alive &&
+    imp.deathAnimFrame >= 0 &&
+    imp.deathAnimFrame < DEATH_ANIM_FRAMES
+  );
+}
+
+export function impActorLayerVisible(imp: {
+  alive: boolean;
+  deathAnimFrame: number;
+}): boolean {
+  return imp.alive || impCorpseDrawActive(imp);
 }
 
 export function beginVictimLightHit(
@@ -57,6 +110,16 @@ export function beginVictimLightHit(
   target.hitFromFacing = fromFacing;
   target.knockbackTravelFrame = 0;
   target.knockbackTravelTotal = 0;
+  target.victimHitStrong = false;
+}
+
+export function beginVictimStrongHit(
+  target: VictimVisualFields,
+  fromFacing: Facing4,
+  holdSec = HERO_HURT_FRAMES / 60,
+): void {
+  beginVictimLightHit(target, fromFacing, holdSec);
+  target.victimHitStrong = true;
 }
 
 export function beginVictimKnockback(
@@ -70,6 +133,7 @@ export function beginVictimKnockback(
   target.hitFromFacing = fromFacing;
   target.knockbackTravelFrame = 0;
   target.knockbackTravelTotal = totalPx;
+  target.victimHitStrong = true;
 }
 
 export function beginDeathAnim(target: VictimVisualFields): void {
@@ -93,19 +157,6 @@ export function beginHeroHurt(
   hero.hitReactionTimer = HERO_FLINCH_HOLD_SEC;
 }
 
-function awaySign(fromFacing: Facing4): { x: number; y: number } {
-  switch (fromFacing) {
-    case 'left':
-      return { x: 1, y: 0 };
-    case 'right':
-      return { x: -1, y: 0 };
-    case 'up':
-      return { x: 0, y: 1 };
-    case 'down':
-      return { x: 0, y: -1 };
-  }
-}
-
 function easeOutQuad(t: number): number {
   return 1 - (1 - t) ** 2;
 }
@@ -127,8 +178,11 @@ export interface VictimDrawMods {
   armDeg: number;
   offArmDeg: number;
   bodyRotDeg: number;
-  liftPx: number;
   alpha: number;
+}
+
+function strongMul(strong: boolean, light: number, heavy: number): number {
+  return strong ? heavy : light;
 }
 
 export function victimDrawMods(
@@ -136,7 +190,8 @@ export function victimDrawMods(
   opts?: { bossHalf?: boolean },
 ): VictimDrawMods {
   const half = opts?.bossHalf ? 0.5 : 1;
-  const away = awaySign(target.hitFromFacing);
+  const strong = target.victimHitStrong;
+  const away = facingUnitVector(target.hitFromFacing);
   const frame = target.victimVisualFrame;
   const base: VictimDrawMods = {
     scaleX: 1,
@@ -147,14 +202,14 @@ export function victimDrawMods(
     armDeg: 0,
     offArmDeg: 0,
     bodyRotDeg: 0,
-    liftPx: 0,
     alpha: 1,
   };
 
   if (target.deathAnimFrame >= 0 && target.deathAnimFrame < DEATH_ANIM_FRAMES) {
     const f = target.deathAnimFrame;
     const fallT = Math.min(1, f / 8);
-    const rot = fallT * 90 * (away.x !== 0 ? away.x : away.y);
+    const axis = away.x !== 0 ? away.x : away.y;
+    const rot = fallT * 90 * axis;
     let alpha = 1;
     if (f >= 16) alpha = Math.max(0, 1 - (f - 16) / 10);
     return { ...base, bodyRotDeg: rot, alpha };
@@ -163,21 +218,25 @@ export function victimDrawMods(
   if (target.hitReaction === 'knockback' && frame < KNOCKBACK_POSE_FRAMES) {
     const travelT = Math.min(1, frame / KNOCKBACK_TRAVEL_FRAMES);
     const contact = frame < 3;
-    const scaleY = contact ? 0.85 : 1;
-    const scaleX = contact ? 1.12 : 1;
-    const rotAway = travelT < 1 ? 25 * travelT : Math.max(0, 25 * (1 - (frame - 11) / 7));
-    const lift = travelT < 1 && frame > 2 ? 6 * Math.sin(travelT * Math.PI) : 0;
-  const headLead = frame < 12 ? 15 * travelT : 0;
+    const scaleY = contact ? 0.82 : 1;
+    const scaleX = contact ? 1.18 : 1;
+    const rotPeak = strongMul(true, 25, 30);
+    const rotAway =
+      travelT < 1 ? rotPeak * travelT : Math.max(0, rotPeak * (1 - (frame - 11) / 7));
+    const lift =
+      travelT < 1 && frame > 2 ? strongMul(true, 6, 9) * Math.sin(travelT * Math.PI) : 0;
+    const headTrail = frame < 12 ? 18 * travelT : 0;
+    const armSwing = contact ? 28 : 10;
+    const shift = (contact ? 4 : 1) * half;
     return {
       scaleX,
       scaleY,
-      torsoOx: (contact ? 3 : 0) * away.x * half,
-      torsoOy: (contact ? 3 : 0) * away.y * half,
-      headTiltDeg: -10 * half + headLead,
-      armDeg: (contact ? 20 : 6) * half,
-      offArmDeg: -(contact ? 20 : 6) * half,
+      torsoOx: shift * away.x,
+      torsoOy: shift * away.y - lift,
+      headTiltDeg: -12 * half + headTrail,
+      armDeg: armSwing,
+      offArmDeg: -armSwing,
       bodyRotDeg: rotAway * (away.x !== 0 ? away.x : away.y),
-      liftPx: lift,
       alpha: 1,
     };
   }
@@ -185,24 +244,32 @@ export function victimDrawMods(
   if (target.hitReaction === 'flinch' && frame < LIGHT_HIT_FRAMES) {
     const f = frame;
     const contact = f <= 2;
+    const sSquashY = strongMul(strong, 0.85, 0.78);
+    const sSquashX = strongMul(strong, 1.12, 1.2);
+    const sShift = strongMul(strong, 3, 5);
+    const sHead = strongMul(strong, -10, -16);
+    const sArms = strongMul(strong, 20, 30);
     let scaleY = 1;
     let scaleX = 1;
     let torsoShift = 0;
     let head = 0;
     let arms = 0;
+    let lean = 0;
     if (contact) {
-      scaleY = 0.85;
-      scaleX = 1.12;
-      torsoShift = 3;
-      head = -10;
-      arms = 20;
+      scaleY = sSquashY;
+      scaleX = sSquashX;
+      torsoShift = sShift;
+      head = sHead;
+      arms = sArms;
+      lean = strong ? 10 : 4;
     } else if (f <= 8) {
       const t = (f - 3) / 5;
-      scaleY = 0.85 + 0.15 * t;
-      scaleX = 1.12 - 0.12 * t;
-      torsoShift = 3 * (1 - t);
-      head = -10 * (1 - t) - 6 * t;
-      arms = 20 * (1 - t) + 6 * t;
+      scaleY = sSquashY + (1 - sSquashY) * t;
+      scaleX = sSquashX + (1 - sSquashX) * t;
+      torsoShift = sShift * (1 - t);
+      head = sHead * (1 - t) - 6 * t;
+      arms = sArms * (1 - t) + 6 * t;
+      lean = lean * (1 - t);
     } else {
       const t = (f - 9) / 5;
       head = -6 * (1 - t);
@@ -211,13 +278,12 @@ export function victimDrawMods(
     return {
       scaleX,
       scaleY,
-      torsoOx: torsoShift * away.x * half,
-      torsoOy: torsoShift * away.y * half,
+      torsoOx: torsoShift * away.x,
+      torsoOy: torsoShift * away.y,
       headTiltDeg: head * half,
       armDeg: arms * half,
       offArmDeg: -arms * half,
-      bodyRotDeg: 0,
-      liftPx: 0,
+      bodyRotDeg: lean * (away.x !== 0 ? away.x : away.y),
       alpha: 1,
     };
   }
@@ -226,36 +292,48 @@ export function victimDrawMods(
 }
 
 export function heroHurtDrawMods(hero: HeroHurtFields): VictimDrawMods {
-  const base = victimDrawMods({
-    hitReaction: 'flinch',
-    hitReactionTimer: 1,
-    victimVisualFrame: hero.heroHurtFrame,
-    hitFromFacing: hero.heroHurtFromFacing,
-    knockbackTravelFrame: 0,
-    knockbackTravelTotal: 0,
-    deathAnimFrame: -1,
-  });
-  if (hero.heroHurtFrame >= HERO_HURT_FRAMES) return { ...base, alpha: 1 };
-  const away = awaySign(hero.heroHurtFromFacing);
+  if (hero.heroHurtFrame >= HERO_HURT_FRAMES) {
+    return victimDrawMods({
+      hitReaction: 'none',
+      hitReactionTimer: 0,
+      victimVisualFrame: 0,
+      hitFromFacing: 'right',
+      knockbackTravelFrame: 0,
+      knockbackTravelTotal: 0,
+      deathAnimFrame: -1,
+      victimHitStrong: false,
+    });
+  }
+  const away = facingUnitVector(hero.heroHurtFromFacing);
   const f = hero.heroHurtFrame;
   const strong = hero.heroHurtStrong;
-  const height = strong ? 0.8 : f < 4 ? 0.88 : 0.88 + (Math.min(f, 10) - 3) * 0.012;
-  const lean = strong ? 16 : f < 4 ? 12 : Math.max(0, 12 - (f - 3) * 1.2);
-  const arms = strong ? 25 : f < 4 ? 25 : Math.max(0, 25 - (f - 3) * 2);
+  const settleStart = HERO_HURT_FRAMES - 6;
+  let settleT = 0;
+  if (f >= settleStart) {
+    settleT = (f - settleStart) / (HERO_HURT_FRAMES - settleStart);
+  }
+  const easeUp = (v: number) => v * (1 - easeOutQuad(settleT));
+  const height = strong
+    ? 0.78 + easeOutQuad(settleT) * 0.22
+    : f < 4
+      ? 0.88
+      : 0.88 + (Math.min(f, 10) - 3) * 0.012 * (1 - settleT);
+  const lean = easeUp(strong ? 18 : f < 4 ? 12 : Math.max(0, 12 - (f - 3) * 1.2));
+  const arms = easeUp(strong ? 30 : f < 4 ? 25 : Math.max(0, 25 - (f - 3) * 2));
+  const headTrail = easeUp(strong && f < 12 ? 14 : 0);
   let lift = 0;
-  if (f >= 3 && f < 10) lift = ((f - 3) / 7) * 10;
-  else if (f >= 10) lift = Math.max(0, 10 - (f - 10));
+  if (f >= 3 && f < 10) lift = ((f - 3) / 7) * strongMul(strong, 10, 12);
+  else if (f >= 10) lift = Math.max(0, strongMul(strong, 10, 12) - (f - 10)) * (1 - settleT);
 
   return {
-    ...base,
+    scaleX: 1,
     scaleY: height,
-    headTiltDeg: -lean,
+    torsoOx: lean * 0.35 * away.x,
+    torsoOy: lean * 0.35 * away.y - lift,
+    headTiltDeg: -lean + headTrail,
     armDeg: arms,
     offArmDeg: -arms,
-    bodyRotDeg: lean * (away.x !== 0 ? away.x : away.y) * 0.6,
-    torsoOx: lean * 0.2 * away.x,
-    torsoOy: lift - lean * 0.15 * away.y,
-    liftPx: lift,
+    bodyRotDeg: lean * (away.x !== 0 ? away.x : away.y) * 0.65,
     alpha: 1,
   };
 }
@@ -276,15 +354,17 @@ export function tickVictimVisualFrame(target: VictimVisualFields, dt: number): v
     target.deathAnimFrame += 1;
     return;
   }
-  if (target.hitReaction === 'knockback') {
-    target.victimVisualFrame = Math.min(
-      KNOCKBACK_POSE_FRAMES,
-      target.victimVisualFrame + 1,
-    );
-  } else if (target.hitReaction === 'flinch') {
-    target.victimVisualFrame = Math.min(LIGHT_HIT_FRAMES, target.victimVisualFrame + 1);
-  } else if (target.victimVisualFrame > 0) {
+  const maxFrame =
+    target.victimHitStrong && target.hitReaction === 'flinch'
+      ? HERO_HURT_FRAMES
+      : target.hitReaction === 'knockback'
+        ? KNOCKBACK_POSE_FRAMES
+        : LIGHT_HIT_FRAMES;
+  if (target.hitReaction === 'knockback' || target.hitReaction === 'flinch') {
+    target.victimVisualFrame = Math.min(maxFrame, target.victimVisualFrame + 1);
+  } else {
     target.victimVisualFrame = 0;
+    target.victimHitStrong = false;
   }
   void dt;
 }

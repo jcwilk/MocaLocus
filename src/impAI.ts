@@ -21,7 +21,7 @@ import { applyImpHitFeel } from './hitFeel.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import { applyHeroLightHurt } from './heroHurt.ts';
 import * as audio from './audio.ts';
-import { beginVictimLightHit } from './victimHitVisual.ts';
+import { beginVictimLightHit, impKnockbackBlocksAiMovement } from './victimHitVisual.ts';
 import { BODY_HURTBOXES, COMBAT, type Companion, type Hero, type Imp, type Rect, type SimState } from './types.ts';
 
 export type ImpAiPhase = 'approach' | 'charge' | 'lunge' | 'retreat' | 'recharge';
@@ -337,6 +337,7 @@ function moveImp(
   speed: number,
   deps: ImpAiDeps,
 ): number {
+  if (impKnockbackBlocksAiMovement(imp)) return 0;
   speed *= impWalkSpeedMultiplier(imp);
   const mag = Math.hypot(dx, dy);
   if (mag < 0.01) return 0;
@@ -565,6 +566,7 @@ function applyLungeHits(
       applyEntityDamage(comp, cdmg, false);
       comp.hurtTintFrames = 3;
       comp.hitFlash = 0.2;
+      audio.sfxHit();
       beginVictimLightHit(comp, imp.facing);
       if (comp.hp <= 0) {
         comp.hp = 0;
@@ -742,7 +744,9 @@ export function stepImpAi(
 ): void {
   if (!imp.alive) return;
   tickPostChopSlow(imp, dt);
-  nudgeImpOutOfObstacles(imp, deps.obstacles, deps.bounds);
+  if (!impKnockbackBlocksAiMovement(imp)) {
+    nudgeImpOutOfObstacles(imp, deps.obstacles, deps.bounds);
+  }
   const target = resolveImpTarget(state, imp);
   if (!target) {
     imp.aiPhase = 'approach';

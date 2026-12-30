@@ -5,6 +5,55 @@ import { clampBossFeetForVisual } from './bossVisual.ts';
 import { HURT_TINT_FRAMES } from './hitFeel.ts';
 import { setPartyCompanionStance, stepSimulation, emptyInput } from './sim.ts';
 import type { SimState } from './types.ts';
+import {
+  beginDeathAnim,
+  beginHeroHurt,
+  beginVictimKnockback,
+  beginVictimLightHit,
+  beginVictimStrongHit,
+  DEATH_ANIM_FRAMES,
+  HERO_HURT_FRAMES,
+  KNOCKBACK_POSE_FRAMES,
+  LIGHT_HIT_FRAMES,
+} from './victimHitVisual.ts';
+
+export function freezeArtifactVisualFrame(state: SimState, sceneId: string, frame: number): void {
+  const f = Math.max(0, Math.floor(frame));
+  const hero = state.hero;
+  switch (sceneId) {
+    case 'v026-imp-weak': {
+      const imp = state.imps[0]!;
+      imp.victimVisualFrame = Math.min(LIGHT_HIT_FRAMES - 1, f);
+      break;
+    }
+    case 'v026-imp-full': {
+      const imp = state.imps[0]!;
+      imp.victimVisualFrame = Math.min(KNOCKBACK_POSE_FRAMES - 1, f);
+      imp.knockbackTravelFrame = Math.min(11, f);
+      break;
+    }
+    case 'v026-imp-death': {
+      const imp = state.imps[0]!;
+      imp.deathAnimFrame = Math.min(DEATH_ANIM_FRAMES - 1, f);
+      break;
+    }
+    case 'v026-hero-slam':
+      hero.heroHurtFrame = Math.min(HERO_HURT_FRAMES - 1, f);
+      break;
+    case 'v026-boss-hit': {
+      const b = state.boss;
+      b.victimVisualFrame = Math.min(LIGHT_HIT_FRAMES - 1, f);
+      break;
+    }
+    case 'v026-companion-slam': {
+      const c = state.companions[0]!;
+      c.victimVisualFrame = Math.min(HERO_HURT_FRAMES - 1, f);
+      break;
+    }
+    default:
+      break;
+  }
+}
 
 /** Live artifact scenes (`?snapshot=`). Sim unpaused; `main.ts` freezes stepping while frozen. */
 export function applyArtifactScene(state: SimState, id: string): void {
@@ -179,6 +228,65 @@ export function applyArtifactScene(state: SimState, id: string): void {
         c.y = hero.y + 5;
       }
       for (let i = 0; i < 360; i++) stepSimulation(state, 1 / 60, emptyInput());
+      break;
+    }
+    case 'v026-imp-weak':
+    case 'v026-imp-full':
+    case 'v026-imp-death':
+    case 'v026-hero-slam':
+    case 'v026-boss-hit':
+    case 'v026-companion-slam': {
+      state.boss.alive = false;
+      for (const c of state.companions) {
+        c.alive = false;
+        c.ko = false;
+      }
+      if (id === 'v026-imp-weak') {
+        for (const imp of state.imps) imp.alive = false;
+        const imp = state.imps[0]!;
+        imp.alive = true;
+        imp.x = hero.x + 36;
+        imp.y = hero.y;
+        beginVictimLightHit(imp, 'right');
+        imp.hurtTintFrames = 2;
+      } else if (id === 'v026-imp-full') {
+        for (const imp of state.imps) imp.alive = false;
+        const imp = state.imps[0]!;
+        imp.alive = true;
+        imp.x = hero.x + 36;
+        imp.y = hero.y;
+        beginVictimKnockback(imp, 'right', 18);
+        imp.hurtTintFrames = 2;
+      } else if (id === 'v026-imp-death') {
+        for (const imp of state.imps) imp.alive = false;
+        const imp = state.imps[0]!;
+        imp.alive = false;
+        imp.x = hero.x + 36;
+        imp.y = hero.y;
+        imp.hitFromFacing = 'right';
+        beginDeathAnim(imp);
+      } else if (id === 'v026-hero-slam') {
+        hero.swingActive = false;
+        beginHeroHurt(hero, 'up', true);
+      } else if (id === 'v026-boss-hit') {
+        state.boss.alive = true;
+        state.boss.x = hero.x + 56;
+        state.boss.y = hero.y;
+        state.boss.state = 'chase';
+        beginVictimLightHit(state.boss, 'left');
+        state.boss.hurtTintFrames = 2;
+        clampBossFeetForVisual(state.boss);
+      } else if (id === 'v026-companion-slam') {
+        state.boss.alive = true;
+        const c = state.companions[0]!;
+        c.alive = true;
+        c.x = hero.x + 24;
+        c.y = hero.y + 8;
+        state.boss.x = c.x;
+        state.boss.y = c.y - 40;
+        beginVictimStrongHit(c, 'up');
+        c.hurtTintFrames = 2;
+      }
       break;
     }
     case 'hurt-imp': {

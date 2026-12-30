@@ -22,6 +22,7 @@ type HurtableVisual = Hurtable & {
   knockbackTravelFrame: number;
   knockbackTravelTotal: number;
   deathAnimFrame: number;
+  victimHitStrong: boolean;
 };
 
 export function applyEnemyHitFeel(

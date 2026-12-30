@@ -16,6 +16,7 @@ import { attackLineBlockedByObstacles } from './obstacleCover.ts';
 import type { Boss, Companion, Facing4, Hero, Rect, SimState } from './types.ts';
 import { BODY_HURTBOXES, COMBAT } from './types.ts';
 import type { MinimalLimbPose } from './animation.ts';
+import * as audio from './audio.ts';
 
 export const BOSS_QUICK_SWEEP = {
   windupMin: 0.48,
@@ -238,6 +239,7 @@ function applySweepHitToCompanion(
   applyEntityDamage(comp, dmg, false);
   comp.hurtTintFrames = 3;
   comp.hitFlash = 0.2;
+  audio.sfxHit();
   beginVictimLightHit(
     comp,
     boss.quickSweepDir === 'left' || boss.quickSweepDir === 'up' ? 'left' : 'right',

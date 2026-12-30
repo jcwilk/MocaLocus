@@ -80,7 +80,7 @@ describe('v0.2.26 hit reactions', () => {
     expect(imp.knockbackTravelFrame).toBe(0);
   });
 
-  it('knockback sets travel total without instant full displacement in feel', () => {
+  it('knockback sets travel total and marks strong hit', () => {
     const imp = createInitialState().imps[0]!;
     beginVictimKnockback(imp, 'left', COMBAT.heavyKnockbackPx);
     expect(imp.knockbackTravelTotal).toBe(COMBAT.heavyKnockbackPx);

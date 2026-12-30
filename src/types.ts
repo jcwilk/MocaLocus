@@ -78,6 +78,8 @@ export interface EntityBase {
   knockbackTravelTotal: number;
   /** -1 = none; 0..25 corpse draw after death. */
   deathAnimFrame: number;
+  /** Slam / full chop — stronger victim pose than light flinch. */
+  victimHitStrong: boolean;
 }
 
 export interface Hero extends EntityBase {

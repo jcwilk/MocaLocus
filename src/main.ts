@@ -16,7 +16,7 @@ import {
   type ArenaCamera,
 } from './viewport.ts';
 import * as audio from './audio.ts';
-import { applyArtifactScene } from './demoSnapshot.ts';
+import { applyArtifactScene, freezeArtifactVisualFrame } from './demoSnapshot.ts';
 import type { CompanionStance, QueuedActionKind, SimState } from './types.ts';
 
 const FIXED_DT = 1 / 60;
@@ -61,6 +61,11 @@ function main(): void {
   const snapshot = params.get('snapshot');
   if (snapshot) {
     applyArtifactScene(state, snapshot);
+    const frameParam = params.get('frame');
+    if (frameParam != null) {
+      const fi = Number.parseInt(frameParam, 10);
+      if (!Number.isNaN(fi)) freezeArtifactVisualFrame(state, snapshot, fi);
+    }
     freezeSimulation = true;
   }
   inputMgr.setArenaCamera(arenaCamera);
