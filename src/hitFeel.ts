@@ -1,5 +1,11 @@
-import type { Boss, HitReactionKind, Imp } from './types.ts';
+import type { Boss, Facing4, HitReactionKind, Imp } from './types.ts';
 import { swingHitReactionTimer } from './combat.ts';
+import {
+  LIGHT_HIT_FRAMES,
+  KNOCKBACK_POSE_FRAMES,
+  beginVictimKnockback,
+  beginVictimLightHit,
+} from './victimHitVisual.ts';
 
 export const HURT_TINT_FRAMES = 3;
 
@@ -10,19 +16,46 @@ type Hurtable = {
   hurtTintFrames: number;
 };
 
+type HurtableVisual = Hurtable & {
+  victimVisualFrame: number;
+  hitFromFacing: Facing4;
+  knockbackTravelFrame: number;
+  knockbackTravelTotal: number;
+  deathAnimFrame: number;
+  victimHitStrong: boolean;
+};
+
 export function applyEnemyHitFeel(
-  target: Hurtable,
+  target: HurtableVisual,
   reaction: HitReactionKind,
-  opts?: { poseInterrupt?: boolean; movementLock?: boolean },
+  opts?: {
+    poseInterrupt?: boolean;
+    movementLock?: boolean;
+    fromFacing?: Facing4;
+    knockbackPx?: number;
+  },
 ): void {
   target.hurtTintFrames = HURT_TINT_FRAMES;
   target.hitFlash = HURT_TINT_FRAMES / 60;
   const poseInterrupt = opts?.poseInterrupt !== false;
   const movementLock = opts?.movementLock ?? (reaction !== 'flinch');
-  if (poseInterrupt) {
-    target.hitReaction = reaction;
-    target.hitReactionTimer = movementLock ? swingHitReactionTimer(reaction) : 0;
+  const fromFacing = opts?.fromFacing ?? 'right';
+  if (!poseInterrupt) return;
+  if (reaction === 'knockback' && opts?.knockbackPx != null) {
+    beginVictimKnockback(target, fromFacing, opts.knockbackPx);
+    target.hitReactionTimer = KNOCKBACK_POSE_FRAMES / 60;
+    return;
   }
+  if (reaction === 'flinch') {
+    beginVictimLightHit(
+      target,
+      fromFacing,
+      movementLock ? swingHitReactionTimer(reaction) : LIGHT_HIT_FRAMES / 60,
+    );
+    return;
+  }
+  target.hitReaction = reaction;
+  target.hitReactionTimer = movementLock ? swingHitReactionTimer(reaction) : 0;
 }
 
 export function applyBossHitFeel(
@@ -54,10 +87,16 @@ export function tickHurtTint(entity: { hurtTintFrames: number }): void {
 export function applyImpHitFeel(
   imp: Imp,
   reaction: HitReactionKind,
-  opts?: { movementLock?: boolean },
+  opts?: {
+    movementLock?: boolean;
+    fromFacing?: Facing4;
+    knockbackPx?: number;
+  },
 ): void {
   applyEnemyHitFeel(imp, reaction, {
     poseInterrupt: true,
     movementLock: opts?.movementLock ?? reaction !== 'flinch',
+    fromFacing: opts?.fromFacing,
+    knockbackPx: opts?.knockbackPx,
   });
 }

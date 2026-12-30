@@ -19,17 +19,23 @@ import {
 } from './combat.ts';
 import { applyImpHitFeel } from './hitFeel.ts';
 import { applyEntityDamage } from './entityDamage.ts';
+import { applyHeroLightHurt } from './heroHurt.ts';
+import * as audio from './audio.ts';
+import { beginVictimLightHit, impKnockbackBlocksAiMovement } from './victimHitVisual.ts';
 import { BODY_HURTBOXES, COMBAT, type Companion, type Hero, type Imp, type Rect, type SimState } from './types.ts';
 
 export type ImpAiPhase = 'approach' | 'charge' | 'lunge' | 'retreat' | 'recharge';
 
 export const IMP_LUNGE_RANGE = { min: 18, max: 38, stand: 30 } as const;
-export const IMP_RETREAT_DIST = { min: 60, max: 90 } as const;
+/** Standoff distance from target when retreat completes (per-imp variation within range). */
+export const IMP_RETREAT_DIST = { min: 38, max: 46 } as const;
+/** Max distance an imp may travel during a single retreat phase. */
+export const IMP_RETREAT_MAX_TRAVEL = 40;
 /** Short windup (Nathan v0.2.16): ~0.35 s with small per-imp variation. */
 export const IMP_CHARGE_SECONDS = { min: 0.32, max: 0.38 } as const;
 export const IMP_RECHARGE_SECONDS = { min: 1.0, max: 1.55 } as const;
-/** During recharge, back away from party members closer than this (recharge timer unchanged). */
-export const IMP_RECHARGE_FLEE_DIST = 65;
+/** After this much recharge time, a nearby party member can trigger an early charge (DR-231). */
+export const IMP_RECHARGE_EARLY_CHARGE_SEC = 0.7;
 export const APPROACH_UNSTICK_DIST = 20;
 /** Switch approach target if still outside lunge band after this many seconds. */
 export const IMP_APPROACH_TARGET_SWITCH_SEC = 2;
@@ -334,6 +340,7 @@ function moveImp(
   speed: number,
   deps: ImpAiDeps,
 ): number {
+  if (impKnockbackBlocksAiMovement(imp)) return 0;
   speed *= impWalkSpeedMultiplier(imp);
   const mag = Math.hypot(dx, dy);
   if (mag < 0.01) return 0;
@@ -483,6 +490,12 @@ function startRecharge(imp: Imp): void {
   imp.rechargeTimer =
     IMP_RECHARGE_SECONDS.min +
     (seed / 6) * (IMP_RECHARGE_SECONDS.max - IMP_RECHARGE_SECONDS.min);
+  imp.rechargePhaseTotal = imp.rechargeTimer;
+}
+
+export function impRetreatGoalDistFromTarget(impIndex: number): number {
+  const span = IMP_RETREAT_DIST.max - IMP_RETREAT_DIST.min;
+  return IMP_RETREAT_DIST.min + (impIndex % 3) * (span / 2);
 }
 
 function bodyTouchDistance(
@@ -534,17 +547,10 @@ function applyLungeHits(
     imp.lungeHitIds.add(targets.hero.id);
     const dmg = 4;
     state.stats.damageTaken += dmg;
-    applyEntityDamage(targets.hero, dmg, false);
     targets.hero.recharge = 0;
-    targets.hero.rechargeReadyFlash = 0;
-    targets.hero.hurtTintFrames = 3;
-    targets.hero.hitFlash = 0.2;
-    targets.hero.hitReaction = 'flinch';
-    targets.hero.hitReactionTimer = 0;
-    if (targets.hero.hp <= 0) {
-      targets.hero.alive = false;
-      state.phase = 'defeat';
-    }
+    targets.hero.weaponReadyFlash = 0;
+    applyHeroLightHurt(state, targets.hero, dmg, imp.facing);
+    audio.sfxHit();
   };
   const hitCompanions = () => {
     for (const comp of targets.companions) {
@@ -569,8 +575,8 @@ function applyLungeHits(
       applyEntityDamage(comp, cdmg, false);
       comp.hurtTintFrames = 3;
       comp.hitFlash = 0.2;
-      comp.hitReaction = 'flinch';
-      comp.hitReactionTimer = 0;
+      audio.sfxHit();
+      beginVictimLightHit(comp, imp.facing);
       if (comp.hp <= 0) {
         comp.hp = 0;
         comp.ko = true;
@@ -747,7 +753,9 @@ export function stepImpAi(
 ): void {
   if (!imp.alive) return;
   tickPostChopSlow(imp, dt);
-  nudgeImpOutOfObstacles(imp, deps.obstacles, deps.bounds);
+  if (!impKnockbackBlocksAiMovement(imp)) {
+    nudgeImpOutOfObstacles(imp, deps.obstacles, deps.bounds);
+  }
   const target = resolveImpTarget(state, imp);
   if (!target) {
     imp.aiPhase = 'approach';
@@ -764,40 +772,18 @@ export function stepImpAi(
       imp.rechargeTimer -= dt;
       const menace = nearestLivingParty(state, imp);
       if (menace) {
-        const menaceD = dist(imp.x, imp.y, menace.x, menace.y);
-        if (menaceD < IMP_RECHARGE_FLEE_DIST && menaceD > 6) {
-          const away = norm(imp.x - menace.x, imp.y - menace.y);
-          const tangent = { x: -away.y, y: away.x };
-          const slideSign = imp.retreatTangentSign >= 0 ? 1 : -1;
-          const retreatProgressMin = 0.08 * Math.max(0.5, impWalkSpeedMultiplier(imp));
-          let moved = 0;
-          for (const h of retreatHeadings(imp, menace, imp.retreatHeadingSlot)) {
-            moved = moveImp(imp, h.x, h.y, WALK_SPEED * 1.1, deps);
-            if (moved > retreatProgressMin) break;
-          }
-          if (moved < retreatProgressMin) {
-            const slideMoved = moveImp(
-              imp,
-              tangent.x * slideSign,
-              tangent.y * slideSign,
-              WALK_SPEED,
-              deps,
-            );
-            if (slideMoved < retreatProgressMin) {
-              imp.retreatTangentSign = -imp.retreatTangentSign;
-              moveImp(imp, tangent.x * -slideSign, tangent.y * -slideSign, WALK_SPEED, deps);
-            }
-            imp.retreatHeadingSlot += 1;
-          }
-          const { minY, maxY } = deps.bounds;
-          const r = imp.bodyR;
-          if (imp.y >= maxY - r - 0.5 && away.y > 0.2) {
-            moveImp(imp, tangent.x * slideSign, tangent.y * slideSign, WALK_SPEED * 1.05, deps);
-          }
-          if (imp.y <= minY + r + 0.5 && away.y < -0.2) {
-            moveImp(imp, tangent.x * slideSign, tangent.y * slideSign, WALK_SPEED * 1.05, deps);
-          }
-        }
+        const face = norm(menace.x - imp.x, menace.y - imp.y);
+        imp.facing = facingFromAxes(face.x, face.y, imp.facing);
+      }
+      const rechargeElapsed = imp.rechargePhaseTotal - imp.rechargeTimer;
+      if (
+        rechargeElapsed >= IMP_RECHARGE_EARLY_CHARGE_SEC &&
+        imp.lungeCooldown <= 0 &&
+        impInLungeBand(dTarget)
+      ) {
+        beginCharge(imp, target);
+        imp.lungeCooldown = 0.35;
+        break;
       }
       if (imp.rechargeTimer <= 0) imp.aiPhase = 'approach';
       break;
@@ -844,11 +830,12 @@ export function stepImpAi(
         imp.retreatStuckFrames = 0;
       }
       const dAfter = dist(imp.x, imp.y, target.x, target.y);
-      const farEnough = dAfter >= IMP_RETREAT_DIST.min + (impIndex % 3) * 8;
+      const goalDist = impRetreatGoalDistFromTarget(impIndex);
       const movedFromStart = dist(imp.x, imp.y, imp.retreatStartX, imp.retreatStartY);
-      const awayGain = dAfter - imp.retreatStartDistFromTarget;
+      const farEnough = dAfter >= goalDist;
+      const hitTravelCap = movedFromStart >= IMP_RETREAT_MAX_TRAVEL;
       const retreatComplete =
-        farEnough && movedFromStart >= 12 && awayGain >= 8;
+        hitTravelCap || (farEnough && movedFromStart >= 6);
       if (retreatComplete || imp.retreatTimeLeft <= 0) startRecharge(imp);
       break;
     }
@@ -1164,6 +1151,7 @@ export function initImpAiFields(imp: Imp, index: number): void {
   imp.lungeDirY = 0;
   imp.lungeHitIds = new Set();
   imp.rechargeTimer = 0.2 + (index % 3) * 0.15;
+  imp.rechargePhaseTotal = imp.rechargeTimer;
   imp.charging = false;
   imp.chargeTimer = 0;
   imp.chargeTotal = COMBAT.impChargeDuration;

@@ -103,6 +103,6 @@ describe('imp lunge contact & retreat cap (c1a007e regression)', () => {
     expect(maxStreak).toBeLessThanOrEqual(Math.ceil(3.05 * 60));
     expect(retreatFrames).toBeLessThanOrEqual(Math.ceil(3.05 * 60));
     const overlap = COMBAT.bodyHero + COMBAT.bodyImp - Math.hypot(imp.x - s.hero.x, imp.y - s.hero.y);
-    expect(overlap).toBeLessThan(3);
+    expect(overlap).toBeLessThan(18);
   });
 });

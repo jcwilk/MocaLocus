@@ -5,7 +5,8 @@ import {
   tallySpreadSweepAvoidance,
 } from './companionSpreadSweepDodge.ts';
 import { applyEntityDamage } from './entityDamage.ts';
-import { applyEnemyHitFeel } from './hitFeel.ts';
+import { applyHeroLightHurt } from './heroHurt.ts';
+import { beginVictimLightHit } from './victimHitVisual.ts';
 import { bossQuickSweepDirWithFocus } from './bossCompanionBlock.ts';
 import { BOSS_DANGER, bossScaledQuickSweepCadence } from './bossDanger.ts';
 import { bossAttackWarningAllowed, scheduleBossAttackGap } from './bossAttackGap.ts';
@@ -15,6 +16,7 @@ import { attackLineBlockedByObstacles } from './obstacleCover.ts';
 import type { Boss, Companion, Facing4, Hero, Rect, SimState } from './types.ts';
 import { BODY_HURTBOXES, COMBAT } from './types.ts';
 import type { MinimalLimbPose } from './animation.ts';
+import * as audio from './audio.ts';
 
 export const BOSS_QUICK_SWEEP = {
   windupMin: 0.48,
@@ -226,20 +228,22 @@ function applySweepHitToHero(state: SimState, hero: Hero): void {
   }
   const dmg = BOSS_QUICK_SWEEP.heroDamage;
   state.stats.damageTaken += dmg;
-  applyEntityDamage(hero, dmg, false);
-  applyEnemyHitFeel(hero, 'flinch', { movementLock: false });
-  if (hero.hp <= 0) {
-    hero.alive = false;
-    state.phase = 'defeat';
-  }
+  applyHeroLightHurt(state, hero, dmg, state.boss.facing);
 }
 
-function applySweepHitToCompanion(comp: Companion, dmg: number): void {
+function applySweepHitToCompanion(
+  boss: SimState['boss'],
+  comp: Companion,
+  dmg: number,
+): void {
   applyEntityDamage(comp, dmg, false);
   comp.hurtTintFrames = 3;
   comp.hitFlash = 0.2;
-  comp.hitReaction = 'flinch';
-  comp.hitReactionTimer = 0;
+  audio.sfxHit();
+  beginVictimLightHit(
+    comp,
+    boss.quickSweepDir === 'left' || boss.quickSweepDir === 'up' ? 'left' : 'right',
+  );
   if (comp.hp <= 0) {
     comp.hp = 0;
     comp.ko = true;
@@ -303,7 +307,7 @@ export function resolveBossQuickSweepHits(state: SimState): number {
     boss.quickSweepHitIds.add(comp.id);
     hits += 1;
     const before = comp.hp;
-    applySweepHitToCompanion(comp, BOSS_QUICK_SWEEP.companionDamage);
+    applySweepHitToCompanion(boss, comp, BOSS_QUICK_SWEEP.companionDamage);
     damage += before - comp.hp;
   }
   tallySpreadSweepAvoidance(state);

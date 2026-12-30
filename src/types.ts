@@ -72,6 +72,14 @@ export interface EntityBase {
   hurtTintFrames: number;
   armorBreakTimer: number;
   armorBreakFlash: number;
+  victimVisualFrame: number;
+  hitFromFacing: Facing4;
+  knockbackTravelFrame: number;
+  knockbackTravelTotal: number;
+  /** -1 = none; 0..25 corpse draw after death. */
+  deathAnimFrame: number;
+  /** Slam / full chop — stronger victim pose than light flinch. */
+  victimHitStrong: boolean;
 }
 
 export interface Hero extends EntityBase {
@@ -96,6 +104,11 @@ export interface Hero extends EntityBase {
   walkSpotTarget: Vec2 | null;
   walkCycleFrame: number;
   flinchAnimFrame: number;
+  heroHurtFrame: number;
+  heroHurtStrong: boolean;
+  heroHurtFromFacing: Facing4;
+  /** One-frame weapon brightening when recharge fills. */
+  weaponReadyFlash: number;
   /** Seconds remaining of post-chop walk slowdown (hero only). */
   postChopSlowTimeLeft: number;
 }
@@ -153,6 +166,8 @@ export interface Imp extends EntityBase {
   lungeDirY: number;
   lungeHitIds: Set<string>;
   rechargeTimer: number;
+  /** Total seconds this recharge phase started with (for early-charge timing). */
+  rechargePhaseTotal: number;
   retreatTimeLeft: number;
   retreatStuckFrames: number;
   retreatHeadingSlot: number;
@@ -317,7 +332,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.25';
+export const VERSION = 'v0.2.27';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {

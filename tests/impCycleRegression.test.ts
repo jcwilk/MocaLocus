@@ -14,7 +14,7 @@ const BOUNDS = {
   maxY: ARENA.groundY,
 };
 
-/** QA impcyc216: retreat→recharge counts when the imp moved ≥12 from retreat start (matches retreatComplete). */
+/** QA impcyc216: retreat→recharge counts when the imp moved ≥6 from retreat start (matches retreatComplete). */
 function countQaImpCycles(s: ReturnType<typeof createInitialState>, seconds: number): number[] {
   const counts = s.imps.map(() => 0);
   const phaseBefore = s.imps.map((i) => i.aiPhase);
@@ -26,7 +26,7 @@ function countQaImpCycles(s: ReturnType<typeof createInitialState>, seconds: num
       const imp = s.imps[i]!;
       if (phaseBefore[i] === 'retreat' && imp.aiPhase === 'recharge') {
         const rs = retreatStart[i];
-        if (rs && Math.hypot(imp.x - rs.x, imp.y - rs.y) >= 12) counts[i]! += 1;
+        if (rs && Math.hypot(imp.x - rs.x, imp.y - rs.y) >= 6) counts[i]! += 1;
       }
       if (imp.aiPhase === 'retreat' && phaseBefore[i] !== 'retreat') {
         retreatStart[i] = { x: imp.x, y: imp.y };

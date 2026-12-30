@@ -39,9 +39,11 @@ describe('v0.2.18 QA blockers (40d9fa6 failures)', () => {
         }
         if (!s.hero.swingActive && s.hero.recharge >= s.hero.rechargeMax * 0.98) break;
       }
-      while (s.hero.recharge < s.hero.rechargeMax * 0.95) {
+      let rechargeGuard = 0;
+      while (s.hero.recharge < s.hero.rechargeMax * 0.95 && rechargeGuard++ < 8000) {
         stepSimulation(s, 1 / 60, emptyInput());
       }
+      expect(s.hero.recharge).toBeGreaterThanOrEqual(s.hero.rechargeMax * 0.95);
       s.hero.recharge = s.hero.rechargeMax;
     }
     expect(imp.hp).toBeLessThan(hp0);
