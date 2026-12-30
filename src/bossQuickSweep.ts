@@ -12,6 +12,7 @@ import {
 import { applyEntityDamage } from './entityDamage.ts';
 import { applyEnemyHitFeel } from './hitFeel.ts';
 import { bossQuickSweepDirWithFocus } from './bossCompanionBlock.ts';
+import { BOSS_DANGER, bossScaledQuickSweepCadence } from './bossDanger.ts';
 import { attackLineBlockedByObstacles } from './obstacleCover.ts';
 import type { Boss, Companion, Facing4, Hero, Rect, SimState } from './types.ts';
 import { BODY_HURTBOXES } from './types.ts';
@@ -24,15 +25,16 @@ export const BOSS_QUICK_SWEEP = {
   strikeMax: 0.24,
   recoverMin: 0.4,
   recoverMax: 0.5,
-  cadenceMin: 2.5,
-  cadenceMax: 4.0,
+  /** Between-sweep spacing; see BOSS_DANGER (wind-up phases below stay fixed). */
+  cadenceMin: BOSS_DANGER.quickSweepCadenceMin,
+  cadenceMax: BOSS_DANGER.quickSweepCadenceMax,
   /** Do not start a sweep this many seconds before a scheduled magma windup. */
   preChargeBuffer: 1.25,
   /** Symmetric horizontal reach (fixes legacy 48 vs 60 chop asymmetry for this attack). */
   reach: 54,
   thickness: 76,
   anchorOy: -14,
-  heroDamage: 16,
+  heroDamage: BOSS_DANGER.quickSweepHeroDamage,
   companionDamage: 12,
 } as const;
 
@@ -115,8 +117,7 @@ export function scheduleNextQuickSweep(state: SimState, atElapsed = state.elapse
     Math.floor(atElapsed * 3) +
     state.boss.id.charCodeAt(0);
   state.nextQuickSweepAt =
-    atElapsed +
-    phaseDuration(BOSS_QUICK_SWEEP.cadenceMin, BOSS_QUICK_SWEEP.cadenceMax, seed);
+    atElapsed + bossScaledQuickSweepCadence(state.boss, seed);
 }
 
 export function bossQuickSweepBlocked(state: SimState): boolean {

@@ -303,7 +303,7 @@ export interface SimState {
   debugHitboxes: boolean;
 }
 
-export const VERSION = 'v0.2.24';
+export const VERSION = 'v0.2.25';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {
@@ -395,7 +395,8 @@ export const TIMING = {
 /** Escalating Magma Slam cadence for a ~50–60 s boss showcase (DR-184, DR-187, DR-193). */
 export const BOSS_ENCOUNTER = {
   windupDurations: [3.5, 2.75, 2.1, 1.65] as const,
-  chaseBeforeNext: [11.5, 9.5, 8.25, 7.5] as const,
+  /** @deprecated Base gaps live in BOSS_DANGER.slamGapSeconds (v0.2.25). */
+  chaseBeforeNext: [9, 8, 7, 6] as const,
   /** Last fraction of the wind-up bar where uncharged jabs can interrupt (DR-188). */
   interruptWindowFrac: 0.2,
   /** Radial telegraph begins; sweep line aims at hero from this progress onward. */

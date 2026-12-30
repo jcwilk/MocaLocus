@@ -1,4 +1,5 @@
 import { worldToScreen, type ArenaViewport } from './viewport.ts';
+import { BOSS_DANGER } from './bossDanger.ts';
 import {
   BODY_HURTBOXES,
   BOSS_ENCOUNTER,
@@ -565,7 +566,7 @@ export function bossWindupDuration(index: number): number {
 }
 
 export function bossChaseInterval(index: number): number {
-  const list = BOSS_ENCOUNTER.chaseBeforeNext;
+  const list = BOSS_DANGER.slamGapSeconds;
   return list[Math.min(index, list.length - 1)]!;
 }
 

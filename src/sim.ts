@@ -30,6 +30,7 @@ import {
   bossChaseGoalPoint,
   updateBossCompanionBlockFocus,
 } from './bossCompanionBlock.ts';
+import { BOSS_DANGER, bossSlamGapSeconds } from './bossDanger.ts';
 import {
   attackLineBlockedByObstacles,
   smashStandingObstaclesInSlam,
@@ -68,7 +69,6 @@ import {
   type Vec2,
 } from './types.ts';
 import {
-  bossChaseInterval,
   bossInterruptWindowOpen,
   bossWindupDuration,
   DEED_STRIKES,
@@ -800,8 +800,7 @@ function heroMeleeHitFrame(state: SimState, hero: Hero): void {
 }
 
 function scheduleNextWindup(state: SimState): void {
-  const idx = Math.max(0, state.boss.windupIndex - 1);
-  state.nextWindupAt = state.elapsed + bossChaseInterval(idx);
+  state.nextWindupAt = state.elapsed + bossSlamGapSeconds(state.boss);
 }
 
 function startBossWindup(state: SimState): void {
@@ -879,7 +878,7 @@ export function resolveMagmaBurst(state: SimState): void {
     heroDist <= MAGMA_SLAM_RADIUS &&
     attackLineBlockedByObstacles(coverOx, coverOy, state.hero.x, state.hero.y, standingForCover);
   if (heroDist <= MAGMA_SLAM_RADIUS && !entitySettling(state.hero) && !heroCovered) {
-    const dmg = 34;
+    const dmg = BOSS_DANGER.magmaSlamHeroDamage;
     state.hero.hp = Math.max(0, state.hero.hp - dmg);
     state.stats.damageTaken += dmg;
     spawnDamageNumber(state.hero, `-${dmg}`, false);
