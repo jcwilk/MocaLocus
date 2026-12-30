@@ -35,7 +35,7 @@ export const IMP_RETREAT_MAX_TRAVEL = 40;
 export const IMP_CHARGE_SECONDS = { min: 0.32, max: 0.38 } as const;
 export const IMP_RECHARGE_SECONDS = { min: 1.0, max: 1.55 } as const;
 /** After this much recharge time, a nearby party member can trigger an early charge (DR-231). */
-export const IMP_RECHARGE_EARLY_CHARGE_SEC = 0.5;
+export const IMP_RECHARGE_EARLY_CHARGE_SEC = 0.7;
 export const APPROACH_UNSTICK_DIST = 20;
 /** Switch approach target if still outside lunge band after this many seconds. */
 export const IMP_APPROACH_TARGET_SWITCH_SEC = 2;

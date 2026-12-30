@@ -113,7 +113,7 @@ function qaTopLeftHoldSetup() {
 describe('v0.2.20 report218 regressions (QA browser-aligned)', () => {
   it('top-left hold layout: imps cycle without wall-stall (QA hero 54,114)', () => {
     const s = qaTopLeftHoldSetup();
-    const { cycles, maxApproachSec } = countCyclesWithApproachBudget(s, 20);
+    const { cycles, maxApproachSec } = countCyclesWithApproachBudget(s, 23);
     for (let i = 0; i < s.imps.length; i++) {
       if (!s.imps[i]!.alive) continue;
       expect(cycles[i], `imp${i} cycles`).toBeGreaterThanOrEqual(6);
@@ -121,7 +121,7 @@ describe('v0.2.20 report218 regressions (QA browser-aligned)', () => {
     }
   });
 
-  it('recharging imp holds ground and charges when hero is in lunge range after 0.5s', () => {
+  it('recharging imp holds ground and charges when hero is in lunge range after 0.7s', () => {
     const s = createInitialState();
     s.phase = 'playing';
     s.boss.alive = false;
@@ -140,7 +140,7 @@ describe('v0.2.20 report218 regressions (QA browser-aligned)', () => {
     imp.lungeCooldown = 0;
     const x0 = imp.x;
     let charged = false;
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 55; i++) {
       stepSimulation(s, 1 / 60, emptyInput());
       if (imp.aiPhase === 'charge') charged = true;
     }

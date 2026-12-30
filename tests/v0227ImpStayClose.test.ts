@@ -65,7 +65,7 @@ describe('v0.2.27 imp stay close', () => {
     expect(impRetreatGoalDistFromTarget(0)).toBeLessThanOrEqual(46);
   });
 
-  it('hero beside recharging imp gets charged within ~0.6s; retreat still short', () => {
+  it('hero beside recharging imp gets charged within ~0.75s; retreat still short', () => {
     const { s, imp } = loneImpSetup();
     s.hero.x = 500;
     s.hero.y = ARENA.groundY - 90;
@@ -79,7 +79,7 @@ describe('v0.2.27 imp stay close', () => {
     const rechargeStartElapsed = s.elapsed;
     let chargedAt: number | null = null;
 
-    for (let t = 0; t < 45; t++) {
+    for (let t = 0; t < 55; t++) {
       stepSimulation(s, 1 / 60, emptyInput());
       if (imp.aiPhase === 'charge' && chargedAt == null) {
         chargedAt = s.elapsed - rechargeStartElapsed;
@@ -88,7 +88,36 @@ describe('v0.2.27 imp stay close', () => {
 
     expect(chargedAt).not.toBeNull();
     expect(chargedAt!).toBeGreaterThanOrEqual(IMP_RECHARGE_EARLY_CHARGE_SEC - 0.02);
-    expect(chargedAt!).toBeLessThanOrEqual(0.65);
+    expect(chargedAt!).toBeLessThanOrEqual(0.82);
+  });
+
+  it('standing hero beside one imp refills chop gauge fully between imp hits', () => {
+    const { s, imp } = loneImpSetup();
+    s.hero.x = 500;
+    s.hero.y = ARENA.groundY - 90;
+    imp.x = s.hero.x + 24;
+    imp.y = s.hero.y;
+    imp.aiPhase = 'approach';
+    imp.lungeCooldown = 0;
+
+    let dmgTaken = s.stats.damageTaken;
+    let hitCount = 0;
+    let gapHadFull = true;
+
+    for (let t = 0; t < 60 * 25 && hitCount < 4; t++) {
+      stepSimulation(s, 1 / 60, emptyInput());
+      if (s.stats.damageTaken > dmgTaken) {
+        expect(gapHadFull).toBe(true);
+        hitCount += 1;
+        dmgTaken = s.stats.damageTaken;
+        gapHadFull = false;
+      }
+      if (s.hero.recharge >= s.hero.rechargeMax * 0.98) {
+        gapHadFull = true;
+      }
+    }
+
+    expect(hitCount).toBeGreaterThanOrEqual(2);
   });
 
   it('full cycle repeats after chase with early recharge charge', () => {
