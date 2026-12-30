@@ -51,17 +51,6 @@ export function actorsBlockingImp(state: SimState, _selfId: string): ActorBody[]
   return out;
 }
 
-export function actorsBlockingHero(state: SimState): ActorBody[] {
-  const out: ActorBody[] = [];
-  if (state.boss.alive) {
-    out.push({ id: state.boss.id, x: state.boss.x, y: state.boss.y, r: state.boss.bodyR });
-  }
-  for (const imp of state.imps) {
-    if (imp.alive) out.push({ id: imp.id, x: imp.x, y: imp.y, r: imp.bodyR });
-  }
-  return out;
-}
-
 export function headingEntity(
   entity: Hero | Companion | Imp,
 ): { moveHeadingX: number; moveHeadingY: number; moveHeadingTicks: number } {

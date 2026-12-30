@@ -165,4 +165,26 @@ describe('v0.2.29 movement jitter', () => {
     expect(imp.aiPhase).toBe('charge');
     expect(imp.charging).toBe(true);
   });
+
+  it('hero can always walk away from a boss or small enemy he overlaps', () => {
+    for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const s = createInitialState();
+      s.phase = 'playing';
+      s.introTimer = 0;
+      s.nextWindupAt = 1e6;
+      s.nextQuickSweepAt = 1e6;
+      s.boss.state = 'stagger';
+      s.boss.staggerTimer = 60;
+      s.hero.x = s.boss.x + 3;
+      s.hero.y = s.boss.y + 3;
+      s.imps[0]!.x = s.hero.x;
+      s.imps[0]!.y = s.hero.y;
+      const x0 = s.hero.x;
+      const y0 = s.hero.y;
+      for (let i = 0; i < 20; i++) {
+        stepSimulation(s, 1 / 60, { ...emptyInput(), moveAxis: { x: ax, y: ay } });
+      }
+      expect((s.hero.x - x0) * ax + (s.hero.y - y0) * ay).toBeGreaterThan(8);
+    }
+  });
 });

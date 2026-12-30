@@ -5,7 +5,6 @@ import {
 import { trySlideMove } from './combat.ts';
 import {
   actorsBlockingCompanion,
-  actorsBlockingHero,
   actorsBlockingImp,
   passThroughIdsForMover,
 } from './movementPolicy.ts';
@@ -43,8 +42,8 @@ export function applyHeroContactMove(
 ): ContactMoveResult {
   // Player input is applied as given; holding a heading here would feel like lag.
   const headed = { dx, dy };
-  const pass = passThroughIdsForMover(state, hero.id);
-  const bodies = actorsBlockingHero(state).filter((b) => !pass.has(b.id));
+  // The hero is never blocked by other characters, so nobody can pin him in place.
+  const bodies: ActorBody[] = [];
   const prevX = hero.x;
   const prevY = hero.y;
   const landed = trySlideMove(
