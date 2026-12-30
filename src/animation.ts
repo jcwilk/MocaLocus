@@ -68,6 +68,19 @@ export function heroWalkStep(cycleFrame: number): number {
   return poseStepIndex(cycleFrame % HERO_WALK.totalFrames, HERO_WALK.framesPerStep) % HERO_WALK.steps;
 }
 
+/** Feet planted, ~1 unit breathing (allies and small enemies at rest). */
+export function calmStandingPose(breathPhase: number): MinimalLimbPose {
+  const t = breathPhase * Math.PI * 2;
+  const breath = Math.sin(t) * 0.5 + Math.sin(t * 0.47) * 0.5;
+  const lift = breath * 1.0;
+  return {
+    ...heroIdlePose(),
+    torsoOy: lift * 0.35,
+    headTiltDeg: breath * 0.8,
+    torsoLeanX: breath * 0.15,
+  };
+}
+
 export function isWalkContactStep(step: number): boolean {
   return step === 0 || step === 3;
 }

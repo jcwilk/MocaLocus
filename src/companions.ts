@@ -167,39 +167,41 @@ export function companionOverlapsBossBody(comp: Companion, boss: Boss): boolean 
   return bossDrawnBodyRects(boss).some((r) => geomRectsOverlap(feet, r));
 }
 
-/** Push companion feet out of the boss drawn body. */
-export function pushCompanionOutOfBossBody(state: SimState, comp: Companion): void {
+/** Boss moved into an ally: ease out once (no oscillating push-out). */
+export function easeCompanionOutOfBossOverlap(state: SimState, comp: Companion): void {
   const boss = state.boss;
-  if (!boss.alive || comp.ko) return;
-  for (let pass = 0; pass < 6; pass++) {
-    if (!companionOverlapsBossBody(comp, boss)) return;
-    const rects = bossDrawnBodyRects(boss);
-    let bestPushX = 0;
-    let bestPushY = 0;
-    let bestDepth = 0;
-    for (const r of rects) {
-      const cx = Math.max(r.x, Math.min(comp.x, r.x + r.w));
-      const cy = Math.max(r.y, Math.min(comp.y, r.y + r.h));
-      const dx = comp.x - cx;
-      const dy = comp.y - cy;
-      const d = Math.hypot(dx, dy) || 0.001;
-      const need = comp.bodyR + 3;
-      if (d < need) {
-        const depth = need - d;
-        if (depth > bestDepth) {
-          bestDepth = depth;
-          bestPushX = (dx / d) * depth;
-          bestPushY = (dy / d) * depth;
-        }
+  if (!boss.alive || comp.ko || !companionOverlapsBossBody(comp, boss)) return;
+  const rects = bossDrawnBodyRects(boss);
+  let bestPushX = 0;
+  let bestPushY = 0;
+  let bestDepth = 0;
+  for (const r of rects) {
+    const cx = Math.max(r.x, Math.min(comp.x, r.x + r.w));
+    const cy = Math.max(r.y, Math.min(comp.y, r.y + r.h));
+    const dx = comp.x - cx;
+    const dy = comp.y - cy;
+    const d = Math.hypot(dx, dy) || 0.001;
+    const need = comp.bodyR + 4;
+    if (d < need) {
+      const depth = need - d;
+      if (depth > bestDepth) {
+        bestDepth = depth;
+        bestPushX = (dx / d) * depth;
+        bestPushY = (dy / d) * depth;
       }
     }
-    if (bestDepth < 0.01) {
-      comp.x += comp.x < boss.x ? -8 : 8;
-      continue;
-    }
+  }
+  if (bestDepth > 0.01) {
     comp.x += bestPushX;
     comp.y += bestPushY;
+  } else {
+    comp.x += comp.x < boss.x ? -10 : 10;
   }
+}
+
+/** @deprecated use contact move + easeCompanionOutOfBossOverlap */
+export function pushCompanionOutOfBossBody(state: SimState, comp: Companion): void {
+  easeCompanionOutOfBossOverlap(state, comp);
 }
 
 export function tryApplyQueuedStance(comp: Companion): void {

@@ -40,9 +40,11 @@ function countCyclesWithApproachBudget(
           approachSince[i] = -1;
         }
       }
+      // A retreat blocked by an edge turns straight into an attack (DR-254), which is a full cycle too.
+      if (phaseBefore[i] === 'retreat' && imp.aiPhase === 'charge') cycles[i]! += 1;
       if (phaseBefore[i] === 'retreat' && imp.aiPhase === 'recharge') {
         const rs = retreatStart[i];
-        if (rs && Math.hypot(imp.x - rs.x, imp.y - rs.y) >= 12) cycles[i]! += 1;
+        if (rs && Math.hypot(imp.x - rs.x, imp.y - rs.y) >= 6) cycles[i]! += 1;
       }
       if (imp.aiPhase === 'retreat' && phaseBefore[i] !== 'retreat') {
         retreatStart[i] = { x: imp.x, y: imp.y };

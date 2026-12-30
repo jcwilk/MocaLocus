@@ -13,10 +13,12 @@ import {
   bodiesOverlap,
   facingFromAxes,
   nudgeFeetOutOfObstaclesGradual,
-  trySlideMove,
   WALK_SPEED,
   type ActorBody,
 } from './combat.ts';
+import { tryContactMove } from './contactMove.ts';
+import { passThroughIdsForMover } from './movementPolicy.ts';
+import { applyImpContactMove } from './tickContactMove.ts';
 import { applyImpHitFeel } from './hitFeel.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import { applyHeroLightHurt } from './heroHurt.ts';
@@ -52,6 +54,7 @@ export interface MoveBounds {
 }
 
 export interface ImpAiDeps {
+  state: SimState;
   obstacles: Rect[];
   bodiesFor(impId: string): ActorBody[];
   bounds: MoveBounds;
@@ -134,7 +137,8 @@ function probeImpTowardGoal(
   const mult = impWalkSpeedMultiplier(imp);
   const step = speed * mult;
   const n = norm(dirX, dirY);
-  const landed = trySlideMove(
+  const pass = passThroughIdsForMover(deps.state, imp.id);
+  const landed = tryContactMove(
     imp.x,
     imp.y,
     n.x * step,
@@ -144,6 +148,7 @@ function probeImpTowardGoal(
     deps.bodiesFor(imp.id),
     deps.bounds,
     imp.id,
+    pass,
   );
   const move = dist(imp.x, imp.y, landed.x, landed.y);
   const dBefore = dist(imp.x, imp.y, goalX, goalY);
@@ -332,7 +337,7 @@ function spreadStandPoint(
   };
 }
 
-/** Move up to `speed` units/frame along (dx,dy); treats near-unit vectors as direction. */
+/** Move up to `speed` units/frame along (dx,dy). Unit vectors are direction; shorter vectors are displacement. */
 function moveImp(
   imp: Imp,
   dx: number,
@@ -344,46 +349,44 @@ function moveImp(
   speed *= impWalkSpeedMultiplier(imp);
   const mag = Math.hypot(dx, dy);
   if (mag < 0.01) return 0;
-  const step = mag <= 1.05 ? speed : Math.min(speed, mag);
+  const isUnitDir = mag > 0.95 && mag < 1.05;
+  const step = isUnitDir ? speed : Math.min(speed, mag);
   const n = norm(dx, dy);
   const prevX = imp.x;
   const prevY = imp.y;
-  const moved = trySlideMove(
-    imp.x,
-    imp.y,
-    n.x * step,
-    n.y * step,
-    imp.bodyR,
-    deps.obstacles,
-    deps.bodiesFor(imp.id),
-    deps.bounds,
-    imp.id,
-  );
-  imp.x = moved.x;
-  imp.y = moved.y;
+  applyImpContactMove(deps.state, imp, n.x * step, n.y * step, deps.bounds);
   return dist(prevX, prevY, imp.x, imp.y);
 }
 
-function retreatHeadings(
+function impRetreatBlockedByWorld(imp: Imp, deps: ImpAiDeps): boolean {
+  const { bounds, obstacles } = deps;
+  const r = imp.bodyR;
+  const atEdge =
+    imp.x <= bounds.minX + r + 1.5 ||
+    imp.x >= bounds.maxX - r - 1.5 ||
+    imp.y <= bounds.minY + r + 1.5 ||
+    imp.y >= bounds.maxY - r - 1.5;
+  if (atEdge) return true;
+  for (const o of obstacles) {
+    if (circleRectOverlap(imp.x, imp.y, r, o)) return true;
+  }
+  return false;
+}
+
+export function beginImpChargeFromBlockedRetreat(
+  state: SimState,
   imp: Imp,
   target: ImpTarget,
-  slot: number,
-): { x: number; y: number }[] {
-  const away = norm(imp.x - target.x, imp.y - target.y);
-  const perp = { x: -away.y, y: away.x };
-  const perp2 = { x: away.y, y: -away.x };
-  const base = [
-    away,
-    perp,
-    perp2,
-    norm(away.x + perp.x, away.y + perp.y),
-    norm(away.x - perp.x, away.y - perp.y),
-    norm(away.x * 0.7 + perp.x, away.y * 0.7 + perp.y),
-    norm(away.x * 0.7 - perp.x, away.y * 0.7 - perp.y),
-    norm(-target.x + imp.x, -target.y + imp.y),
-  ];
-  const rot = slot % base.length;
-  return [...base.slice(rot), ...base.slice(0, rot)];
+): void {
+  const menace = nearestLivingParty(state, imp);
+  if (menace) {
+    const face = norm(menace.x - imp.x, menace.y - imp.y);
+    imp.facing = facingFromAxes(face.x, face.y, imp.facing);
+    beginCharge(imp, menace);
+    imp.targetId = menace.id;
+    return;
+  }
+  beginCharge(imp, target);
 }
 
 export function impChargeWindupFraction(imp: Imp): number {
@@ -417,6 +420,8 @@ export function beginImpRetreat(
   opts?: { postAttackSlow?: boolean },
 ): void {
   imp.aiPhase = 'retreat';
+  imp.moveHeadingX = 0;
+  imp.moveHeadingY = 0;
   if (opts?.postAttackSlow) armPostChopSlow(imp);
   imp.charging = false;
   imp.animKind = 'hop';
@@ -699,45 +704,6 @@ export function enforceImpSoftSeparation(
 ): void {
   const live = state.imps.filter((i) => i.alive);
   for (const imp of live) nudgeImpOutOfObstacles(imp, obstacles, bounds);
-  const hero = state.hero;
-  if (hero.alive) {
-    for (const imp of live) {
-      const dHero = dist(imp.x, imp.y, hero.x, hero.y);
-      if (
-        imp.aiPhase === 'approach' &&
-        dHero > 4 &&
-        dHero < IMP_LUNGE_RANGE.min + 4
-      ) {
-        continue;
-      }
-      nudgeImpOffActor(imp, hero.x, hero.y, hero.bodyR);
-    }
-  }
-  for (const imp of live) {
-    for (const c of state.companions) {
-      if (!c.alive || c.ko) continue;
-      nudgeImpOffActor(imp, c.x, c.y, c.bodyR);
-    }
-  }
-  const min = IMP_SOFT_SEP_DIST;
-  const push = 0.35;
-  for (let pass = 0; pass < 2; pass++) {
-    for (let i = 0; i < live.length; i++) {
-      for (let j = i + 1; j < live.length; j++) {
-        const a = live[i]!;
-        const b = live[j]!;
-        const d = dist(a.x, a.y, b.x, b.y);
-        if (d >= min || d < 0.05) continue;
-        const nx = (a.x - b.x) / d;
-        const ny = (a.y - b.y) / d;
-        const half = ((min - d) / 2) * push;
-        a.x += nx * half;
-        a.y += ny * half;
-        b.x -= nx * half;
-        b.y -= ny * half;
-      }
-    }
-  }
   for (const imp of live) {
     imp.x = Math.min(bounds.maxX - imp.bodyR, Math.max(bounds.minX + imp.bodyR, imp.x));
     imp.y = Math.min(bounds.maxY - imp.bodyR, Math.max(bounds.minY + imp.bodyR, imp.y));
@@ -790,41 +756,28 @@ export function stepImpAi(
     }
     case 'retreat': {
       imp.retreatTimeLeft -= dt;
-      const hero = state.hero;
-      if (hero.alive) nudgeImpOffActor(imp, hero.x, hero.y, hero.bodyR);
-      const awayH = norm(imp.x - target.x, imp.y - target.y);
-      const tangent = { x: -awayH.y, y: awayH.y };
-      const slowMult = impWalkSpeedMultiplier(imp);
-      const retreatProgressMin = 0.12 * Math.max(0.5, slowMult);
-      const retreatStuckMoveMin = 0.08 * Math.max(0.5, slowMult);
-      let moved = 0;
-      for (const h of retreatHeadings(imp, target, imp.retreatHeadingSlot)) {
-        moved = moveImp(imp, h.x, h.y, WALK_SPEED * 1.35, deps);
-        if (moved > retreatProgressMin) break;
+      // One direction is chosen at the start and kept, so the enemy never dithers.
+      const retreatStep = WALK_SPEED * 1.35;
+      if (Math.hypot(imp.moveHeadingX, imp.moveHeadingY) < 0.5) {
+        const away = norm(imp.x - target.x, imp.y - target.y);
+        imp.moveHeadingX = away.x;
+        imp.moveHeadingY = away.y;
       }
-      if (moved < retreatStuckMoveMin && imp.postChopSlowTimeLeft <= 0) {
+      const moved = moveImp(imp, imp.moveHeadingX, imp.moveHeadingY, retreatStep, deps);
+      if (moved < retreatStep * impWalkSpeedMultiplier(imp) * 0.35) {
         imp.retreatStuckFrames += 1;
-        const sign = imp.retreatTangentSign >= 0 ? 1 : -1;
-        const slideMoved = moveImp(
-          imp,
-          tangent.x * sign,
-          tangent.y * sign,
-          WALK_SPEED * 1.25,
-          deps,
-        );
-        if (slideMoved < 0.08) {
-          imp.retreatTangentSign = -imp.retreatTangentSign;
-          moveImp(
-            imp,
-            tangent.x * -sign,
-            tangent.y * -sign,
-            WALK_SPEED * 1.25,
-            deps,
-          );
-        }
         if (imp.retreatStuckFrames >= 4) {
-          imp.retreatHeadingSlot += 1;
           imp.retreatStuckFrames = 0;
+          if (impRetreatBlockedByWorld(imp, deps)) {
+            // Backed into an edge or obstacle: turn and fight.
+            beginImpChargeFromBlockedRetreat(state, imp, target);
+            break;
+          }
+          // Backed into somebody: turn a quarter and keep going.
+          const sign = imp.retreatTangentSign >= 0 ? 1 : -1;
+          const hx = imp.moveHeadingX;
+          imp.moveHeadingX = -imp.moveHeadingY * sign;
+          imp.moveHeadingY = hx * sign;
         }
       } else {
         imp.retreatStuckFrames = 0;
@@ -863,8 +816,9 @@ export function stepImpAi(
         let landed = { x: imp.x, y: imp.y };
         let hitBodies = false;
         let lastStepMoved = 0;
+        const pass = passThroughIdsForMover(deps.state, imp.id);
         for (const scale of [1, 0.7, 0.42, 0.2, 0]) {
-          const moved = trySlideMove(
+          const moved = tryContactMove(
             imp.x,
             imp.y,
             imp.lungeDirX * stepDist * scale,
@@ -874,8 +828,9 @@ export function stepImpAi(
             bodies,
             deps.bounds,
             imp.id,
+            pass,
           );
-          landed = moved;
+          landed = { x: moved.x, y: moved.y };
           const stepMoved = dist(imp.x, imp.y, moved.x, moved.y);
           lastStepMoved = stepMoved;
           hitBodies =

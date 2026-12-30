@@ -22,6 +22,7 @@ import {
 } from './combat.ts';
 import {
   bossClawPose,
+  calmStandingPose,
   heroChopPose,
   heroIdlePose,
   heroWalkPose,
@@ -478,7 +479,14 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
   const corpse = impCorpseDrawActive(imp);
   if (!impActorLayerVisible(imp)) return;
   const p = worldToScreen(imp.x, imp.y - 12, m);
-  const hop = Math.sin(imp.hopPhase) * s(m, 3);
+  const inLungeMotionEarly = imp.aiPhase === 'lunge' || (imp.charging && imp.animKind === 'lunge');
+  const inChargeWindupEarly = imp.aiPhase === 'charge';
+  const impCalm =
+    !inLungeMotionEarly &&
+    !inChargeWindupEarly &&
+    imp.lastMoveDist < 0.08 &&
+    imp.aiPhase !== 'approach';
+  const hop = impCalm ? 0 : Math.sin(imp.hopPhase) * s(m, 3);
   ctx.save();
   void t;
   if (imp.armorBreakFlash > 0) {
@@ -489,11 +497,12 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
     ctx.stroke();
   }
   const vMods = victimDrawMods(imp);
-  const inLungeMotion = imp.aiPhase === 'lunge' || (imp.charging && imp.animKind === 'lunge');
-  const inChargeWindup = imp.aiPhase === 'charge';
+  const inLungeMotion = inLungeMotionEarly;
+  const inChargeWindup = inChargeWindupEarly;
   const chargeTuck = inChargeWindup ? impChargeLimbTuck(imp) : null;
-  const lungePose =
-    inLungeMotion || inChargeWindup
+  const lungePose = impCalm
+    ? calmStandingPose(imp.calmBreathPhase)
+    : inLungeMotion || inChargeWindup
       ? {
           ...heroIdlePose(),
           torsoOy: inChargeWindup
@@ -845,9 +854,15 @@ function drawCompanion(
   const accents = { front: '#2a6a42', flank: '#6a5030', back: '#3a5a72' };
   ctx.save();
   ctx.translate(p.x, p.y);
-  const pose0 =
-    c.swingActive
-      ? heroChopPose(c.facing, c.swingFrame)
+  const calm =
+    !c.swingActive &&
+    c.lastMoveDist < 0.08 &&
+    c.meleePhase !== 'recover' &&
+    c.sweepDodgePhase !== 'moving';
+  const pose0 = c.swingActive
+    ? heroChopPose(c.facing, c.swingFrame)
+    : calm
+      ? calmStandingPose(c.calmBreathPhase)
       : c.animPhase < 0.01
         ? heroIdlePose()
         : heroWalkPose(c.facing, Math.floor(c.animPhase * 20));

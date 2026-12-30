@@ -206,7 +206,7 @@ export function bodiesOverlap(
   );
 }
 
-function circleRectOverlap(cx: number, cy: number, r: number, rect: Rect): boolean {
+export function circleRectOverlap(cx: number, cy: number, r: number, rect: Rect): boolean {
   const nx = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
   const ny = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
   const dx = cx - nx;

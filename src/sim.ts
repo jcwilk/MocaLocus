@@ -1,10 +1,9 @@
 import {
   applyCompanionStrikeDamage,
-  pushCompanionOutOfBossBody,
+  easeCompanionOutOfBossOverlap,
   COMPANION_DAMAGE,
   COMPANION_STRIKE,
   isCompanionActionBusy,
-  pickCompanionTarget,
   requestCompanionStance,
   tryApplyQueuedStance,
 } from './companions.ts';
@@ -12,7 +11,7 @@ import {
   clampCompanionFeet,
   companionStrikeHitsTarget,
   onCompanionSwingEnded,
-  enforcePartySoftSeparation,
+  pickCompanionTargetResolved,
   planCompanionMelee,
 } from './companionMelee.ts';
 import { isBossQuickSweepState, stepBossQuickSweep } from './bossQuickSweep.ts';
@@ -25,9 +24,16 @@ import {
 import { bossAttackWarningAllowed, scheduleBossAttackGap } from './bossAttackGap.ts';
 import { heroStackedOnBoss } from './bossCloseRange.ts';
 import {
-  applySpreadSweepDodgeSlide,
+  noteSpreadSweepDodgeMove,
+  spreadSweepDodgeLateralNudge,
   spreadSweepDodgeStep,
 } from './companionSpreadSweepDodge.ts';
+import { actorsBlockingImp } from './movementPolicy.ts';
+import {
+  applyCompanionContactMove,
+  applyCompanionDodgeContactMove,
+  applyHeroContactMove,
+} from './tickContactMove.ts';
 import { stepBossChaseMovement } from './bossChase.ts';
 import {
   bossAttackAimPoint,
@@ -202,6 +208,16 @@ function companionDefaults(
     | 'sweepDodgeBlockedSteps'
     | 'sweepDodgeTravel'
     | 'postChopSlowTimeLeft'
+    | 'moveHeadingX'
+    | 'moveHeadingY'
+    | 'moveHeadingTicks'
+    | 'lastMoveDist'
+    | 'calmBreathPhase'
+    | 'blockerFocusId'
+    | 'standGoalX'
+    | 'standGoalY'
+    | 'moveGoalPrevX'
+    | 'moveGoalPrevY'
   >,
 ): Companion {
   return {
@@ -231,6 +247,16 @@ function companionDefaults(
     sweepDodgeBlockedSteps: 0,
     sweepDodgeTravel: 0,
     postChopSlowTimeLeft: 0,
+    moveHeadingX: 0,
+    moveHeadingY: 0,
+    moveHeadingTicks: 0,
+    lastMoveDist: 0,
+    calmBreathPhase: 0,
+    blockerFocusId: null,
+    standGoalX: partial.x,
+    standGoalY: partial.y,
+    moveGoalPrevX: partial.x,
+    moveGoalPrevY: partial.y,
   };
 }
 
@@ -418,6 +444,13 @@ export function createInitialState(): SimState {
     heroHurtFromFacing: 'down',
     weaponReadyFlash: 0,
     postChopSlowTimeLeft: 0,
+    moveHeadingX: 0,
+    moveHeadingY: 0,
+    moveHeadingTicks: 0,
+    lastMoveDist: 0,
+    calmBreathPhase: 0,
+    moveGoalPrevX: 400,
+    moveGoalPrevY: ARENA.groundY - 20,
   };
 
   const companions: Companion[] = [
@@ -547,10 +580,12 @@ export function createInitialState(): SimState {
   };
 
   const imps: Imp[] = IMP_IDS.map((id, i) => {
+    const spawnX = ARENA.w * 0.28 + (i % 2) * ARENA.w * 0.44;
+    const spawnY = ARENA.groundY - 70 - Math.floor(i / 2) * 36;
     const imp: Imp = {
       id,
-      x: ARENA.w * 0.28 + (i % 2) * ARENA.w * 0.44,
-      y: ARENA.groundY - 70 - Math.floor(i / 2) * 36,
+      x: spawnX,
+      y: spawnY,
       hp: COMBAT.impHp,
       maxHp: COMBAT.impHp,
       alive: true,
@@ -603,6 +638,13 @@ export function createInitialState(): SimState {
       navPath: [],
       navPathIndex: 0,
       navPathUntil: 0,
+      moveHeadingX: 0,
+      moveHeadingY: 0,
+      moveHeadingTicks: 0,
+      lastMoveDist: 0,
+      calmBreathPhase: 0,
+      moveGoalPrevX: spawnX,
+      moveGoalPrevY: spawnY,
     };
     initImpAiFields(imp, i);
     return imp;
@@ -1234,24 +1276,9 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       if (stepVx !== 0 || stepVy !== 0) {
         hero.facing = facingFromAxes(stepVx, stepVy, hero.facing);
         hero.state = 'move';
-        hero.walkCycleFrame += 1;
-        const bodies = actorsBlockingMover(state, hero.id);
-        const prevX = hero.x;
-        const prevY = hero.y;
-        const moved = trySlideMove(
-          hero.x,
-          hero.y,
-          stepVx,
-          stepVy,
-          hero.bodyR,
-          state.obstacles,
-          bodies,
-          moveBounds,
-          hero.id,
-        );
-        hero.x = moved.x;
-        hero.y = moved.y;
-        if (moved.x === prevX && moved.y === prevY) {
+        hero.walkCycleFrame = hero.lastMoveDist > 0.08 ? hero.walkCycleFrame + 1 : 0;
+        const moved = applyHeroContactMove(state, hero, stepVx, stepVy, moveBounds);
+        if (moved.moved < 0.01 && (stepVx !== 0 || stepVy !== 0)) {
           hero.walkSpotTarget = null;
           hero.vx = 0;
           hero.vy = 0;
@@ -1286,7 +1313,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     }
     tickPostChopSlow(comp, dt);
 
-    const tgtId = pickCompanionTarget(state, comp, comp.stance);
+    const tgtId = pickCompanionTargetResolved(state, comp, comp.stance);
     comp.targetId = tgtId;
 
     if (comp.swingActive) {
@@ -1307,25 +1334,26 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       if (comp.stance === 'spread' && isBossQuickSweepState(state.boss.state)) {
         const dodgeStep = spreadSweepDodgeStep(state, comp, dt);
         if (dodgeStep && comp.sweepDodgePhase === 'moving') {
-          let bodies = actorsBlockingMover(state, comp.id);
-          const companionIds = new Set(state.companions.map((c) => c.id));
-          bodies = bodies.filter(
-            (b) =>
-              b.id !== state.boss.id &&
-              b.id !== state.hero.id &&
-              !companionIds.has(b.id),
-          );
-          applySpreadSweepDodgeSlide(
+          const scaled = scaleCompanionMeleeStep(comp, dodgeStep);
+          const prevX = comp.x;
+          const prevY = comp.y;
+          const lat = spreadSweepDodgeLateralNudge(comp);
+          applyCompanionDodgeContactMove(
+            state,
             comp,
-            scaleCompanionMeleeStep(comp, dodgeStep),
-            state.obstacles,
-            bodies,
+            scaled.dx,
+            scaled.dy,
+            lat.dx,
+            lat.dy,
             moveBounds,
           );
+          noteSpreadSweepDodgeMove(comp, comp.x, comp.y, prevX, prevY);
         }
       }
       clampCompanionFeet(comp);
-      pushCompanionOutOfBossBody(state, comp);
+      comp.calmBreathPhase += dt * 0.35;
+      if (comp.swingActive) comp.calmBreathPhase = 0;
+      comp.animPhase = comp.lastMoveDist > 0.08 ? comp.animPhase + dt * 3 : comp.animPhase * 0.85;
       comp.actionBusy = isCompanionActionBusy(comp);
       continue;
     }
@@ -1335,39 +1363,19 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     const rawStep = dodgeStep ?? planCompanionMelee(state, comp, comp.stance, dt);
     const step = scaleCompanionMeleeStep(comp, rawStep);
     if (step.facing) comp.facing = step.facing;
-    let bodies = actorsBlockingMover(state, comp.id);
-    if (
-      comp.meleePhase === 'seek' ||
-      comp.meleePhase === 'recover' ||
-      comp.meleePhase === 'wait' ||
-      comp.stance === 'spread'
-    ) {
-      const companionIds = new Set(state.companions.map((c) => c.id));
-      bodies = bodies.filter((b) => b.id !== state.boss.id && !companionIds.has(b.id));
-    }
-    if (comp.sweepDodgePhase === 'moving') {
-      bodies = bodies.filter((b) => b.id !== state.hero.id);
-    }
+    const prevX = comp.x;
+    const prevY = comp.y;
     if (comp.sweepDodgePhase === 'moving' && dodgeStep) {
-      applySpreadSweepDodgeSlide(comp, step, state.obstacles, bodies, moveBounds);
+      const lat = spreadSweepDodgeLateralNudge(comp);
+      applyCompanionDodgeContactMove(state, comp, step.dx, step.dy, lat.dx, lat.dy, moveBounds);
+      noteSpreadSweepDodgeMove(comp, comp.x, comp.y, prevX, prevY);
     } else {
-      const moved = trySlideMove(
-        comp.x,
-        comp.y,
-        step.dx,
-        step.dy,
-        comp.bodyR,
-        state.obstacles,
-        bodies,
-        moveBounds,
-        comp.id,
-      );
-      comp.x = moved.x;
-      comp.y = moved.y;
+      applyCompanionContactMove(state, comp, step.dx, step.dy, moveBounds);
     }
     clampCompanionFeet(comp);
-    pushCompanionOutOfBossBody(state, comp);
-    comp.animPhase += dt * 3;
+    comp.animPhase = comp.lastMoveDist > 0.08 ? comp.animPhase + dt * 3 : comp.animPhase * 0.85;
+    comp.calmBreathPhase += dt * 0.35;
+    if (comp.swingActive) comp.calmBreathPhase = 0;
 
     if (step.startSwing) {
       comp.swingActive = true;
@@ -1376,14 +1384,11 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     comp.actionBusy = isCompanionActionBusy(comp);
     if (comp.hp <= 0) koCompanion(comp);
   }
-  enforcePartySoftSeparation(state);
-  for (const comp of state.companions) {
-    if (!comp.ko && comp.alive) pushCompanionOutOfBossBody(state, comp);
-  }
 
   const impDeps: ImpAiDeps = {
+    state,
     obstacles: state.obstacles,
-    bodiesFor: (id) => actorsBlockingMover(state, id),
+    bodiesFor: (id) => actorsBlockingImp(state, id),
     bounds: moveBounds,
   };
   for (let impIndex = 0; impIndex < state.imps.length; impIndex++) {
@@ -1449,6 +1454,11 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         chaseStep.intentX,
         chaseStep.intentY,
       );
+      if (chaseStep.moved > 0.5) {
+        for (const comp of state.companions) {
+          if (!comp.ko && comp.alive) easeCompanionOutOfBossOverlap(state, comp);
+        }
+      }
       clampBossFeetForVisual(boss);
     } else if (boss.state === 'windup') {
       boss.windupTimer -= dt;
