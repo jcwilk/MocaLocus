@@ -30,7 +30,7 @@ export function clubComboSideVector(facing: Facing4): { x: number; y: number } {
     case 'right':
       return { x: 0, y: 1 };
     case 'left':
-      return { x: 0, y: -1 };
+      return { x: 0, y: 1 };
     case 'down':
       return { x: -1, y: 0 };
     case 'up':
@@ -56,8 +56,8 @@ function chopSideOffset(facing: Facing4): number {
   return facing === 'up' || facing === 'down' ? 14 : 0;
 }
 
-function offsetChopS(facing: Facing4, pt: Fsz, atContact = false): Fsz {
-  const off = atContact ? 0 : chopSideOffset(facing);
+function offsetChopS(facing: Facing4, pt: Fsz, towardContact = 0): Fsz {
+  const off = chopSideOffset(facing) * (1 - towardContact);
   return { f: pt.f, s: pt.s + off, z: pt.z };
 }
 
@@ -96,6 +96,10 @@ const CHOP_TOP_HAND: Fsz = { f: 10, s: 0, z: 70 };
 const CHOP_TOP_TIP: Fsz = { f: 38, s: 0, z: 98 };
 const CHOP_CONTACT_HAND: Fsz = { f: 24, s: 0, z: 16 };
 const CHOP_CONTACT_TIP: Fsz = { f: 62, s: 0, z: 4 };
+
+/** Where the club hangs at the end of recovery, near the normal walking pose. */
+const RECOVER_REST_HAND: Fsz = { f: 8, s: 16, z: 26 };
+const RECOVER_REST_TIP: Fsz = { f: 14, s: 24, z: 6 };
 
 export interface ClubComboBodyStyle {
   leanDeg: number;
@@ -234,9 +238,8 @@ function chopPose(
     tip = offsetChopS(facing, lerpF(CHOP_WINDUP_TIP, CHOP_TOP_TIP, k));
   } else {
     const k = easeInQuad((u - topAt) / (1 - topAt));
-    const atContact = k > 0.98;
-    hand = offsetChopS(facing, lerpF(CHOP_TOP_HAND, CHOP_CONTACT_HAND, k), atContact);
-    tip = offsetChopS(facing, lerpF(CHOP_TOP_TIP, CHOP_CONTACT_TIP, k), atContact);
+    hand = offsetChopS(facing, lerpF(CHOP_TOP_HAND, CHOP_CONTACT_HAND, k), k);
+    tip = offsetChopS(facing, lerpF(CHOP_TOP_TIP, CHOP_CONTACT_TIP, k), k);
   }
   return { hand, tip, body };
 }
@@ -274,8 +277,8 @@ export function clubComboModelFrame(
   }
   if (state === 'clubBetween') {
     const k = easeInQuad(u);
-    const fromHand = offsetChopS(facing, CHOP_CONTACT_HAND);
-    const fromTip = offsetChopS(facing, CHOP_CONTACT_TIP);
+    const fromHand = offsetChopS(facing, CHOP_CONTACT_HAND, 1);
+    const fromTip = offsetChopS(facing, CHOP_CONTACT_TIP, 1);
     const bh = backhandFsz(BACKHAND_START_DEG);
     const hand = lerpF(fromHand, bh.hand, k);
     const tip = lerpF(fromTip, bh.tip, k);
@@ -315,12 +318,15 @@ export function clubComboModelFrame(
       ang = BACKHAND_OVERSHOOT_DEG;
     }
     const bh = backhandFsz(ang);
+    const settle = u < 0.66 ? 0 : easeOutQuad((u - 0.66) / 0.34);
+    const hand = lerpF(bh.hand, RECOVER_REST_HAND, settle);
+    const tip = lerpF(bh.tip, RECOVER_REST_TIP, settle);
     const body = bodyStyleRecover(u);
     return {
       shoulder: shoulderFsz(body),
-      hand: bh.hand,
-      tip: bh.tip,
-      tipZ: bh.tip.z,
+      hand,
+      tip,
+      tipZ: tip.z,
       backhandAngleDeg: ang,
       body,
       swing: 2,
@@ -369,8 +375,9 @@ export function clubComboWorldPoints(
   };
   return {
     shoulder: map(frame.shoulder),
-    hand: map(frame.hand),
-    tip: map(frame.tip),
+    // Hand and club follow the shared path; only the shoulder leans with the body.
+    hand: fszToWorld(bossX, bossY, facing, frame.hand),
+    tip: fszToWorld(bossX, bossY, facing, frame.tip),
     tipGround: fszToWorld(bossX, bossY, facing, {
       f: frame.tip.f,
       s: frame.tip.s,

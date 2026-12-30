@@ -43,13 +43,10 @@ import {
   clubComboArmSegmentWorld,
   clubComboFacingVector,
   clubComboDrawLayer,
-  clubComboTipWorld,
   clubComboWeaponSegmentWorld,
-  type ClubSwing,
 } from './bossClubComboGeometry.ts';
 import {
   clubComboModelFrame,
-  clubComboSwingActive,
 } from './bossClubComboModel.ts';
 import {
   applyVictimDrawToPose,
@@ -570,32 +567,32 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   });
   const bossTint = hurtTintStyle(b.hurtTintFrames);
 
-  const drawClubTrail = (swing: ClubSwing) => {
-    const fr0 = clubComboModelFrame(b.state, b.clubComboPhaseT, b.clubComboFacing);
-    if (!clubComboSwingActive(b.state, fr0, swing)) return;
-    for (let i = 1; i <= 7; i++) {
-      const tt = Math.max(0, b.clubComboPhaseT - i * 0.035);
-      const fr = clubComboModelFrame(b.state, tt, b.clubComboFacing);
-      if (!clubComboSwingActive(b.state, fr, swing)) continue;
-      const tip = clubComboTipWorld(
-        { ...b, clubComboPhaseT: tt },
-        swing,
-      );
-      const p = worldToScreen(tip.x, tip.y, m);
-      ctx.globalAlpha = Math.max(0.05, 0.42 - i * 0.055);
-      ctx.strokeStyle = 'rgba(220, 120, 90, 0.9)';
-      ctx.lineWidth = Math.max(2, s(m, BOSS_CLUB_BAR_THICK * 0.35));
+  const drawClubTrail = () => {
+    if (b.state !== 'clubStrike1' && b.state !== 'clubStrike2') return;
+    const tipAt = (tt: number) => {
+      const seg = clubComboWeaponSegmentWorld(b.x, b.y, b.clubComboFacing, b.state, tt);
+      return worldToScreen(seg.x2, seg.y2, m);
+    };
+    ctx.lineCap = 'butt';
+    ctx.strokeStyle = 'rgb(255, 214, 180)';
+    let from = tipAt(b.clubComboPhaseT);
+    for (let i = 1; i <= 8; i++) {
+      const tt = b.clubComboPhaseT - i * 0.05;
+      if (tt < 0) break;
+      const to = tipAt(tt);
+      ctx.globalAlpha = 0.6 * (1 - i / 9);
+      ctx.lineWidth = Math.max(1, s(m, 9 * (1 - i / 10)));
       ctx.beginPath();
-      ctx.arc(p.x, p.y, s(m, 3 + (7 - i) * 0.4), 0, Math.PI * 2);
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
       ctx.stroke();
+      from = to;
     }
     ctx.globalAlpha = 1;
   };
 
   const drawClubWorld = () => {
     const facing = b.clubComboFacing;
-    const swing: ClubSwing =
-      b.state === 'clubStrike2' || b.state === 'clubRecover' ? 2 : 1;
     const arm = clubComboArmSegmentWorld(b.x, b.y, facing, b.state, b.clubComboPhaseT);
     const seg = clubComboWeaponSegmentWorld(
       b.x,
@@ -607,7 +604,7 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
     const sh = worldToScreen(arm.x1, arm.y1, m);
     const h = worldToScreen(arm.x2, arm.y2, m);
     const tip = worldToScreen(seg.x2, seg.y2, m);
-    drawClubTrail(swing);
+    drawClubTrail();
     ctx.strokeStyle = bossTint ?? '#3a3a42';
     ctx.lineWidth = Math.max(3, s(m, 5));
     ctx.lineCap = 'round';
@@ -637,7 +634,8 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
       facing,
     )!;
     const fv = clubComboFacingVector(facing);
-    const leanDeg = modelFrame.body.leanDeg + (hitMods.bodyRotDeg ?? 0);
+    const leanDeg =
+      modelFrame.body.leanDeg * (facing === 'left' ? -1 : 1) + (hitMods.bodyRotDeg ?? 0);
     const stepX = fv.x * modelFrame.body.shiftF * 0.55;
     const stepY = fv.y * modelFrame.body.shiftF * 0.55;
     const layer = clubComboDrawLayer(b.x, b.y, facing, b.state, b.clubComboPhaseT);
@@ -652,7 +650,7 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
     if (sx !== 1 || sy !== 1) ctx.scale(sx, sy);
     const bw = s(m, 44 + pulse * 12);
     const bh = s(m, 50 + pulse * 10);
-    const torsoLift = s(m, 48);
+    const torsoLift = s(m, 22);
     ctx.translate(0, -torsoLift);
     ctx.fillStyle = bossTint ?? '#5a5a62';
     ctx.beginPath();

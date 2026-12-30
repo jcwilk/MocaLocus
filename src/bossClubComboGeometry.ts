@@ -168,6 +168,9 @@ export function clubComboDrawLayer(
   state: Boss['state'],
   phaseT: number,
 ): 'behind' | 'front' {
+  // Swings always draw over the body so the club stays readable, even facing up.
+  if (state !== 'clubWindup1' && state !== 'clubRecover') return 'front';
+  if (state === 'clubWindup1' && facing === 'up') return 'front';
   const frame = clubComboModelFrame(state, phaseT, facing);
   const hand = fszToWorld(bossX, bossY, facing, frame.hand);
   const bodyCenterY = bossY - 22;
