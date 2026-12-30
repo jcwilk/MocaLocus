@@ -58,20 +58,25 @@ const cells = [];
 const labels = [];
 for (const frame of FRAMES) {
   await page.evaluate((f) => {
-    const b = window.__RWU__.state.boss;
+    const s = window.__RWU__.state;
+    const b = s.boss;
+    s.hero.x = b.x + 48;
+    s.hero.y = b.y;
     b.state = f.state;
     b.stompPhaseT = f.t;
     b.stompPhaseTotal = 0.6;
     b.stompTimer = 0.6 * (1 - f.t);
   }, frame);
-  await page.waitForTimeout(120);
-  const layout = await page.evaluate(() => window.__RWU__.layout.arena);
-  const clip = {
-    x: Math.round(layout.x + layout.w * 0.22),
-    y: Math.round(layout.y + layout.h * 0.28),
-    width: Math.round(layout.w * 0.56),
-    height: Math.round(layout.h * 0.38),
-  };
+  await page.waitForTimeout(280);
+  const clip = await page.evaluate(() => {
+    const L = window.__RWU__.layout.arena;
+    return {
+      x: Math.round(L.x + L.w * 0.34),
+      y: Math.round(L.y + L.h * 0.4),
+      width: Math.round(L.w * 0.32),
+      height: Math.round(L.h * 0.24),
+    };
+  });
   const tmp = path.join(OUT, `_cell_${frame.label}.png`);
   await page.screenshot({ path: tmp, type: 'png', clip });
   cells.push(tmp);
@@ -84,7 +89,7 @@ const html = `<!DOCTYPE html><html><head><style>
   h1{font-size:15px;padding:10px;margin:0}
   .row{display:flex;gap:6px;padding:8px;overflow-x:auto}
   .cell{flex:0 0 auto;text-align:center;background:#1c1c24;padding:6px;border-radius:4px}
-  img{height:min(42vh,420px);width:auto;image-rendering:pixelated;transform:scale(3);transform-origin:top center;margin-bottom:180px}
+  img{height:min(36vh,360px);width:auto;image-rendering:pixelated;display:block;margin:0 auto}
   </style></head><body><h1>Boss close stomp (pose keyframes, 3× zoom)</h1><div class="row">${imgs
     .map((src, i) => `<div class="cell"><div>${labels[i]}</div><img src="${src}"/></div>`)
     .join('')}</div></body></html>`;
