@@ -36,6 +36,12 @@ import {
   bossQuickSweepHitRect,
   isBossQuickSweepState,
 } from './bossQuickSweep.ts';
+import {
+  bossCloseStompClawOverlay,
+  bossCloseStompPose,
+  isBossCloseStompState,
+} from './bossCloseStomp.ts';
+import { stompAoEScreenCircle } from './bossCloseStompGeometry.ts';
 import { impChargeLimbTuck, impChargePoseLean } from './impAI.ts';
 import {
   PLAY_FIELD_FILL_COLOR,
@@ -393,6 +399,26 @@ function drawEntityShadows(ctx: CanvasRenderingContext2D, m: RenderMetrics, stat
   if (state.boss.alive) drawOvalShadow(ctx, m, state.boss.x, state.boss.y, 28);
 }
 
+/** Ground stomp AoE telegraph — exact damage radius, under actor bodies. */
+function drawBossCloseStompGroundRing(
+  ctx: CanvasRenderingContext2D,
+  m: RenderMetrics,
+  state: SimState,
+): void {
+  const b = state.boss;
+  if (!state.boss.alive || b.state !== 'stompWindup') return;
+  const t = b.stompPhaseT;
+  const fillA = 0.12 + t * 0.18;
+  const ring = stompAoEScreenCircle(b, (x, y) => worldToScreen(x, y, m), (w) => s(m, w));
+  ctx.fillStyle = `rgba(255, 120, 60, ${fillA})`;
+  ctx.beginPath();
+  ctx.arc(ring.cx, ring.cy, ring.radiusPx, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 120, 60, 0.92)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+}
+
 function drawHero(
   ctx: CanvasRenderingContext2D,
   m: RenderMetrics,
@@ -500,15 +526,25 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
   if (!b.alive) return;
   const p = worldToScreen(b.x, b.y - 22, m);
   const inQuickSweep = isBossQuickSweepState(b.state);
+  const inCloseStomp = isBossCloseStompState(b.state);
   const pulse = b.state === 'windup' ? 0.06 * Math.sin(t * 14) : 0;
   ctx.save();
   if (b.hitFlash > 0) ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(t * 36));
+  const stompOverlay = inCloseStomp
+    ? bossCloseStompClawOverlay(b.state, b.stompPhaseT)
+    : null;
+  const stompShape = inCloseStomp ? bossCloseStompPose(b.state, b.stompPhaseT) : null;
   const claw = inQuickSweep
     ? bossQuickSweepClawPose(b.quickSweepDir, b.state, b.quickSweepPhaseT)
-    : b.state === 'windup'
-      ? bossClawPose(b.ringProgress)
-      : bossClawPose(0);
+    : stompOverlay
+      ? stompOverlay
+      : b.state === 'windup'
+        ? bossClawPose(b.ringProgress)
+        : bossClawPose(0);
   ctx.translate(p.x + s(m, claw.torsoLeanX), p.y + s(m, claw.torsoOy));
+  if (stompShape) {
+    ctx.scale(stompShape.scaleX, stompShape.scaleY);
+  }
   const bossTint = hurtTintStyle(b.hurtTintFrames);
   const bw = s(m, 44 + pulse * 12);
   const bh = s(m, 50 + pulse * 10);
@@ -1127,6 +1163,7 @@ export function renderFrame(
   }
 
   drawEntityShadows(ctx, m, state);
+  drawBossCloseStompGroundRing(ctx, m, state);
   drawCompanionStanceOverlays(ctx, m, layout, state, t);
 
   type ActorLayer = { sortY: number; tie: string; draw: () => void };

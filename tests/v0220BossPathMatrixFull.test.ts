@@ -24,6 +24,8 @@ function simulateBossRoute(
   s.boss.state = 'chase';
   s.nextWindupAt = 1e9;
   s.nextQuickSweepAt = 1e9;
+  s.boss.nextStompAt = 1e9;
+  s.boss.closeRangeHeroTimer = 0;
   setup(s);
   let stillSince = -1;
   let maxStill = 0;

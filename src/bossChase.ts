@@ -8,24 +8,26 @@ import {
   type SlamWaitHint,
 } from './arenaPath.ts';
 import type { ActorBody, MoveBounds } from './combat.ts';
+import { bossChaseStepSpeed } from './bossDanger.ts';
 import { MAGMA_SLAM_RADIUS } from './types.ts';
 import type { Boss, Hero, Rect } from './types.ts';
 
-const CHASE_STEP = 1.1;
 const RECALC_INTERVAL = 0.35;
 
 /** Grid A* chase ignores actors; slide step treats living companions as solid (not imps). */
 export function stepBossChaseMovement(
   boss: Boss,
+  chaseGoalX: number,
+  chaseGoalY: number,
   hero: Hero,
   obstacles: Rect[],
   bounds: MoveBounds,
   elapsed: number,
   actors: ActorBody[],
-): void {
+): { moved: number; intentX: number; intentY: number } {
   const spec = bossWalkSpec(boss.bodyR);
-  const goalX = hero.x;
-  const goalY = hero.y + 16;
+  const goalX = chaseGoalX;
+  const goalY = chaseGoalY;
   const slam: SlamWaitHint = {
     heroX: hero.x,
     heroY: hero.y,
@@ -100,7 +102,7 @@ export function stepBossChaseMovement(
     boss.y,
     targetX,
     targetY,
-    CHASE_STEP,
+    bossChaseStepSpeed(boss),
     boss.bodyR,
     obstacles,
     actors,
@@ -109,4 +111,5 @@ export function stepBossChaseMovement(
   );
   boss.x = slide.x;
   boss.y = slide.y;
+  return { moved: slide.moved, intentX: targetX, intentY: targetY };
 }

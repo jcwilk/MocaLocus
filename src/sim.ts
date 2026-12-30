@@ -21,10 +21,28 @@ import {
   tryStartBossQuickSweep,
 } from './bossQuickSweep.ts';
 import {
+  isBossCloseStompState,
+  stepBossCloseStomp,
+  tickBossCloseRangeHeroLinger,
+  tryStartBossCloseStomp,
+} from './bossCloseStomp.ts';
+import { bossAttackWarningAllowed, scheduleBossAttackGap } from './bossAttackGap.ts';
+import { heroStackedOnBoss } from './bossCloseRange.ts';
+import {
   applySpreadSweepDodgeSlide,
   spreadSweepDodgeStep,
 } from './companionSpreadSweepDodge.ts';
 import { stepBossChaseMovement } from './bossChase.ts';
+import {
+  bossAttackAimPoint,
+  bossChaseGoalPoint,
+  isBossCompanionFocusAttackState,
+  onBossCompanionFocusAttackEnd,
+  onBossCompanionFocusAttackStart,
+  tickBossCompanionFocus,
+  updateBossCompanionBlockFocus,
+} from './bossCompanionBlock.ts';
+import { BOSS_CLOSE_PRESSURE, BOSS_DANGER, bossSlamGapSeconds } from './bossDanger.ts';
 import {
   attackLineBlockedByObstacles,
   smashStandingObstaclesInSlam,
@@ -63,7 +81,6 @@ import {
   type Vec2,
 } from './types.ts';
 import {
-  bossChaseInterval,
   bossInterruptWindowOpen,
   bossWindupDuration,
   DEED_STRIKES,
@@ -470,6 +487,19 @@ export function createInitialState(): SimState {
     chasePathGoalX: 0,
     chasePathGoalY: 0,
     chasePathRecalcAt: 0,
+    chaseFocusCompanionId: null,
+    chaseFocusUntil: 0,
+    chaseStuckCompanionId: null,
+    chaseStuckTimer: 0,
+    chaseFocusAttackOpen: false,
+    chaseFocusExpireAfterAttack: false,
+    closeRangeHeroTimer: 0,
+    nextStompAt: 0,
+    stompTimer: 0,
+    stompPhaseTotal: 0,
+    stompPhaseT: 0,
+    stompHitIds: new Set(),
+    stompStrikeResolved: false,
   };
 
   const imps: Imp[] = IMP_IDS.map((id, i) => {
@@ -556,6 +586,8 @@ export function createInitialState(): SimState {
       spreadSweepAvoided: 0,
       spreadSweepCompHits: 0,
       spreadSweepFailLog: [],
+      closeStomps: 0,
+      closeStompPartyHits: 0,
     },
     particles: [],
     obstacles: [...ARENA_OBSTACLES],
@@ -564,6 +596,7 @@ export function createInitialState(): SimState {
     pendingExecuteQueue: false,
     nextWindupAt: TIMING.firstWindupAt,
     nextQuickSweepAt: 2.75,
+    bossAttackReadyAt: 0,
     quickSweepLog: [],
     magmaBurstTimer: 0,
     screenShake: 0,
@@ -790,8 +823,7 @@ function heroMeleeHitFrame(state: SimState, hero: Hero): void {
 }
 
 function scheduleNextWindup(state: SimState): void {
-  const idx = Math.max(0, state.boss.windupIndex - 1);
-  state.nextWindupAt = state.elapsed + bossChaseInterval(idx);
+  state.nextWindupAt = state.elapsed + bossSlamGapSeconds(state.boss);
 }
 
 function startBossWindup(state: SimState): void {
@@ -802,8 +834,9 @@ function startBossWindup(state: SimState): void {
   state.boss.ringProgress = 0;
   state.boss.interrupted = false;
   state.boss.sweepVisible = false;
-  state.boss.sweepHeroX = state.hero.x;
-  state.boss.sweepHeroY = state.hero.y;
+  const aim = bossAttackAimPoint(state);
+  state.boss.sweepHeroX = aim.x;
+  state.boss.sweepHeroY = aim.y;
   state.boss.windupIndex += 1;
   state.stats.windUpsRead += 1;
   clampBossFeetForVisual(state.boss);
@@ -813,6 +846,14 @@ function tryStartScheduledWindup(state: SimState): void {
   const boss = state.boss;
   if (!boss.alive || boss.state !== 'chase') return;
   if (state.elapsed + 0.001 < state.nextWindupAt) return;
+  if (!bossAttackWarningAllowed(state)) return;
+  if (
+    heroStackedOnBoss(state) &&
+    boss.closeRangeHeroTimer >= BOSS_CLOSE_PRESSURE.stompTriggerLingerSec
+  ) {
+    state.nextWindupAt = state.elapsed + 0.85;
+    return;
+  }
   startBossWindup(state);
 }
 
@@ -868,7 +909,7 @@ export function resolveMagmaBurst(state: SimState): void {
     heroDist <= MAGMA_SLAM_RADIUS &&
     attackLineBlockedByObstacles(coverOx, coverOy, state.hero.x, state.hero.y, standingForCover);
   if (heroDist <= MAGMA_SLAM_RADIUS && !entitySettling(state.hero) && !heroCovered) {
-    const dmg = 34;
+    const dmg = BOSS_DANGER.magmaSlamHeroDamage;
     state.hero.hp = Math.max(0, state.hero.hp - dmg);
     state.stats.damageTaken += dmg;
     spawnDamageNumber(state.hero, `-${dmg}`, false);
@@ -1044,8 +1085,6 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
 
   state.elapsed += dt;
   state.screenShake = Math.max(0, state.screenShake - dt * 2.5);
-
-  tryStartScheduledWindup(state);
 
   const hero = state.hero;
   if (hero.iFrames > 0) hero.iFrames -= dt;
@@ -1309,6 +1348,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
 
   const boss = state.boss;
   if (boss.alive) {
+    const bossStateBefore = boss.state;
     boss.stompPhase += dt * 4;
     if (boss.vulnerableTimer > 0) {
       boss.vulnerableTimer = Math.max(0, boss.vulnerableTimer - dt);
@@ -1325,18 +1365,37 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (isBossQuickSweepState(boss.state)) {
       stepBossQuickSweep(state, dt);
       clampBossFeetForVisual(boss);
+    } else if (isBossCloseStompState(boss.state)) {
+      stepBossCloseStomp(state, dt);
+      clampBossFeetForVisual(boss);
     } else if (boss.state === 'chase') {
+      tickBossCloseRangeHeroLinger(state, dt);
       tryStartBossQuickSweep(state);
+      tryStartBossCloseStomp(state);
+      tryStartScheduledWindup(state);
       const bossChaseActors = actorsBlockingMover(state, boss.id).filter((b) =>
         state.companions.some((c) => c.alive && !c.ko && c.id === b.id),
       );
-      stepBossChaseMovement(
+      const chaseGoal = bossChaseGoalPoint(boss, hero, state.companions);
+      const chaseStep = stepBossChaseMovement(
         boss,
+        chaseGoal.x,
+        chaseGoal.y,
         hero,
         state.obstacles,
         moveBounds,
         state.elapsed,
         bossChaseActors,
+      );
+      updateBossCompanionBlockFocus(
+        boss,
+        state.companions,
+        bossChaseActors,
+        state.elapsed,
+        dt,
+        chaseStep.moved,
+        chaseStep.intentX,
+        chaseStep.intentY,
       );
       clampBossFeetForVisual(boss);
     } else if (boss.state === 'windup') {
@@ -1345,8 +1404,9 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       clampBossFeetForVisual(boss);
       if (boss.ringProgress >= BOSS_ENCOUNTER.sweepTelegraphFrom) {
         boss.sweepVisible = true;
-        boss.sweepHeroX = hero.x;
-        boss.sweepHeroY = hero.y;
+        const aimWind = bossAttackAimPoint(state);
+        boss.sweepHeroX = aimWind.x;
+        boss.sweepHeroY = aimWind.y;
       }
       if (boss.windupTimer <= 0) {
         boss.state = 'detonate';
@@ -1357,6 +1417,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       if (state.magmaBurstTimer <= 0) {
         resolveMagmaBurst(state);
         boss.state = boss.interrupted ? 'stagger' : 'chase';
+        scheduleBossAttackGap(state);
         if (!boss.interrupted) scheduleNextWindup(state);
       }
     }
@@ -1368,6 +1429,15 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       boss.alive = false;
       boss.state = 'dead';
     }
+
+    tickBossCompanionFocus(boss, state.companions, state.elapsed);
+    const enteredAttack =
+      !isBossCompanionFocusAttackState(bossStateBefore) &&
+      isBossCompanionFocusAttackState(boss.state);
+    const leftAttack =
+      isBossCompanionFocusAttackState(bossStateBefore) && boss.state === 'chase';
+    if (enteredAttack) onBossCompanionFocusAttackStart(boss);
+    if (leftAttack) onBossCompanionFocusAttackEnd(boss, state.elapsed);
   }
 
   state.particles = state.particles.filter((p) => {

@@ -55,6 +55,8 @@ function qaObstacleHoldSetup() {
   s.boss.state = 'chase';
   s.nextWindupAt = 1e6;
   s.nextQuickSweepAt = 1e6;
+  s.boss.nextStompAt = 1e9;
+  s.boss.closeRangeHeroTimer = 0;
   s.paused = true;
   setPartyCompanionStance(s, 'hold');
   for (const c of s.companions) {
@@ -89,6 +91,8 @@ function naturalHoldSetup() {
   s.boss.state = 'chase';
   s.nextWindupAt = 500;
   s.nextQuickSweepAt = 500;
+  s.boss.nextStompAt = 1e9;
+  s.boss.closeRangeHeroTimer = 0;
   s.paused = true;
   setPartyCompanionStance(s, 'hold');
   for (const c of s.companions) {

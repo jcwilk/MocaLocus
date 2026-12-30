@@ -1,9 +1,4 @@
-import {
-  bodyHurtboxRect,
-  entityHurtbox,
-  hitboxForFacing,
-  rectsOverlap,
-} from './combat.ts';
+import { bodyHurtboxRect, hitboxForFacing, rectsOverlap } from './combat.ts';
 import {
   onBossQuickSweepEnded,
   onBossQuickSweepWindupStart,
@@ -11,9 +6,14 @@ import {
 } from './companionSpreadSweepDodge.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import { applyEnemyHitFeel } from './hitFeel.ts';
+import { bossQuickSweepDirWithFocus } from './bossCompanionBlock.ts';
+import { BOSS_DANGER, bossScaledQuickSweepCadence } from './bossDanger.ts';
+import { bossAttackWarningAllowed, scheduleBossAttackGap } from './bossAttackGap.ts';
+import { heroInBossSweepReach, heroStackedOnBoss } from './bossCloseRange.ts';
+import { isBossCloseStompState } from './bossCloseStomp.ts';
 import { attackLineBlockedByObstacles } from './obstacleCover.ts';
 import type { Boss, Companion, Facing4, Hero, Rect, SimState } from './types.ts';
-import { BODY_HURTBOXES } from './types.ts';
+import { BODY_HURTBOXES, COMBAT } from './types.ts';
 import type { MinimalLimbPose } from './animation.ts';
 
 export const BOSS_QUICK_SWEEP = {
@@ -23,15 +23,16 @@ export const BOSS_QUICK_SWEEP = {
   strikeMax: 0.24,
   recoverMin: 0.4,
   recoverMax: 0.5,
-  cadenceMin: 2.5,
-  cadenceMax: 4.0,
+  /** Between-sweep spacing; see BOSS_DANGER (wind-up phases below stay fixed). */
+  cadenceMin: BOSS_DANGER.quickSweepCadenceMin,
+  cadenceMax: BOSS_DANGER.quickSweepCadenceMax,
   /** Do not start a sweep this many seconds before a scheduled magma windup. */
   preChargeBuffer: 1.25,
   /** Symmetric horizontal reach (fixes legacy 48 vs 60 chop asymmetry for this attack). */
   reach: 54,
   thickness: 76,
   anchorOy: -14,
-  heroDamage: 16,
+  heroDamage: BOSS_DANGER.quickSweepHeroDamage,
   companionDamage: 12,
 } as const;
 
@@ -55,15 +56,65 @@ export function partySideOfBoss(bossX: number, bossY: number, px: number, py: nu
   return dy < 0 ? 'up' : 'down';
 }
 
-function livingParty(state: SimState): { id: string; x: number; y: number; kind: 'hero' | 'companion' }[] {
-  const out: { id: string; x: number; y: number; kind: 'hero' | 'companion' }[] = [];
+function livingParty(
+  state: SimState,
+): { id: string; x: number; y: number; kind: 'hero' | 'companion'; bodyR: number }[] {
+  const out: {
+    id: string;
+    x: number;
+    y: number;
+    kind: 'hero' | 'companion';
+    bodyR: number;
+  }[] = [];
   if (state.hero.alive) {
-    out.push({ id: state.hero.id, x: state.hero.x, y: state.hero.y, kind: 'hero' });
+    out.push({
+      id: state.hero.id,
+      x: state.hero.x,
+      y: state.hero.y,
+      kind: 'hero',
+      bodyR: COMBAT.bodyHero,
+    });
   }
   for (const c of state.companions) {
-    if (!c.ko && c.alive) out.push({ id: c.id, x: c.x, y: c.y, kind: 'companion' });
+    if (!c.ko && c.alive) {
+      out.push({ id: c.id, x: c.x, y: c.y, kind: 'companion', bodyR: c.bodyR });
+    }
   }
   return out;
+}
+
+function entityTouchesBoss(
+  bossX: number,
+  bossY: number,
+  bossBodyR: number,
+  feetX: number,
+  feetY: number,
+  bodyR: number,
+): boolean {
+  return Math.hypot(feetX - bossX, feetY - bossY) <= bossBodyR + bodyR + 2;
+}
+
+export function sweepHitsPartyMember(
+  bossX: number,
+  bossY: number,
+  bossBodyR: number,
+  dir: Facing4,
+  feetX: number,
+  feetY: number,
+  bodyR: number,
+  kind: 'hero' | 'companion',
+): boolean {
+  const rect = bossQuickSweepHitRect(bossX, bossY, dir);
+  const box = bodyHurtboxRect(feetX, feetY, BODY_HURTBOXES[kind]);
+  if (rectsOverlap(rect, box)) return true;
+  if (
+    kind === 'hero' &&
+    Math.hypot(feetX - bossX, feetY - bossY) <= bossBodyR + bodyR - 1
+  ) {
+    return true;
+  }
+  if (!entityTouchesBoss(bossX, bossY, bossBodyR, feetX, feetY, bodyR)) return false;
+  return partySideOfBoss(bossX, bossY, feetX, feetY) === dir;
 }
 
 export function countPartyOnSweepSide(
@@ -72,14 +123,12 @@ export function countPartyOnSweepSide(
   dir: Facing4,
   state: SimState,
 ): number {
-  const rect = bossQuickSweepHitRect(bossX, bossY, dir);
+  const bossBodyR = state.boss.bodyR;
   let n = 0;
   for (const m of livingParty(state)) {
-    const box =
-      m.kind === 'hero'
-        ? entityHurtbox('hero', m.x, m.y)
-        : entityHurtbox('companion', m.x, m.y);
-    if (rectsOverlap(rect, box)) n += 1;
+    if (sweepHitsPartyMember(bossX, bossY, bossBodyR, dir, m.x, m.y, m.bodyR, m.kind)) {
+      n += 1;
+    }
   }
   return n;
 }
@@ -99,7 +148,9 @@ export function pickBossQuickSweepDirection(state: SimState): Facing4 | null {
       best = dir;
     }
   }
-  return best;
+  return bossQuickSweepDirWithFocus(boss, state.companions, best, (dir) =>
+    countPartyOnSweepSide(boss.x, boss.y, dir, state),
+  );
 }
 
 function phaseDuration(min: number, max: number, seed: number): number {
@@ -111,9 +162,9 @@ export function scheduleNextQuickSweep(state: SimState, atElapsed = state.elapse
     state.boss.windupIndex * 5 +
     Math.floor(atElapsed * 3) +
     state.boss.id.charCodeAt(0);
+  const inClose = heroInBossSweepReach(state);
   state.nextQuickSweepAt =
-    atElapsed +
-    phaseDuration(BOSS_QUICK_SWEEP.cadenceMin, BOSS_QUICK_SWEEP.cadenceMax, seed);
+    atElapsed + bossScaledQuickSweepCadence(state.boss, seed, inClose);
 }
 
 export function bossQuickSweepBlocked(state: SimState): boolean {
@@ -122,12 +173,14 @@ export function bossQuickSweepBlocked(state: SimState): boolean {
     b.state === 'windup' ||
     b.state === 'detonate' ||
     b.state === 'stagger' ||
+    isBossCloseStompState(b.state) ||
     state.magmaBurstTimer > 0
   );
 }
 
 export function bossQuickSweepTooNearScheduledCharge(state: SimState): boolean {
-  return state.elapsed + BOSS_QUICK_SWEEP.preChargeBuffer >= state.nextWindupAt - 0.02;
+  const buffer = heroStackedOnBoss(state) ? 0.2 : BOSS_QUICK_SWEEP.preChargeBuffer;
+  return state.elapsed + buffer >= state.nextWindupAt - 0.02;
 }
 
 export function isBossQuickSweepState(state: Boss['state']): boolean {
@@ -138,6 +191,7 @@ export function tryStartBossQuickSweep(state: SimState): boolean {
   const boss = state.boss;
   if (!boss.alive || boss.state !== 'chase') return false;
   if (bossQuickSweepBlocked(state)) return false;
+  if (!bossAttackWarningAllowed(state)) return false;
   if (state.elapsed + 0.001 < state.nextQuickSweepAt) return false;
   if (bossQuickSweepTooNearScheduledCharge(state)) {
     state.nextQuickSweepAt = state.elapsed + 0.4;
@@ -194,14 +248,12 @@ function applySweepHitToCompanion(comp: Companion, dmg: number): void {
 
 export function resolveBossQuickSweepHits(state: SimState): number {
   const boss = state.boss;
-  const rect = bossQuickSweepHitRect(boss.x, boss.y, boss.quickSweepDir);
   let hits = 0;
   let damage = 0;
   const hero = state.hero;
   const sweepOx = boss.x;
   const sweepOy = boss.y;
   if (hero.alive && !boss.quickSweepHitIds.has(hero.id)) {
-    const box = entityHurtbox('hero', hero.x, hero.y);
     const covered = attackLineBlockedByObstacles(
       sweepOx,
       sweepOy,
@@ -209,7 +261,17 @@ export function resolveBossQuickSweepHits(state: SimState): number {
       hero.y,
       state.obstacles,
     );
-    if (rectsOverlap(rect, box) && !covered) {
+    const inSweep = sweepHitsPartyMember(
+      boss.x,
+      boss.y,
+      boss.bodyR,
+      boss.quickSweepDir,
+      hero.x,
+      hero.y,
+      COMBAT.bodyHero,
+      'hero',
+    );
+    if (inSweep && !covered) {
       boss.quickSweepHitIds.add(hero.id);
       hits += 1;
       const before = hero.hp;
@@ -219,8 +281,20 @@ export function resolveBossQuickSweepHits(state: SimState): number {
   }
   for (const comp of state.companions) {
     if (comp.ko || !comp.alive || boss.quickSweepHitIds.has(comp.id)) continue;
-    const box = entityHurtbox('companion', comp.x, comp.y);
-    if (!rectsOverlap(rect, box)) continue;
+    if (
+      !sweepHitsPartyMember(
+        boss.x,
+        boss.y,
+        boss.bodyR,
+        boss.quickSweepDir,
+        comp.x,
+        comp.y,
+        comp.bodyR,
+        'companion',
+      )
+    ) {
+      continue;
+    }
     if (
       attackLineBlockedByObstacles(sweepOx, sweepOy, comp.x, comp.y, state.obstacles)
     ) {
@@ -283,6 +357,7 @@ export function stepBossQuickSweep(state: SimState, dt: number): void {
     boss.state = 'chase';
     boss.quickSweepHitIds = new Set();
     onBossQuickSweepEnded(state);
+    scheduleBossAttackGap(state);
     scheduleNextQuickSweep(state);
   }
 }
