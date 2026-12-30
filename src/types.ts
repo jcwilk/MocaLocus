@@ -214,7 +214,8 @@ export interface Boss extends EntityBase {
   chaseFocusUntil: number;
   chaseStuckCompanionId: string | null;
   chaseStuckTimer: number;
-  chaseFocusClearTimer: number;
+  chaseFocusAttackOpen: boolean;
+  chaseFocusExpireAfterAttack: boolean;
 }
 
 export interface Particle {

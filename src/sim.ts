@@ -28,6 +28,10 @@ import { stepBossChaseMovement } from './bossChase.ts';
 import {
   bossAttackAimPoint,
   bossChaseGoalPoint,
+  isBossCompanionFocusAttackState,
+  onBossCompanionFocusAttackEnd,
+  onBossCompanionFocusAttackStart,
+  tickBossCompanionFocus,
   updateBossCompanionBlockFocus,
 } from './bossCompanionBlock.ts';
 import { BOSS_DANGER, bossSlamGapSeconds } from './bossDanger.ts';
@@ -479,7 +483,8 @@ export function createInitialState(): SimState {
     chaseFocusUntil: 0,
     chaseStuckCompanionId: null,
     chaseStuckTimer: 0,
-    chaseFocusClearTimer: 0,
+    chaseFocusAttackOpen: false,
+    chaseFocusExpireAfterAttack: false,
   };
 
   const imps: Imp[] = IMP_IDS.map((id, i) => {
@@ -1319,6 +1324,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
 
   const boss = state.boss;
   if (boss.alive) {
+    const bossStateBefore = boss.state;
     boss.stompPhase += dt * 4;
     if (boss.vulnerableTimer > 0) {
       boss.vulnerableTimer = Math.max(0, boss.vulnerableTimer - dt);
@@ -1392,6 +1398,15 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       boss.alive = false;
       boss.state = 'dead';
     }
+
+    tickBossCompanionFocus(boss, state.companions, state.elapsed);
+    const enteredAttack =
+      !isBossCompanionFocusAttackState(bossStateBefore) &&
+      isBossCompanionFocusAttackState(boss.state);
+    const leftAttack =
+      isBossCompanionFocusAttackState(bossStateBefore) && boss.state === 'chase';
+    if (enteredAttack) onBossCompanionFocusAttackStart(boss);
+    if (leftAttack) onBossCompanionFocusAttackEnd(boss, state.elapsed);
   }
 
   state.particles = state.particles.filter((p) => {

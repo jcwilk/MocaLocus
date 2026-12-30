@@ -1,21 +1,33 @@
-import { partySideOfBoss } from './bossQuickSweep.ts';
+import { isBossQuickSweepState, partySideOfBoss } from './bossQuickSweep.ts';
 import type { ActorBody } from './combat.ts';
-import type { Boss, Companion, Facing4, Hero } from './types.ts';
+import type { Boss, BossState, Companion, Facing4, Hero } from './types.ts';
 
 /** Continuous companion body block before the boss swaps chase/attack focus. */
 export const BOSS_COMPANION_BLOCK_TIME = 0.5;
-/** After focusing a blocker, revert to hero targeting when this expires or they stop blocking. */
+/** Focus window; also ends after one attack on the blocker completes. */
 export const BOSS_COMPANION_BLOCK_FOCUS_DURATION = 3.5;
+/** Must overlap boss + companion body radii (touch block), plus this margin. */
+export const BOSS_COMPANION_BLOCK_TOUCH_MARGIN = 6;
+
 const CHASE_MOVE_EPS = 0.28;
 const CHASE_WANT_MOVE_DIST = 8;
-const FOCUS_CLEAR_MOVE_TIME = 0.45;
 
 function clearBossCompanionFocus(boss: Boss): void {
   boss.chaseFocusCompanionId = null;
   boss.chaseFocusUntil = 0;
   boss.chaseStuckCompanionId = null;
   boss.chaseStuckTimer = 0;
-  boss.chaseFocusClearTimer = 0;
+  boss.chaseFocusAttackOpen = false;
+  boss.chaseFocusExpireAfterAttack = false;
+}
+
+export function isBossCompanionFocusAttackState(state: BossState): boolean {
+  return state === 'windup' || state === 'detonate' || isBossQuickSweepState(state);
+}
+
+export function companionTouchingBoss(boss: Boss, comp: Companion): boolean {
+  const maxDist = boss.bodyR + comp.bodyR + BOSS_COMPANION_BLOCK_TOUCH_MARGIN;
+  return Math.hypot(comp.x - boss.x, comp.y - boss.y) <= maxDist;
 }
 
 export function bossChaseFocusCompanion(
@@ -63,7 +75,7 @@ function pickCompanionBlockerInPath(
   let bestScore = -Infinity;
   for (const a of companionActors) {
     const comp = companions.find((c) => c.id === a.id);
-    if (!comp) continue;
+    if (!comp || !companionTouchingBoss(boss, comp)) continue;
     const vx = comp.x - boss.x;
     const vy = comp.y - boss.y;
     const proj = vx * dx + vy * dy;
@@ -78,6 +90,50 @@ function pickCompanionBlockerInPath(
   return best;
 }
 
+/** Runs in every boss state: focus timer, facing, deferred expiry during attacks. */
+export function tickBossCompanionFocus(
+  boss: Boss,
+  companions: Companion[],
+  elapsed: number,
+): void {
+  if (!boss.chaseFocusCompanionId) return;
+  const focus = bossChaseFocusCompanion(companions, boss.chaseFocusCompanionId);
+  if (!focus) {
+    clearBossCompanionFocus(boss);
+    return;
+  }
+  const timedOut = elapsed >= boss.chaseFocusUntil;
+  if (timedOut) {
+    if (boss.state === 'chase') {
+      clearBossCompanionFocus(boss);
+      return;
+    }
+    if (isBossCompanionFocusAttackState(boss.state)) {
+      boss.chaseFocusExpireAfterAttack = true;
+    }
+  }
+  if (boss.chaseFocusCompanionId) {
+    boss.facing = partySideOfBoss(boss.x, boss.y, focus.x, focus.y);
+  }
+}
+
+export function onBossCompanionFocusAttackStart(boss: Boss): void {
+  if (boss.chaseFocusCompanionId) boss.chaseFocusAttackOpen = true;
+}
+
+export function onBossCompanionFocusAttackEnd(boss: Boss, elapsed: number): void {
+  if (!boss.chaseFocusCompanionId) {
+    boss.chaseFocusAttackOpen = false;
+    boss.chaseFocusExpireAfterAttack = false;
+    return;
+  }
+  const timeExpired = elapsed >= boss.chaseFocusUntil;
+  if (boss.chaseFocusAttackOpen || boss.chaseFocusExpireAfterAttack || timeExpired) {
+    clearBossCompanionFocus(boss);
+  }
+}
+
+/** Chase only: accumulate body block before a new focus can begin. */
 export function updateBossCompanionBlockFocus(
   boss: Boss,
   companions: Companion[],
@@ -88,24 +144,9 @@ export function updateBossCompanionBlockFocus(
   intentX: number,
   intentY: number,
 ): void {
+  if (boss.chaseFocusCompanionId) return;
+
   const wantMove = Math.hypot(intentX - boss.x, intentY - boss.y) > CHASE_WANT_MOVE_DIST;
-
-  if (boss.chaseFocusCompanionId) {
-    const focus = bossChaseFocusCompanion(companions, boss.chaseFocusCompanionId);
-    if (!focus || elapsed >= boss.chaseFocusUntil) {
-      clearBossCompanionFocus(boss);
-    } else if (wantMove && slideMoved >= CHASE_MOVE_EPS) {
-      boss.chaseFocusClearTimer += dt;
-      if (boss.chaseFocusClearTimer >= FOCUS_CLEAR_MOVE_TIME) clearBossCompanionFocus(boss);
-    } else {
-      boss.chaseFocusClearTimer = 0;
-    }
-    if (boss.chaseFocusCompanionId) {
-      boss.facing = partySideOfBoss(boss.x, boss.y, focus!.x, focus!.y);
-    }
-    return;
-  }
-
   if (!wantMove || slideMoved >= CHASE_MOVE_EPS) {
     boss.chaseStuckCompanionId = null;
     boss.chaseStuckTimer = 0;
@@ -131,6 +172,8 @@ export function updateBossCompanionBlockFocus(
     boss.chaseFocusUntil = elapsed + BOSS_COMPANION_BLOCK_FOCUS_DURATION;
     boss.chaseStuckCompanionId = null;
     boss.chaseStuckTimer = 0;
+    boss.chaseFocusAttackOpen = false;
+    boss.chaseFocusExpireAfterAttack = false;
     boss.facing = partySideOfBoss(boss.x, boss.y, blocker.x, blocker.y);
   }
 }
