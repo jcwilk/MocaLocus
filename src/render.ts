@@ -799,12 +799,6 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
       const heroP = worldToScreen(b.sweepHeroX, b.sweepHeroY, m);
       const bossBase = worldToScreen(b.x, b.y + 20, m);
       ctx.save();
-      ctx.strokeStyle = `rgba(255, 200, 80, ${0.45 + b.ringProgress * 0.4})`;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(bossBase.x, bossBase.y);
-      ctx.lineTo(heroP.x, heroP.y);
-      ctx.stroke();
       const angle = Math.atan2(heroP.y - bossBase.y, heroP.x - bossBase.x);
       const cone = s(m, 56);
       ctx.fillStyle = `rgba(255, 140, 40, ${0.12 + b.ringProgress * 0.1})`;
