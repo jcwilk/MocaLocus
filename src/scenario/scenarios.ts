@@ -1,7 +1,9 @@
 import { ARENA } from '../types.ts';
 import type { SimState } from '../types.ts';
 import { requestCompanionStance } from '../companions.ts';
-import { DEED_STRIKES } from '../combat.ts';
+import { DEED_STRIKES, WALK_SPEED } from '../combat.ts';
+import { heroChopConnectsToImp } from '../heroCloseMelee.ts';
+import { chopPeakStrikeFrame } from '../poseGeometry.ts';
 import { isBossClubComboState } from '../bossClubCombo.ts';
 import { botApproachBossChop, botKiteBossWindup, botStandStill } from './bots.ts';
 import type { ScenarioDefinition } from './types.ts';
@@ -298,6 +300,114 @@ export const SCENARIOS: ScenarioDefinition[] = [
       if (!phases.includes('detonate') && !phases.includes('windup')) {
         return `missing slam phases (${phases.join(',')})`;
       }
+    },
+  },
+  {
+    name: 'chop-walk-half-speed',
+    duration: 3,
+    setup(s) {
+      playingArena(s);
+      parkBoss(s, 900, 200);
+      for (const imp of s.imps) imp.alive = false;
+      for (const c of s.companions) c.alive = false;
+      s.hero.recharge = s.hero.rechargeMax;
+      s.hero.x = 400;
+      s.hero.y = 320;
+    },
+    timeline: [
+      { at: 0, attack: true },
+      { at: 0, move: { x: 1, y: 0 } },
+    ],
+    expect({ state, metrics }) {
+      if (state.hero.moveInputLock) return 'hero frozen during chop';
+      const x0 = 400;
+      const moved = state.hero.x - x0;
+      const expectMin = WALK_SPEED * 0.5 * 2.5;
+      if (moved < expectMin * 0.7) {
+        return `expected ~half-speed walk (moved ${moved.toFixed(2)})`;
+      }
+      if (metrics.simSeconds < 2.5) return 'scenario ended early';
+    },
+  },
+  {
+    name: 'chop-facing-behind-miss-front-hit',
+    duration: 4,
+    setup(s) {
+      playingArena(s);
+      s.boss.alive = false;
+      for (const c of s.companions) c.alive = false;
+      s.hero.x = 400;
+      s.hero.y = 300;
+      s.hero.facing = 'right';
+      s.hero.recharge = s.hero.rechargeMax;
+      const rear = s.imps[0]!;
+      const front = s.imps[1]!;
+      for (const imp of s.imps) imp.alive = imp === rear || imp === front;
+      rear.x = s.hero.x - 20;
+      rear.y = s.hero.y;
+      front.x = s.hero.x + 36;
+      front.y = s.hero.y;
+    },
+    timeline: [{ at: 0, attack: true }],
+    expect({ state, events }) {
+      const strike = chopPeakStrikeFrame('right');
+      const rear = state.imps[0]!;
+      const front = state.imps[1]!;
+      if (
+        heroChopConnectsToImp(
+          state.hero.x,
+          state.hero.y,
+          'right',
+          strike,
+          state.hero,
+          rear,
+        )
+      ) {
+        return 'hit imp behind facing';
+      }
+      let hitFront = false;
+      for (let f = 5; f <= 9; f++) {
+        if (
+          heroChopConnectsToImp(
+            state.hero.x,
+            state.hero.y,
+            'right',
+            f,
+            state.hero,
+            front,
+          )
+        ) {
+          hitFront = true;
+        }
+      }
+      const bladeHit = events.some(
+        (e) => e.kind === 'hit_landed' && e.target === front.id,
+      );
+      if (!hitFront && !bladeHit) return 'missed imp in front';
+    },
+  },
+  {
+    name: 'chop-facing-locked-while-steering',
+    duration: 0.2,
+    setup(s) {
+      playingArena(s);
+      parkBoss(s, 900, 200);
+      for (const imp of s.imps) imp.alive = false;
+      for (const c of s.companions) c.alive = false;
+      s.hero.facing = 'down';
+      s.hero.recharge = s.hero.rechargeMax;
+    },
+    timeline: [
+      { at: 0, attack: true, move: { x: 1, y: 0 } },
+      { at: 0.08, move: { x: -1, y: 0 } },
+      { at: 0.12, move: { x: 0, y: 1 } },
+    ],
+    expect({ state }) {
+      if (state.phase !== 'playing') return `expected playing, got ${state.phase}`;
+      if (state.hero.facing !== 'right') {
+        return `facing should stay right during chop, got ${state.hero.facing}`;
+      }
+      if (!state.hero.swingActive) return 'chop should still be active';
     },
   },
 ];

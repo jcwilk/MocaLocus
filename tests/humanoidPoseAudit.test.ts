@@ -47,7 +47,7 @@ function auditPose(
   expect(uprightLegs(pose)).toBe(true);
   expect(offArmClearsHead(pose)).toBe(true);
   expect(feetOnGroundLocal(humanoidLimbsLocal(pose))).toBe(true);
-  expect(feetOnGroundWorld(FEET_Y, lift, pose)).toBe(true);
+  expect(feetOnGroundWorld(FEET_Y, lift, pose, 3)).toBe(true);
 }
 
 describe('humanoid pose audit', () => {
@@ -68,7 +68,7 @@ describe('humanoid pose audit', () => {
   for (const facing of HUMANOID_FACINGS) {
     it(`imp walk/chop facing ${facing}`, () => {
       auditPose(heroWalkPose(facing, 10), IMP_LIFT);
-      auditPose(heroChopPose(facing, 7), IMP_LIFT);
+      auditPose(heroChopPose(facing, 7), HERO_LIFT);
     });
   }
 

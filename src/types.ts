@@ -101,6 +101,7 @@ export interface Hero extends EntityBase {
   rechargeReadyFlash: number;
   swingFrame: number;
   swingActive: boolean;
+  swingChopFull: boolean;
   swingHitIds: Set<string>;
   moveInputLock: boolean;
   vx: number;
@@ -136,6 +137,7 @@ export interface Companion extends EntityBase {
   targetId: string | null;
   swingFrame: number;
   swingActive: boolean;
+  swingChopFull: boolean;
   /** Stable park spot while in Hold stance. */
   holdAnchorX: number;
   holdAnchorY: number;
@@ -369,7 +371,7 @@ export interface SimState {
   scenarioTick: number;
 }
 
-export const VERSION = 'v0.2.30';
+export const VERSION = 'v0.2.32';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {

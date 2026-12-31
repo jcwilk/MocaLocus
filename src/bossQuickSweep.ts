@@ -384,6 +384,7 @@ export function bossQuickSweepClawPose(
     torsoOx: 0,
     torsoLeanX,
     torsoOy: windup ? 2 + t * 3 : strike ? -1 : 1,
+    bodyRotDeg: 0,
     headTiltDeg: head + (strike ? t * 12 : 0),
     armDeg: armPull,
     offArmDeg: 22,

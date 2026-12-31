@@ -30,7 +30,13 @@ export function dumpCombatFrame(state: SimState): CombatFrameDump {
   const h = state.hero;
   const blade = h.swingActive
     ? (() => {
-        const chain = heroChopWeaponChain(h.x, h.y, h.facing, h.swingFrame);
+        const chain = heroChopWeaponChain(
+          h.x,
+          h.y,
+          h.facing,
+          h.swingFrame,
+          h.swingChopFull,
+        );
         return {
           hand: { x: chain.hand.x, y: chain.hand.y },
           tip: { x: chain.tip.x, y: chain.tip.y },

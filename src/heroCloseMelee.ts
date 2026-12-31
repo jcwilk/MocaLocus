@@ -1,11 +1,7 @@
 import type { Facing4, Hero, Imp } from './types.ts';
-import type { SimState } from './types.ts';
-import { circlesOverlap, facingFromAxes } from './combat.ts';
+import { circlesOverlap } from './combat.ts';
 import { heroChopHitFrame } from './animation.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
-/** Max distance to consider an imp for melee-facing decisions (overlap-only auto-turn). */
-export const HERO_CLOSE_AUTO_FACE_RANGE = 27;
-const HERO_FRONT_CHOP_THREAT_DIST = 42;
 
 const TOUCH_SLACK = 4;
 
@@ -47,40 +43,11 @@ function impOverlapsHero(hero: Hero, imp: Imp): boolean {
   return circlesOverlap(hero.x, hero.y, hero.bodyR, imp.x, imp.y, imp.bodyR);
 }
 
-function heroEngagingBossMelee(state: SimState, hero: Hero): boolean {
-  const boss = state.boss;
-  if (!boss.alive || boss.state === 'dead') return false;
-  const d = Math.hypot(boss.x - hero.x, boss.y - hero.y);
-  if (d > 52) return false;
-  return impInFrontOfFacing(hero.facing, hero.x, hero.y, boss.x, boss.y);
-}
-
-function impThreatInFrontOfHero(hero: Hero, imp: Imp): boolean {
-  const d = heroImpTouchDistance(hero, imp);
-  if (d > HERO_FRONT_CHOP_THREAT_DIST) return false;
-  return impInFrontOfFacing(hero.facing, hero.x, hero.y, imp.x, imp.y);
-}
-
-function heroHasFrontChopThreat(state: SimState, hero: Hero): boolean {
-  if (heroEngagingBossMelee(state, hero)) return true;
-  for (const imp of state.imps) {
-    if (!imp.alive) continue;
-    if (impThreatInFrontOfHero(hero, imp)) return true;
-  }
+/** Overlap + roughly level with hero center counts as "in front" for chops. */
+export function impChopInFront(facing: Facing4, hero: Hero, imp: Imp): boolean {
+  if (impInFrontOfFacing(facing, hero.x, hero.y, imp.x, imp.y)) return true;
+  if (impOverlapsHero(hero, imp) && Math.abs(imp.y - hero.y) <= 3) return true;
   return false;
-}
-
-/** Pick swing facing at chop start: only auto-turn for overlapping imps when nothing is in front. */
-export function pickHeroCloseSwingFacing(state: SimState, hero: Hero): Facing4 {
-  if (heroHasFrontChopThreat(state, hero)) return hero.facing;
-
-  for (const imp of state.imps) {
-    if (!imp.alive) continue;
-    if (impOverlapsHero(hero, imp)) {
-      return facingFromAxes(imp.x - hero.x, imp.y - hero.y, hero.facing);
-    }
-  }
-  return hero.facing;
 }
 
 export function heroChopConnectsToImp(
@@ -90,14 +57,21 @@ export function heroChopConnectsToImp(
   swingFrame: number,
   hero: Hero,
   imp: Imp,
+  fullFollowThrough = true,
 ): boolean {
-  const drawn = bladeHitsDrawnBody(hx, hy, swingFacing, swingFrame, imp.x, imp.y, 'imp');
-  if (drawn) {
-    if (impOverlapsHero(hero, imp)) return true;
-    return impInFrontOfFacing(swingFacing, hx, hy, imp.x, imp.y);
-  }
+  const drawn = bladeHitsDrawnBody(
+    hx,
+    hy,
+    swingFacing,
+    swingFrame,
+    imp.x,
+    imp.y,
+    'imp',
+    undefined,
+    fullFollowThrough,
+  );
+  if (drawn) return impChopInFront(swingFacing, hero, imp);
   if (!heroChopHitFrame(swingFrame)) return false;
   if (!heroImpTouching(hero, imp)) return false;
-  if (impOverlapsHero(hero, imp)) return true;
-  return impInFrontOfFacing(swingFacing, hx, hy, imp.x, imp.y);
+  return impChopInFront(swingFacing, hero, imp);
 }

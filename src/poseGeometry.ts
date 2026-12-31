@@ -25,16 +25,34 @@ export const HUMANOID_DRAW = {
   bladeThick: 6,
 } as const;
 
+export function rotateAround(
+  px: number,
+  py: number,
+  cx: number,
+  cy: number,
+  deg: number,
+): { x: number; y: number } {
+  if (Math.abs(deg) < 1e-5) return { x: px, y: py };
+  const rad = (deg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = px - cx;
+  const dy = py - cy;
+  return { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos };
+}
+
 export function humanoidTorsoOrigin(
   feetX: number,
   feetY: number,
   feetAnchorLift: number,
   pose: MinimalLimbPose,
 ): { x: number; y: number } {
-  return {
+  const pivotY = feetY - feetAnchorLift;
+  const raw = {
     x: feetX + pose.torsoOx + pose.torsoLeanX,
-    y: feetY - feetAnchorLift + pose.torsoOy,
+    y: pivotY + pose.torsoOy,
   };
+  return rotateAround(raw.x, raw.y, feetX, pivotY, pose.bodyRotDeg);
 }
 
 export interface WeaponChainWorld {
@@ -54,17 +72,25 @@ export function heroWeaponChainWorld(
   pose: MinimalLimbPose,
   facing: Facing4 = 'right',
 ): WeaponChainWorld {
-  const torso = humanoidTorsoOrigin(feetX, feetY, HUMANOID_DRAW.feetToTorso, pose);
-  const bw = HUMANOID_DRAW.bodyW;
+  const lift = HUMANOID_DRAW.feetToTorso;
+  const pivot = { x: feetX, y: feetY - lift };
+  const torso = humanoidTorsoOrigin(feetX, feetY, lift, pose);
+  const rawTorsoX = feetX + pose.torsoOx + pose.torsoLeanX;
+  const rawTorsoY = pivot.y + pose.torsoOy;
   const bh = HUMANOID_DRAW.bodyH;
   const shoulderY = -bh / 2 + 3;
-  const weaponShoulderX = bw / 2 - 1;
-  const shoulder = {
-    x: torso.x + localSideX(weaponShoulderX, facing),
-    y: torso.y + shoulderY,
+  const weaponShoulderX = HUMANOID_DRAW.bodyW / 2 - 1;
+  let shoulder = {
+    x: rawTorsoX + localSideX(weaponShoulderX, facing),
+    y: rawTorsoY + shoulderY,
   };
-  const hand = limbEndFromDeg(shoulder.x, shoulder.y, pose.armDeg, HUMANOID_DRAW.armLen);
-  const tip = limbEndFromDeg(hand.x, hand.y, pose.weaponDeg, HUMANOID_DRAW.bladeLen);
+  let hand = limbEndFromDeg(shoulder.x, shoulder.y, pose.armDeg, HUMANOID_DRAW.armLen);
+  let tip = limbEndFromDeg(hand.x, hand.y, pose.weaponDeg, HUMANOID_DRAW.bladeLen);
+  if (Math.abs(pose.bodyRotDeg) > 1e-5) {
+    shoulder = rotateAround(shoulder.x, shoulder.y, pivot.x, pivot.y, pose.bodyRotDeg);
+    hand = rotateAround(hand.x, hand.y, pivot.x, pivot.y, pose.bodyRotDeg);
+    tip = rotateAround(tip.x, tip.y, pivot.x, pivot.y, pose.bodyRotDeg);
+  }
   return { torso, shoulder, hand, tip };
 }
 
@@ -73,8 +99,14 @@ export function heroChopWeaponChain(
   feetY: number,
   facing: Facing4,
   swingFrame: number,
+  fullFollowThrough = true,
 ): WeaponChainWorld {
-  return heroWeaponChainWorld(feetX, feetY, heroChopPose(facing, swingFrame), facing);
+  return heroWeaponChainWorld(
+    feetX,
+    feetY,
+    heroChopPose(facing, swingFrame, { fullFollowThrough }),
+    facing,
+  );
 }
 
 export function segmentAabb(
@@ -163,9 +195,10 @@ export function bladeHitsDrawnBody(
   targetFeetY: number,
   targetKind: 'imp' | 'boss',
   targetPose?: MinimalLimbPose,
+  fullFollowThrough = true,
 ): boolean {
   if (!isChopSwingFrameActive(swingFrame)) return false;
-  const chain = heroChopWeaponChain(feetX, feetY, facing, swingFrame);
+  const chain = heroChopWeaponChain(feetX, feetY, facing, swingFrame, fullFollowThrough);
   const blade = segmentAabb(
     chain.hand.x,
     chain.hand.y,
@@ -192,6 +225,7 @@ function defaultTargetPose(): MinimalLimbPose {
     torsoOx: 0,
     torsoOy: 0,
     torsoLeanX: 0,
+    bodyRotDeg: 0,
     headTiltDeg: 0,
     armDeg: 75,
     offArmDeg: -40,
