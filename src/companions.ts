@@ -7,6 +7,7 @@ import {
 } from './types.ts';
 import { bodyHurtboxRect, damageWithArmorBreak } from './combat.ts';
 import { applyEntityDamage } from './entityDamage.ts';
+import { pushScenarioEvent } from './scenarioEvents.ts';
 import { applyBossHitFeel, applyImpHitFeel } from './hitFeel.ts';
 import { beginDeathAnim } from './victimHitVisual.ts';
 import { bossDrawnBodyRects, rectsOverlap as geomRectsOverlap } from './poseGeometry.ts';
@@ -257,12 +258,20 @@ export function applyCompanionStrikeDamage(
   if (state.boss.id === targetId && state.boss.alive) {
     dmg = damageWithArmorBreak(dmg, state.boss.armorBreakTimer);
     applyEntityDamage(state.boss, dmg, false);
+    pushScenarioEvent(state, {
+      kind: 'hit_landed',
+      attacker: comp.id,
+      target: state.boss.id,
+      damage: dmg,
+      fullGauge: true,
+    });
     applyBossHitFeel(state.boss, 'flinch', { movementLock: false });
     if (state.boss.hp <= 0) {
       state.boss.hp = 0;
       beginDeathAnim(state.boss);
       state.boss.alive = false;
       state.boss.state = 'dead';
+      pushScenarioEvent(state, { kind: 'death', target: state.boss.id });
     }
     return dmg;
   }
@@ -270,6 +279,13 @@ export function applyCompanionStrikeDamage(
   if (imp) {
     dmg = damageWithArmorBreak(dmg, imp.armorBreakTimer);
     applyEntityDamage(imp, dmg, false);
+    pushScenarioEvent(state, {
+      kind: 'hit_landed',
+      attacker: comp.id,
+      target: imp.id,
+      damage: dmg,
+      fullGauge: true,
+    });
     applyImpHitFeel(imp, 'flinch', {
       movementLock: false,
       fromFacing: comp.facing,
@@ -278,6 +294,7 @@ export function applyCompanionStrikeDamage(
       imp.hp = 0;
       beginDeathAnim(imp);
       imp.alive = false;
+      pushScenarioEvent(state, { kind: 'death', target: imp.id });
     }
     return dmg;
   }
