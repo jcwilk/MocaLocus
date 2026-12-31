@@ -1,3 +1,5 @@
+import type { ScenarioEvent } from './scenarioEvents.ts';
+
 export type GamePhase = 'splash' | 'intro' | 'playing' | 'victory' | 'defeat';
 
 export type QueuedActionKind = 'interrupt' | 'shield' | 'dodge' | 'heal';
@@ -360,6 +362,11 @@ export interface SimState {
   version: string;
   tacticalCompanionSelection: TacticalCompanionSelection;
   debugHitboxes: boolean;
+  /** When true, `pushScenarioEvent` appends to {@link scenarioEvents}. */
+  scenarioRecording: boolean;
+  scenarioEvents: ScenarioEvent[];
+  /** Monotonic frame index during a scenario run (60 Hz). */
+  scenarioTick: number;
 }
 
 export const VERSION = 'v0.2.30';

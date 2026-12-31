@@ -4,4 +4,5 @@ artifacts/
 .DS_Store
 *.local
 screenshots/*.png
+scenario-out/
 !screenshots/.gitkeep

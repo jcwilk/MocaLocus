@@ -1,4 +1,5 @@
 import type { Facing4, Hero, SimState } from './types.ts';
+import { pushScenarioEvent } from './scenarioEvents.ts';
 import { applyEntityDamage } from './entityDamage.ts';
 import {
   HERO_FLINCH_HOLD_SEC,
@@ -15,12 +16,21 @@ export function applyHeroBossHitHurt(
 ): void {
   state.stats.damageTaken += dmg;
   applyEntityDamage(hero, dmg, false);
+  pushScenarioEvent(state, {
+    kind: 'damage_taken',
+    target: hero.id,
+    damage: dmg,
+    source: 'boss_or_env',
+  });
   hero.hitReaction = 'flinch';
   hero.hitReactionTimer = HERO_FLINCH_HOLD_SEC;
   beginHeroHurt(hero, fromFacing, strong);
   if (hero.hp <= 0) {
     hero.alive = false;
-    state.phase = 'defeat';
+    if (state.phase === 'playing') {
+      state.phase = 'defeat';
+      pushScenarioEvent(state, { kind: 'outcome', phase: 'defeat' });
+    }
   }
 }
 

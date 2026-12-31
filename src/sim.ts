@@ -139,6 +139,7 @@ import {
   heroChopConnectsToImp,
   pickHeroCloseSwingFacing,
 } from './heroCloseMelee.ts';
+import { pushScenarioEvent } from './scenarioEvents.ts';
 
 const IMP_IDS = ['imp0', 'imp1', 'imp2'] as const;
 
@@ -691,6 +692,9 @@ export function createInitialState(): SimState {
     version: VERSION,
     tacticalCompanionSelection: 'all',
     debugHitboxes: false,
+    scenarioRecording: false,
+    scenarioEvents: [],
+    scenarioTick: 0,
   };
 }
 
@@ -859,6 +863,14 @@ function applyMeleeToTarget(
       swingAllowsCrit(recharge, rechargeMax) && seededUnit(state.statsSeed++) < COMBAT.critChance;
     if (isCrit) dmg *= COMBAT.critMult;
     applyEntityDamage(target, dmg, isCrit);
+    pushScenarioEvent(state, {
+      kind: 'hit_landed',
+      attacker: 'hero',
+      target: hitId,
+      damage: dmg,
+      fullGauge: full,
+      crit: isCrit,
+    });
   }
   if (full && willApplyDamage) {
     if (target === state.boss || 'hopPhase' in target) {
@@ -901,6 +913,7 @@ function applyMeleeToTarget(
     beginDeathAnim(target);
     target.alive = false;
     if (target === state.boss) state.boss.state = 'dead';
+    pushScenarioEvent(state, { kind: 'death', target: hitId });
   }
   return true;
 }
@@ -1109,6 +1122,12 @@ function executeQueued(state: SimState): void {
         const heal = COMBAT.heroHealAmount;
         hero.hp = Math.min(hero.maxHp, hero.hp + heal);
         state.stats.healsUsed += 1;
+        pushScenarioEvent(state, {
+          kind: 'heal_applied',
+          target: hero.id,
+          amount: heal,
+          fromQueue: true,
+        });
         spawnDamageNumber(hero, `+${heal}`, false);
         spawnParticle(state, hero.x, hero.y, 'heal', 130, 12);
       }
@@ -1157,6 +1176,8 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   }
 
   if (state.phase !== 'playing') return;
+
+  if (state.scenarioRecording) state.scenarioTick += 1;
 
   if (input.togglePause) {
     if (state.paused && state.queued) {
@@ -1299,6 +1320,12 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     const heal = COMBAT.heroHealAmount;
     hero.hp = Math.min(hero.maxHp, hero.hp + heal);
     state.stats.healsUsed += 1;
+    pushScenarioEvent(state, {
+      kind: 'heal_applied',
+      target: hero.id,
+      amount: heal,
+      fromQueue: false,
+    });
     spawnDamageNumber(hero, `+${heal}`, false);
     spawnParticle(state, hero.x, hero.y, 'heal', 130, 10);
   }
@@ -1511,7 +1538,10 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   });
 
   const impsDead = state.imps.every((i) => !i.alive);
-  if (impsDead && !boss.alive) state.phase = 'victory';
+  if (impsDead && !boss.alive && state.phase === 'playing') {
+    state.phase = 'victory';
+    pushScenarioEvent(state, { kind: 'outcome', phase: 'victory' });
+  }
 }
 
 export function simWindupProgress(state: SimState): number {
