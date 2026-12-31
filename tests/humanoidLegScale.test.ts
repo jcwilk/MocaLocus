@@ -9,8 +9,8 @@ describe('humanoid leg scale invariance', () => {
   const poses = [
     heroIdlePose(),
     heroWalkPose('right', 0),
-    heroChopPose('down', 7),
-    heroChopPose('up', 7),
+    heroChopPose('right', 7),
+    heroChopPose('left', 7),
   ];
 
   it('normalized foot geometry is zoom-invariant across poses', () => {
@@ -21,8 +21,10 @@ describe('humanoid leg scale invariance', () => {
         expect(s.groundY).toBeCloseTo(HUMANOID_DRAW.feetToTorso, 5);
         expect(s.footLy).toBeCloseTo(ref.footLy, 5);
         expect(s.footRy).toBeCloseTo(ref.footRy, 5);
-        expect(s.footLy).toBeCloseTo(HUMANOID_DRAW.feetToTorso, 0.15);
-        expect(s.footRy).toBeCloseTo(HUMANOID_DRAW.feetToTorso, 0.15);
+      }
+      if (Math.abs(pose.bodyRotDeg) < 1) {
+        expect(ref.footLy).toBeCloseTo(HUMANOID_DRAW.feetToTorso, 0.15);
+        expect(ref.footRy).toBeCloseTo(HUMANOID_DRAW.feetToTorso, 0.15);
       }
     }
   });

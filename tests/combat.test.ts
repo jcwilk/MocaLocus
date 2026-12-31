@@ -146,19 +146,19 @@ describe('wall sliding', () => {
 });
 
 describe('attack movement lock & recharge', () => {
-  it('plants the hero for the full 15-frame SoM chop (no step during swing)', () => {
+  it('runs the full 15-frame chop with half-speed movement allowed', () => {
     const s = createInitialState();
     s.phase = 'playing';
     s.boss.x = 800;
     for (const imp of s.imps) imp.alive = false;
     stepSimulation(s, 1 / 60, { ...emptyInput(), attack: true });
     expect(s.hero.swingActive).toBe(true);
-    expect(s.hero.moveInputLock).toBe(true);
+    expect(s.hero.moveInputLock).toBe(false);
     const x0 = s.hero.x;
     while (s.hero.swingActive) {
       stepSimulation(s, 1 / 60, { ...emptyInput(), moveAxis: { x: 1, y: 0 } });
     }
-    expect(s.hero.x).toBe(x0);
+    expect(s.hero.x).toBeGreaterThan(x0);
     expect(s.hero.recharge).toBe(0);
     stepSimulation(s, 1 / 60, emptyInput());
     expect(s.hero.recharge).toBe(1);
@@ -205,7 +205,8 @@ describe('hit feel & armor break helpers', () => {
     expect(isChopActiveFrame(0)).toBe(true);
     expect(isChopActiveFrame(DEED_STRIKES.activeEnd - 1)).toBe(true);
     expect(isChopActiveFrame(DEED_STRIKES.total)).toBe(false);
-    expect(chopMoveSpeedMultiplier(DEED_STRIKES.windupEnd)).toBe(0);
+    expect(chopMoveSpeedMultiplier(true)).toBe(0.5);
+    expect(chopMoveSpeedMultiplier(false)).toBe(1);
   });
 });
 

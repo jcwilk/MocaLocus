@@ -548,12 +548,12 @@ export function isChopActiveFrame(swingFrame: number): boolean {
   return heroChopHitFrame(swingFrame);
 }
 
-export function chopMoveSpeedMultiplier(_swingFrame: number): number {
-  return 0;
+export function chopMoveSpeedMultiplier(swingActive: boolean): number {
+  return swingActive ? 0.5 : 1;
 }
 
-export function heroSwingMoveInputLocked(_swingFrame: number, swingActive: boolean): boolean {
-  return swingActive;
+export function heroSwingMoveInputLocked(_swingFrame: number, _swingActive: boolean): boolean {
+  return false;
 }
 
 export function bossInterruptWindowOpen(ringProgress: number): boolean {

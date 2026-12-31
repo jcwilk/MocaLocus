@@ -108,6 +108,7 @@ import {
   axisVelocity,
   facingFromAxes,
   heroSwingMoveInputLocked,
+  chopMoveSpeedMultiplier,
   isDamageNumberSettling,
   isFullRechargeSwing,
   rechargeDurationFrames,
@@ -137,7 +138,6 @@ import {
 import { heroChopHitFrame } from './animation.ts';
 import {
   heroChopConnectsToImp,
-  pickHeroCloseSwingFacing,
 } from './heroCloseMelee.ts';
 import { pushScenarioEvent } from './scenarioEvents.ts';
 
@@ -191,6 +191,7 @@ function companionDefaults(
     | 'targetId'
     | 'swingFrame'
     | 'swingActive'
+    | 'swingChopFull'
     | 'holdAnchorX'
     | 'holdAnchorY'
     | 'meleePhase'
@@ -230,6 +231,7 @@ function companionDefaults(
     targetId: null,
     swingFrame: 0,
     swingActive: false,
+    swingChopFull: true,
     holdAnchorX: partial.x,
     holdAnchorY: partial.y,
     meleePhase: 'seek',
@@ -433,6 +435,7 @@ export function createInitialState(): SimState {
     rechargeReadyFlash: 0,
     swingFrame: 0,
     swingActive: false,
+    swingChopFull: true,
     swingHitIds: new Set(),
     moveInputLock: false,
     vx: 0,
@@ -747,12 +750,10 @@ function koCompanion(comp: Companion): void {
   comp.queuedStance = null;
 }
 
-function tryStartHeroSwing(state: SimState, hero: Hero): void {
+function tryStartHeroSwing(hero: Hero): void {
   if (hero.swingActive || hero.state === 'dodge' || hero.state === 'interrupt') return;
   hero.walkSpotTarget = null;
-  hero.vx = 0;
-  hero.vy = 0;
-  hero.facing = pickHeroCloseSwingFacing(state, hero);
+  hero.swingChopFull = isFullRechargeSwing(hero.recharge, hero.rechargeMax);
   hero.swingFrame = 0;
   hero.swingActive = true;
   hero.swingHitIds = new Set();
@@ -824,11 +825,30 @@ function applyMeleeToTarget(
   const hx = state.hero.x;
   const hy = state.hero.y;
   const frame = state.hero.swingFrame;
+  const chopFull = state.hero.swingChopFull;
   const connects =
     target === state.boss
-      ? bladeHitsDrawnBody(hx, hy, attackerFacing, frame, target.x, target.y, 'boss')
+      ? bladeHitsDrawnBody(
+          hx,
+          hy,
+          attackerFacing,
+          frame,
+          target.x,
+          target.y,
+          'boss',
+          undefined,
+          chopFull,
+        )
       : 'hopPhase' in target
-        ? heroChopConnectsToImp(hx, hy, attackerFacing, frame, state.hero, target)
+        ? heroChopConnectsToImp(
+            hx,
+            hy,
+            attackerFacing,
+            frame,
+            state.hero,
+            target,
+            chopFull,
+          )
         : false;
   if (!connects) return false;
 
@@ -1254,28 +1274,31 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
 
   if (input.attack && !hero.swingActive) {
     hero.walkSpotTarget = null;
-    tryStartHeroSwing(state, hero);
+    if (keyboardMoving) {
+      hero.facing = facingFromAxes(input.moveAxis.x, input.moveAxis.y, hero.facing);
+    }
+    tryStartHeroSwing(hero);
   }
 
-  let swingBlocksMove = hero.swingActive;
   if (hero.swingActive) {
     hero.moveInputLock = heroSwingMoveInputLocked(hero.swingFrame, true);
     heroMeleeHitFrame(state, hero);
     hero.swingFrame += 1;
     if (hero.swingFrame >= DEED_STRIKES.total) {
       finishHeroSwing(hero);
-      swingBlocksMove = true;
     }
   } else {
     tickHeroRecharge(hero);
   }
 
-  const canMove = !hero.moveInputLock && !swingBlocksMove;
+  const canMove = !hero.moveInputLock;
 
   if (canMove) {
       let stepVx = 0;
       let stepVy = 0;
-      const speedScale = heroWalkSpeedMultiplier(hero);
+      const speedScale = hero.swingActive
+        ? chopMoveSpeedMultiplier(true)
+        : heroWalkSpeedMultiplier(hero);
       if (keyboardMoving) {
         const vel = axisVelocity(input.moveAxis);
         stepVx = vel.vx * speedScale;
@@ -1295,9 +1318,13 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       hero.vx = stepVx;
       hero.vy = stepVy;
       if (stepVx !== 0 || stepVy !== 0) {
-        hero.facing = facingFromAxes(stepVx, stepVy, hero.facing);
-        hero.state = 'move';
-        hero.walkCycleFrame = hero.lastMoveDist > 0.08 ? hero.walkCycleFrame + 1 : 0;
+        if (!hero.swingActive) {
+          hero.facing = facingFromAxes(stepVx, stepVy, hero.facing);
+        }
+        hero.state = hero.swingActive ? 'attack' : 'move';
+        if (hero.lastMoveDist > 0.08 || stepVx !== 0 || stepVy !== 0) {
+          hero.walkCycleFrame += 1;
+        }
         const moved = applyHeroContactMove(state, hero, stepVx, stepVy, moveBounds);
         if (moved.moved < 0.01 && (stepVx !== 0 || stepVy !== 0)) {
           hero.walkSpotTarget = null;
@@ -1407,6 +1434,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     if (step.startSwing) {
       comp.swingActive = true;
       comp.swingFrame = 0;
+      comp.swingChopFull = true;
     }
     comp.actionBusy = isCompanionActionBusy(comp);
     if (comp.hp <= 0) koCompanion(comp);

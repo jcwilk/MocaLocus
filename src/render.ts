@@ -26,6 +26,7 @@ import {
   heroChopPose,
   heroIdlePose,
   heroWalkPose,
+  mergeChopWithWalkLegs,
   type MinimalLimbPose,
 } from './animation.ts';
 import { artifactPoseActive, artifactPoseHides } from './artifactPose.ts';
@@ -441,12 +442,14 @@ function drawHero(
   if (artifactPoseHides('hero')) return;
   const h = state.hero;
   const p = worldToScreen(h.x, h.y - 14, m);
-  let pose =
-    h.swingActive
-      ? heroChopPose(h.facing, h.swingFrame)
-      : h.state === 'move'
-        ? heroWalkPose(h.facing, h.walkCycleFrame)
-        : heroIdlePose();
+  let pose = h.swingActive
+    ? heroChopPose(h.facing, h.swingFrame, { fullFollowThrough: h.swingChopFull })
+    : h.state === 'move'
+      ? heroWalkPose(h.facing, h.walkCycleFrame)
+      : heroIdlePose();
+  if (h.swingActive && (h.vx !== 0 || h.vy !== 0)) {
+    pose = mergeChopWithWalkLegs(pose, heroWalkPose(h.facing, h.walkCycleFrame));
+  }
   const hurtMods =
     h.heroHurtFrame > 0 || h.hurtTintFrames > 0
       ? heroHurtDrawMods(h)
@@ -454,12 +457,27 @@ function drawHero(
   pose = applyVictimDrawToPose(pose, hurtMods);
   ctx.save();
   ctx.translate(p.x, p.y);
+  if (h.swingActive && h.swingFrame >= 5 && h.swingFrame < 11) {
+    const fade = 1 - (h.swingFrame - 5) / 6;
+    const windPose = heroChopPose(h.facing, 4, { fullFollowThrough: h.swingChopFull });
+    const windChain = humanoidWeaponChainLocal(windPose, h.facing);
+    const curChain = humanoidWeaponChainLocal(pose, h.facing);
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 230, 140, ${0.5 * fade})`;
+    ctx.lineWidth = Math.max(1.5, s(m, 1.8));
+    ctx.beginPath();
+    ctx.moveTo(s(m, windChain.hand.x), s(m, windChain.hand.y));
+    ctx.lineTo(s(m, windChain.tip.x), s(m, windChain.tip.y));
+    ctx.lineTo(s(m, curChain.tip.x), s(m, curChain.tip.y));
+    ctx.stroke();
+    ctx.restore();
+  }
   drawHumanoidPose(ctx, m, h.facing, '#3d6bb5', '#2d5088', pose, {
     weapon: true,
     hurtTintFrames: h.iFrames > 0 ? h.hurtTintFrames || 1 : h.hurtTintFrames,
     scaleX: hurtMods.scaleX,
     scaleY: hurtMods.scaleY,
-    bodyRotDeg: hurtMods.bodyRotDeg,
+    bodyRotDeg: (pose.bodyRotDeg ?? 0) + (hurtMods.bodyRotDeg ?? 0),
     feetAnchorLift: 14,
     weaponBright: h.weaponReadyFlash > 0,
     alpha: hurtMods.alpha,
@@ -854,7 +872,7 @@ function drawCompanion(
     c.meleePhase !== 'recover' &&
     c.sweepDodgePhase !== 'moving';
   const pose0 = c.swingActive
-    ? heroChopPose(c.facing, c.swingFrame)
+    ? heroChopPose(c.facing, c.swingFrame, { fullFollowThrough: c.swingChopFull })
     : calm
       ? calmStandingPose(c.calmBreathPhase)
       : c.animPhase < 0.01
@@ -1208,7 +1226,9 @@ function drawHitboxDebug(ctx: CanvasRenderingContext2D, m: RenderMetrics, state:
     );
   }
   if (h.swingActive && isChopActiveFrame(h.swingFrame)) {
-    const pose = heroChopPose(h.facing, h.swingFrame);
+    const pose = heroChopPose(h.facing, h.swingFrame, {
+      fullFollowThrough: h.swingChopFull,
+    });
     drawHurtboxRect(
       ctx,
       m,

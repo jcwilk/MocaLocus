@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createInitialState, emptyInput, setPartyCompanionStance, stepSimulation } from '../src/sim.ts';
-import {
-  heroChopConnectsToImp,
-  pickHeroCloseSwingFacing,
-} from '../src/heroCloseMelee.ts';
+import { heroChopConnectsToImp } from '../src/heroCloseMelee.ts';
 import { chopPeakStrikeFrame } from '../src/poseGeometry.ts';
 import { ARENA } from '../src/types.ts';
 import { LEGACY_ARENA_OBSTACLES } from './fixtures/legacyArenaObstacles.ts';
@@ -164,7 +161,8 @@ describe('v0.2.20 report218 regressions (QA browser-aligned)', () => {
     front.y = s.hero.y;
     rear.x = s.hero.x - 25;
     rear.y = s.hero.y;
-    expect(pickHeroCloseSwingFacing(s, s.hero)).toBe('right');
+    stepSimulation(s, 1 / 60, { ...emptyInput(), attack: true });
+    expect(s.hero.facing).toBe('right');
     expect(
       heroChopConnectsToImp(
         s.hero.x,
@@ -189,7 +187,8 @@ describe('v0.2.20 report218 regressions (QA browser-aligned)', () => {
     for (const i of s.imps) i.alive = i === imp;
     imp.x = s.hero.x - 4;
     imp.y = s.hero.y;
-    expect(pickHeroCloseSwingFacing(s, s.hero)).toBe('right');
+    stepSimulation(s, 1 / 60, { ...emptyInput(), attack: true });
+    expect(s.hero.facing).toBe('right');
     expect(
       heroChopConnectsToImp(
         s.hero.x,

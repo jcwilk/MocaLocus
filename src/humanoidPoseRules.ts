@@ -1,6 +1,6 @@
 import type { Facing4 } from './types.ts';
 import type { MinimalLimbPose } from './animation.ts';
-import { HUMANOID_DRAW, humanoidTorsoOrigin, limbEndFromDeg } from './poseGeometry.ts';
+import { HUMANOID_DRAW, limbEndFromDeg, rotateAround } from './poseGeometry.ts';
 
 /** Legs stay near vertical for standing humanoids. */
 export const LEG_DOWN_DEG = 180;
@@ -112,25 +112,94 @@ export function uprightLegs(pose: MinimalLimbPose): boolean {
 
 export const HUMANOID_FACINGS: Facing4[] = ['right', 'left', 'up', 'down'];
 
+function footWorldPoint(
+  feetX: number,
+  feetAnchorLift: number,
+  feetY: number,
+  pose: MinimalLimbPose,
+  footLocalX: number,
+  footLocalY: number,
+): { x: number; y: number } {
+  const pivotY = feetY - feetAnchorLift;
+  const rawX = feetX + pose.torsoOx + pose.torsoLeanX + footLocalX;
+  const rawY = pivotY + pose.torsoOy + footLocalY;
+  if (Math.abs(pose.bodyRotDeg) < 1e-5) return { x: rawX, y: rawY };
+  return rotateAround(rawX, rawY, feetX, pivotY, pose.bodyRotDeg);
+}
+
 export function footWorldY(
   feetY: number,
   feetAnchorLift: number,
   pose: MinimalLimbPose,
   footLocalY: number,
+  footLocalX = 0,
 ): number {
-  const torso = humanoidTorsoOrigin(0, feetY, feetAnchorLift, pose);
-  return torso.y + footLocalY;
+  return footWorldPoint(0, feetAnchorLift, feetY, pose, footLocalX, footLocalY).y;
 }
 
 export function feetOnGroundWorld(
   feetY: number,
   feetAnchorLift: number,
   pose: MinimalLimbPose,
-  tolerance = 2,
+  tolerance = 3,
 ): boolean {
   const limbs = humanoidLimbsLocal(pose);
+  const left = footWorldPoint(0, feetAnchorLift, feetY, pose, limbs.footL.x, limbs.footL.y);
+  const right = footWorldPoint(0, feetAnchorLift, feetY, pose, limbs.footR.x, limbs.footR.y);
   return (
-    Math.abs(footWorldY(feetY, feetAnchorLift, pose, limbs.footL.y) - feetY) <= tolerance &&
-    Math.abs(footWorldY(feetY, feetAnchorLift, pose, limbs.footR.y) - feetY) <= tolerance
+    Math.abs(left.y - feetY) <= tolerance && Math.abs(right.y - feetY) <= tolerance
   );
+}
+
+
+function chopSnapLegOk(deg: number): boolean {
+  return legAngleDeviationDeg(deg) <= LEG_MAX_DEVIATION_DEG;
+}
+
+function chopFootGroundErr(pose: MinimalLimbPose, lift: number): number {
+  const limbs = humanoidLimbsLocal(pose);
+  return Math.max(
+    Math.abs(footWorldY(0, lift, pose, limbs.footL.y, limbs.footL.x)),
+    Math.abs(footWorldY(0, lift, pose, limbs.footR.y, limbs.footR.x)),
+  );
+}
+
+// Chop poses come from a small fixed set, so the (expensive) search runs once per pose.
+const chopFeetSnapCache = new Map<string, MinimalLimbPose>();
+
+export function snapChopFeetToGround(pose: MinimalLimbPose): MinimalLimbPose {
+  const key = JSON.stringify(pose);
+  const hit = chopFeetSnapCache.get(key);
+  if (hit) return { ...hit };
+  const out = snapChopFeetToGroundUncached(pose);
+  if (chopFeetSnapCache.size > 512) chopFeetSnapCache.clear();
+  chopFeetSnapCache.set(key, out);
+  return { ...out };
+}
+
+function snapChopFeetToGroundUncached(pose: MinimalLimbPose): MinimalLimbPose {
+  const LIFT = HUMANOID_DRAW.feetToTorso;
+  if (feetOnGroundWorld(0, LIFT, pose, 0.35)) return pose;
+  let best = pose;
+  let bestErr = chopFootGroundErr(pose, LIFT);
+  const tryLegs = (step: number) => {
+    for (let dl = -25; dl <= 25; dl += step) {
+      for (let dr = -25; dr <= 25; dr += step) {
+        const legDegL = pose.legDegL + dl;
+        const legDegR = pose.legDegR + dr;
+        if (!chopSnapLegOk(legDegL) || !chopSnapLegOk(legDegR)) continue;
+        const trial = { ...pose, legDegL, legDegR };
+        const err = chopFootGroundErr(trial, LIFT);
+        if (err < bestErr) {
+          bestErr = err;
+          best = trial;
+          if (bestErr <= 0.35) return true;
+        }
+      }
+    }
+    return false;
+  };
+  if (tryLegs(3)) return best;
+  tryLegs(1);
+  return best;
 }
