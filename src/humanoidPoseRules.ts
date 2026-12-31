@@ -151,10 +151,9 @@ export function feetOnGroundWorld(
   );
 }
 
-const CHOP_SNAP_LEG_MAX_DEV = 40;
 
 function chopSnapLegOk(deg: number): boolean {
-  return legAngleDeviationDeg(deg) <= CHOP_SNAP_LEG_MAX_DEV;
+  return legAngleDeviationDeg(deg) <= LEG_MAX_DEVIATION_DEG;
 }
 
 function chopFootGroundErr(pose: MinimalLimbPose, lift: number): number {
@@ -165,14 +164,27 @@ function chopFootGroundErr(pose: MinimalLimbPose, lift: number): number {
   );
 }
 
+// Chop poses come from a small fixed set, so the (expensive) search runs once per pose.
+const chopFeetSnapCache = new Map<string, MinimalLimbPose>();
+
 export function snapChopFeetToGround(pose: MinimalLimbPose): MinimalLimbPose {
+  const key = JSON.stringify(pose);
+  const hit = chopFeetSnapCache.get(key);
+  if (hit) return { ...hit };
+  const out = snapChopFeetToGroundUncached(pose);
+  if (chopFeetSnapCache.size > 512) chopFeetSnapCache.clear();
+  chopFeetSnapCache.set(key, out);
+  return { ...out };
+}
+
+function snapChopFeetToGroundUncached(pose: MinimalLimbPose): MinimalLimbPose {
   const LIFT = HUMANOID_DRAW.feetToTorso;
   if (feetOnGroundWorld(0, LIFT, pose, 0.35)) return pose;
   let best = pose;
   let bestErr = chopFootGroundErr(pose, LIFT);
   const tryLegs = (step: number) => {
-    for (let dl = -40; dl <= 40; dl += step) {
-      for (let dr = -40; dr <= 40; dr += step) {
+    for (let dl = -25; dl <= 25; dl += step) {
+      for (let dr = -25; dr <= 25; dr += step) {
         const legDegL = pose.legDegL + dl;
         const legDegR = pose.legDegR + dr;
         if (!chopSnapLegOk(legDegL) || !chopSnapLegOk(legDegR)) continue;
