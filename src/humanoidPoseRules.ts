@@ -151,7 +151,7 @@ export function feetOnGroundWorld(
   );
 }
 
-const CHOP_SNAP_LEG_MAX_DEV = 25;
+const CHOP_SNAP_LEG_MAX_DEV = 40;
 
 function chopSnapLegOk(deg: number): boolean {
   return legAngleDeviationDeg(deg) <= CHOP_SNAP_LEG_MAX_DEV;
@@ -171,8 +171,8 @@ export function snapChopFeetToGround(pose: MinimalLimbPose): MinimalLimbPose {
   let best = pose;
   let bestErr = chopFootGroundErr(pose, LIFT);
   const tryLegs = (step: number) => {
-    for (let dl = -28; dl <= 28; dl += step) {
-      for (let dr = -28; dr <= 28; dr += step) {
+    for (let dl = -40; dl <= 40; dl += step) {
+      for (let dr = -40; dr <= 40; dr += step) {
         const legDegL = pose.legDegL + dl;
         const legDegR = pose.legDegR + dr;
         if (!chopSnapLegOk(legDegL) || !chopSnapLegOk(legDegR)) continue;
