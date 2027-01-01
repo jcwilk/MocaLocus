@@ -1,3 +1,4 @@
+import { ALLY_COLORS } from './allyColors.ts';
 import { drawSmallEnemy, smallEnemyPose } from './smallEnemyVisual.ts';
 import { followButtonVisible, holdButtonVisible, isHolding } from './companionOrders.ts';
 import {
@@ -840,8 +841,6 @@ function drawCompanion(
     return;
   }
   if (!c.alive) return;
-  const colors = { front: '#3a8a5a', flank: '#8a6a3a', back: '#4a6a8a' };
-  const accents = { front: '#2a6a42', flank: '#6a5030', back: '#3a5a72' };
   ctx.save();
   ctx.translate(p.x, p.y);
   const calm =
@@ -858,7 +857,7 @@ function drawCompanion(
         : heroWalkPose(c.facing, Math.floor(c.animPhase * 20));
   const cMods = victimDrawMods(c);
   const pose = applyVictimDrawToPose(pose0, cMods);
-  drawHumanoidPose(ctx, m, c.facing, colors[c.role], accents[c.role], pose, {
+  drawHumanoidPose(ctx, m, c.facing, ALLY_COLORS[c.role].body, ALLY_COLORS[c.role].accent, pose, {
     weapon: true,
     hurtTintFrames: c.hurtTintFrames,
     scaleX: cMods.scaleX,
