@@ -11,6 +11,11 @@ export interface TouchControlsLayout {
   /** Expanded hit target for grabbing the stick. */
   stickHit: Rect;
   attackBtn: Rect;
+  /** v0.2.40: companion Hold / Follow order buttons (shown on desktop too). */
+  holdBtn: Rect;
+  followBtn: Rect;
+  /** True when the thumbstick/Attack are shown (touch layout). */
+  touchVisible: boolean;
 }
 
 export interface TouchUiSignals {
@@ -107,6 +112,9 @@ export function computeTouchControlsLayout(
     stickKnobRadius: 0,
     stickHit: { id: 'stick-hit', x: 0, y: 0, w: 0, h: 0 },
     attackBtn: { id: 'touch-attack', x: 0, y: 0, w: 0, h: 0 },
+    holdBtn: { id: 'order-hold', x: 0, y: 0, w: 0, h: 0 },
+    followBtn: { id: 'order-follow', x: 0, y: 0, w: 0, h: 0 },
+    touchVisible: false,
   };
   if (!shouldShowTouchControls(canvasW, canvasH, signals)) return hidden;
 
@@ -139,8 +147,12 @@ export function computeTouchControlsLayout(
     h: attackSize,
   };
 
+  const order = orderButtonRects(arena, canvasW, canvasH, attackBtn, margin, true);
   return {
     visible: true,
+    holdBtn: order.holdBtn,
+    followBtn: order.followBtn,
+    touchVisible: true,
     stickCenterX,
     stickCenterY,
     stickOuterRadius,
@@ -224,4 +236,34 @@ export function splashControlHint(
   signals?: TouchUiSignals,
 ): string {
   return splashControlHintLines(canvasW, canvasH, signals).join(' ');
+}
+/**
+ * v0.2.40: small Hold / Follow buttons near, but not next to, Attack.
+ * Touch: stacked above Attack with a gap. Desktop: bottom-right corner, side by side.
+ */
+export function orderButtonRects(
+  arena: Rect,
+  canvasW: number,
+  canvasH: number,
+  attackBtn: Rect,
+  margin: number,
+  touch: boolean,
+): { holdBtn: Rect; followBtn: Rect } {
+  const size = Math.max(40, Math.min(48, Math.min(canvasW, canvasH) * 0.11));
+  if (touch) {
+    const gap = 22;
+    const x = attackBtn.x + attackBtn.w - size;
+    const followY = attackBtn.y - gap - size;
+    const holdY = followY - 10 - size;
+    return {
+      holdBtn: { id: 'order-hold', x, y: holdY, w: size, h: size },
+      followBtn: { id: 'order-follow', x, y: followY, w: size, h: size },
+    };
+  }
+  const right = arena.x + arena.w - margin;
+  const bottom = arena.y + arena.h - margin;
+  return {
+    followBtn: { id: 'order-follow', x: right - size, y: bottom - size, w: size, h: size },
+    holdBtn: { id: 'order-hold', x: right - size * 2 - 10, y: bottom - size, w: size, h: size },
+  };
 }

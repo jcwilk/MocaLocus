@@ -3,6 +3,7 @@ import {
   readTouchUiSignals,
   type TouchControlsLayout,
   type TouchUiSignals,
+  orderButtonRects,
 } from './touchControls.ts';
 import { VERSION } from './types.ts';
 
@@ -255,6 +256,12 @@ export function computeHudLayout(
   // field fills the screen and the bars and buttons sit on top of it.
   const phoneLandscape = !isPortrait && height <= PHONE_LANDSCAPE_MAX_H;
   const fieldArena = phoneLandscape ? r('arena', 0, 0, width, height) : arena;
+  if (!touchControls.visible) {
+    const m = Math.max(10, Math.min(fieldArena.w, fieldArena.h) * 0.035);
+    const o = orderButtonRects(fieldArena, width, height, touchControls.attackBtn, m, false);
+    touchControls.holdBtn = o.holdBtn;
+    touchControls.followBtn = o.followBtn;
+  }
 
   const allInteractive = [
     pauseBtn,

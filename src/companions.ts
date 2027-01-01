@@ -21,6 +21,10 @@ export const COMPANION_STRIKE = {
 
 export const COMPANION_MELEE_RANGE = 48;
 export const COMPANION_HOLD_HERO_MELEE = 40;
+/** v0.2.40: holders engage enemies this close to themselves. */
+export const COMPANION_HOLD_REACH = 44;
+/** v0.2.40: holders never chase beyond this distance from their hold spot. */
+export const COMPANION_HOLD_LEASH = 60;
 export const SPREAD_MIN_HERO_DIST = 72;
 export const SPREAD_MIN_PEER_DIST = 48;
 
@@ -98,8 +102,12 @@ export function pickCompanionTarget(
   if (enemies.length === 0) return null;
 
   if (stance === 'hold') {
-    const hero = state.hero;
-    const nearHero = enemies.filter((e) => dist(e, hero) <= COMPANION_HOLD_HERO_MELEE);
+    // v0.2.40: holders fight enemies that come within reach of their hold spot (short leash).
+    const nearHero = enemies.filter(
+      (e) =>
+        dist(e, comp) <= COMPANION_HOLD_REACH + 8 &&
+        Math.hypot(e.x - comp.holdAnchorX, e.y - comp.holdAnchorY) <= COMPANION_HOLD_LEASH,
+    );
     if (nearHero.length === 0) return null;
     const ab = nearHero.filter((e) => e.armorBreakTimer > 0);
     const pool = ab.length > 0 ? ab : nearHero;

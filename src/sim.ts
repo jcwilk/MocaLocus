@@ -145,6 +145,7 @@ import {
   heroChopConnectsToImp,
 } from './heroCloseMelee.ts';
 import { pushScenarioEvent } from './scenarioEvents.ts';
+import { finishPauseStance, notePauseStance, orderFollow, orderHold } from './companionOrders.ts';
 import { separateCorridorSpawns } from './spawnSpacing.ts';
 import { groupControlsImp, spawnLeaderGroups, stepLeaderGroups } from './leaderGroup.ts';
 
@@ -172,6 +173,10 @@ export interface SimInput {
   setCompanionStance: CompanionStance | null;
   selectCompanion: TacticalCompanionSelection | null;
   toggleHitboxes: boolean;
+  /** v0.2.40: Hold order (H / Hold button). */
+  orderHold?: boolean;
+  /** v0.2.40: Follow order (F / Follow button). */
+  orderFollow?: boolean;
 }
 
 export const emptyInput = (): SimInput => ({
@@ -823,12 +828,11 @@ export function applyTacticalCompanionStance(
       ? state.companions.filter((c) => !c.ko)
       : state.companions.filter((c) => c.id === sel && !c.ko);
   for (const comp of targets) {
-    if (stance === 'hold') {
-      comp.holdAnchorX = comp.x;
-      comp.holdAnchorY = comp.y;
-    }
+    notePauseStance(state, comp, stance);
     requestCompanionStance(comp, stance);
   }
+  // v0.2.40: pause-menu Hold uses the same hold spots in front of the hero.
+  finishPauseStance(state);
   return targets.length > 0;
 }
 
@@ -1319,6 +1323,8 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   }
 
   if (input.toggleHitboxes) state.debugHitboxes = !state.debugHitboxes;
+  if (input.orderHold) orderHold(state);
+  if (input.orderFollow) orderFollow(state);
 
   if (state.pendingExecuteQueue) executeQueued(state);
 

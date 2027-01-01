@@ -51,6 +51,7 @@ export interface CompanionMeleeStep {
   startSwing: boolean;
 }
 
+
 function dist(ax: number, ay: number, bx: number, by: number): number {
   return Math.hypot(ax - bx, ay - by);
 }
@@ -477,6 +478,7 @@ export function enforcePartySoftSeparation(_state: SimState): void {}
 
 function isCorridorFollowing(state: SimState, comp: Companion): boolean {
   return (
+    comp.stance !== 'hold' &&
     comp.alive &&
     !comp.ko &&
     (comp.meleePhase === 'seek' || comp.meleePhase === 'wait') &&
@@ -491,6 +493,7 @@ export function separateCorridorFollowersFromHero(state: SimState): void {
   for (const comp of state.companions) {
     if (!comp.alive || comp.ko) continue;
     const following =
+      comp.stance !== 'hold' &&
       (comp.meleePhase === 'seek' || comp.meleePhase === 'wait') &&
       (!comp.targetId || targetIsDormant(state, comp.targetId));
     if (!following) continue;
@@ -792,12 +795,46 @@ export function planCompanionMelee(
     comp.holdAnchorX = anchor.x;
     comp.holdAnchorY = anchor.y;
     if (!target || dist(comp.x, comp.y, target.x, target.y) > 52) {
-      const g = moveToward(comp, comp.holdAnchorX, comp.holdAnchorY, SEEK_SPEED * 0.85);
-      return { ...g, facing: g.dx || g.dy ? facingFromAxes(g.dx, g.dy, comp.facing) : null, startSwing: false };
+      const goal =
+        activeLevel().id !== 'arena' && dist(comp.x, comp.y, comp.holdAnchorX, comp.holdAnchorY) > 6
+          ? routeCompanionToStand(state, comp, comp.holdAnchorX, comp.holdAnchorY)
+          : { x: comp.holdAnchorX, y: comp.holdAnchorY };
+      const g = moveToward(comp, goal.x, goal.y, SEEK_SPEED * 0.85);
+      let face = g.dx || g.dy ? facingFromAxes(g.dx, g.dy, comp.facing) : null;
+      if (!face && dist(comp.x, comp.y, comp.holdAnchorX, comp.holdAnchorY) <= 6) {
+        // Standing at the spot: turn to face the nearest threat, or look ahead.
+        let best: { x: number; y: number } | null = null;
+        let bd = 140;
+        const foes: { x: number; y: number; alive: boolean }[] = [...state.imps, state.boss];
+        for (const e of foes) {
+          if (!e.alive) continue;
+          const d = dist(comp.x, comp.y, e.x, e.y);
+          if (d < bd) {
+            bd = d;
+            best = e;
+          }
+        }
+        if (best) face = facingFromAxes(best.x - comp.x, best.y - comp.y, comp.facing);
+        else if (comp.holdFacing) face = comp.holdFacing;
+      }
+      return { ...g, facing: face, startSwing: false };
     }
     const face = facingFromAxes(target.x - comp.x, target.y - comp.y, comp.facing);
-    if (companionDrawnBladeHitsTarget(comp.x, comp.y, face, target, state) && comp.attackCooldown <= 0) {
-      return { dx: 0, dy: 0, facing: face, startSwing: true };
+    // The companion strike lands on the wind-up pose (frame windupEnd), whose blade sits on the
+    // side opposite the facing for a straight-ahead imp. Existing companions still connect because
+    // they keep a diagonal facing. A holder squared up to an enemy in front would never connect,
+    // so if facing the enemy does not put the blade on it, swing with a facing whose blade does.
+    let strikeFace: Facing4 | null = companionDrawnBladeHitsTarget(comp.x, comp.y, face, target, state) ? face : null;
+    if (!strikeFace) {
+      for (const cand of [comp.facing, 'up', 'down', 'left', 'right'] as Facing4[]) {
+        if (companionDrawnBladeHitsTarget(comp.x, comp.y, cand, target, state)) {
+          strikeFace = cand;
+          break;
+        }
+      }
+    }
+    if (strikeFace && comp.attackCooldown <= 0) {
+      return { dx: 0, dy: 0, facing: strikeFace, startSwing: true };
     }
     return { dx: 0, dy: 0, facing: face, startSwing: false };
   }
