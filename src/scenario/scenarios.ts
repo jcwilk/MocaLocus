@@ -1,3 +1,7 @@
+import { ALLY_COLORS, HERO_BLUE, SMALL_ENEMY_PURPLE } from '../allyColors.ts';
+import { renderFrame } from '../render.ts';
+import { computeHudLayout } from '../ui.ts';
+import { createArenaCamera } from '../viewport.ts';
 import { ALLY_BODY, SMALL_ENEMY_BODY, smallEnemyPose } from '../smallEnemyVisual.ts';
 import { ARENA } from '../types.ts';
 import type { SimState } from '../types.ts';
@@ -1550,3 +1554,133 @@ function silhouetteScenario(name: string, corridors: boolean): ScenarioDefinitio
   };
 }
 SCENARIOS.push(silhouetteScenario('arena-small-enemy-silhouette', false), silhouetteScenario('corridors-small-enemy-silhouette', true));
+
+// ---- v0.2.43 / DR-271: allies are distinct shades of the hero's blue ----
+function recordedFrameColors(state: SimState, paused: boolean, width: number, height: number): Set<string> {
+  const colors = new Set<string>();
+  const values: Record<PropertyKey, unknown> = {};
+  const ctx = new Proxy(values, {
+    get(t, k) {
+      if (k in t) return t[k];
+      if (k === 'then') return undefined;
+      if (k === 'measureText') return (text: unknown) => ({ width: String(text).length * 6 });
+      if (k === 'createLinearGradient' || k === 'createRadialGradient') return () => ({ addColorStop() {} });
+      return () => {};
+    },
+    set(t, k, value) {
+      if ((k === 'fillStyle' || k === 'strokeStyle') && typeof value === 'string') colors.add(value);
+      t[k] = value;
+      return true;
+    },
+  });
+  state.paused = paused;
+  renderFrame(
+    ctx as unknown as CanvasRenderingContext2D,
+    state,
+    computeHudLayout(width, height, paused),
+    createArenaCamera(state.hero.x, state.hero.y),
+    0,
+  );
+  return colors;
+}
+
+function colorInfo(color: string): { rgb: number[]; hue: number; saturation: number } {
+  const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  const [r, g, b] = rgb.map((v) => v / 255) as [number, number, number];
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  let hue = 0;
+  if (d > 0) {
+    if (max === r) hue = ((g - b) / d) % 6;
+    else if (max === g) hue = (b - r) / d + 2;
+    else hue = (r - g) / d + 4;
+    hue = (hue * 60 + 360) % 360;
+  }
+  return { rgb, hue, saturation: max === 0 ? 0 : d / max };
+}
+
+function checkAllyColors(state: SimState): string | undefined {
+  const distance = (a: string, b: string) => {
+    const x = colorInfo(a).rgb;
+    const y = colorInfo(b).rgb;
+    return Math.hypot(x[0]! - y[0]!, x[1]! - y[1]!, x[2]! - y[2]!);
+  };
+  const hueDistance = (a: number, b: number) => {
+    const d = Math.abs(a - b) % 360;
+    return Math.min(d, 360 - d);
+  };
+  if (state.companions.length !== 3) return 'expected three allies';
+  for (const [width, height] of [[1280, 720], [412, 915]] as const) {
+    for (const paused of [false, true]) {
+      for (const stance of ['aggressive', 'spread', 'hold'] as const) {
+        const base = structuredClone(state);
+        for (const c of base.companions) c.alive = c.ko = false;
+        const enemies = base.imps.slice(0, 1);
+        for (const imp of enemies) {
+          imp.alive = true;
+          imp.x = base.hero.x + 40;
+          imp.y = base.hero.y - 40;
+          imp.hurtTintFrames = 0;
+        }
+        base.hero.hurtTintFrames = 0;
+        base.hero.iFrames = 0;
+        const background = recordedFrameColors(base, paused, width, height);
+        if (!background.has(HERO_BLUE)) return 'hero blue was not drawn';
+        if (!background.has(SMALL_ENEMY_PURPLE)) return 'enemy purple was not drawn';
+        const hero = colorInfo(HERO_BLUE);
+        const enemy = colorInfo(SMALL_ENEMY_PURPLE);
+        const bodies: string[] = [];
+        for (let k = 0; k < state.companions.length; k++) {
+          const scene = structuredClone(base);
+          const c = structuredClone(state.companions[k]!);
+          c.alive = true;
+          c.ko = false;
+          c.stance = stance;
+          c.hurtTintFrames = 0;
+          scene.companions = scene.companions.map((old, i) => (i === k ? c : old));
+          const drawn = recordedFrameColors(scene, paused, width, height);
+          const palette = ALLY_COLORS[c.role];
+          for (const old of ['#3a8a5a', '#8a6a3a', '#4a6a8a', '#2a6a42', '#6a5030', '#3a5a72'])
+            if (drawn.has(old)) return c.role + ' still draws old ally color ' + old;
+          if (!drawn.has(palette.body) || !drawn.has(palette.accent))
+            return c.role + ' did not draw its blue body and accent';
+          for (const color of [palette.body, palette.accent]) {
+            const info = colorInfo(color);
+            if (info.saturation < 0.3 || hueDistance(info.hue, hero.hue) > 25)
+              return c.role + ' color ' + color + ' is outside the hero blue family';
+            if (hueDistance(info.hue, enemy.hue) < 35)
+              return c.role + ' color ' + color + ' is too close to enemy purple';
+          }
+          if (distance(palette.body, HERO_BLUE) < 25)
+            return c.role + ' is not visually distinct from the hero';
+          if (distance(palette.body, SMALL_ENEMY_PURPLE) < 50)
+            return c.role + ' is not visually distinct from enemy purple';
+          bodies.push(palette.body);
+        }
+        for (let i = 0; i < bodies.length; i++)
+          for (let j = i + 1; j < bodies.length; j++)
+            if (distance(bodies[i]!, bodies[j]!) < 40)
+              return 'ally colors ' + bodies[i] + ' and ' + bodies[j] + ' are too similar';
+      }
+    }
+  }
+}
+
+SCENARIOS.push({
+  name: 'arena-ally-blue-shades',
+  duration: 1,
+  setup(s) {
+    ordersArena(s);
+    s.hero.hp = s.hero.maxHp = 100000;
+  },
+  bots: [botStandStill],
+  expect({ state }) {
+    const arenaError = checkAllyColors(state);
+    if (arenaError) return arenaError;
+    const corridors = structuredClone(state);
+    loadCorridors(corridors, 1);
+    playingArena(corridors);
+    return checkAllyColors(corridors);
+  },
+});
