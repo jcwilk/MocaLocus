@@ -65,7 +65,7 @@ describe('blade vs drawn body (4-way)', () => {
     expect(
       heroChopHitsEntity(
         480,
-        bossY + contactGap + 16,
+        bossY + contactGap + 18,
         'up',
         fr,
         480,

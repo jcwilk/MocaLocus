@@ -343,52 +343,52 @@ const walkSide: MinimalLimbPose[] = [
   fillWeaponDefaults({
     ...pose0(),
     torsoOy: 1,
-    armDeg: 22,
-    offArmDeg: 115,
+    armDeg: 164,
+    offArmDeg: 196,
     legDegL: 172,
     legDegR: 188,
-    weaponDeg: 18,
+    weaponDeg: 128,
   }),
   fillWeaponDefaults({
     ...pose0(),
-    armDeg: 15,
-    offArmDeg: -118,
+    armDeg: 168,
+    offArmDeg: 184,
     legDegL: 178,
     legDegR: 182,
-    weaponDeg: 12,
+    weaponDeg: 132,
   }),
   fillWeaponDefaults({
     ...pose0(),
-    armDeg: -22,
-    offArmDeg: -115,
+    armDeg: 172,
+    offArmDeg: 176,
     legDegL: 188,
     legDegR: 172,
-    weaponDeg: -25,
+    weaponDeg: 124,
   }),
   fillWeaponDefaults({
     ...pose0(),
     torsoOy: 1,
-    armDeg: -28,
-    offArmDeg: 118,
+    armDeg: 166,
+    offArmDeg: 190,
     legDegL: 176,
     legDegR: 184,
-    weaponDeg: -32,
+    weaponDeg: 126,
   }),
   fillWeaponDefaults({
     ...pose0(),
-    armDeg: 15,
-    offArmDeg: -118,
+    armDeg: 168,
+    offArmDeg: 184,
     legDegL: 178,
     legDegR: 182,
-    weaponDeg: 12,
+    weaponDeg: 132,
   }),
   fillWeaponDefaults({
     ...pose0(),
-    armDeg: 22,
-    offArmDeg: 115,
+    armDeg: 164,
+    offArmDeg: 196,
     legDegL: 172,
     legDegR: 188,
-    weaponDeg: 18,
+    weaponDeg: 128,
   }),
 ];
 
@@ -397,10 +397,28 @@ const IDLE_POSE: MinimalLimbPose = fillWeaponDefaults({
   torsoLeanX: 0,
   legDegL: 179,
   legDegR: 181,
-  armDeg: 10,
-  offArmDeg: 118,
-  weaponDeg: 12,
+  armDeg: 168,
+  offArmDeg: 188,
+  weaponDeg: 130,
 });
+
+
+/**
+ * Resting / walking poses are authored facing right. Mirror them for left.
+ * Up/down keep the authored side and hold the sword low beside the body.
+ */
+export function orientRestPose(pose: MinimalLimbPose, facing: Facing4): MinimalLimbPose {
+  if (facing === 'left') return mirrorChopPose(pose);
+  if (facing === 'up' || facing === 'down') {
+    return {
+      ...pose,
+      armDeg: 170,
+      weaponDeg: facing === 'down' ? 162 : 152,
+      offArmDeg: 188,
+    };
+  }
+  return { ...pose };
+}
 
 export function heroIdlePose(): MinimalLimbPose {
   return { ...IDLE_POSE };
@@ -419,9 +437,9 @@ export function heroWalkPose(facing: Facing4, cycleFrame: number): MinimalLimbPo
       torsoOy: bob,
       legDegL: stride ? 170 : 182,
       legDegR: stride ? 182 : 170,
-      offArmDeg: 118,
-      armDeg: facing === 'up' ? (stride ? -8 : 6) : stride ? 10 : -6,
-      weaponDeg: facing === 'up' ? (stride ? -10 : 4) : stride ? 8 : -8,
+      offArmDeg: stride ? 194 : 184,
+      armDeg: stride ? 166 : 172,
+      weaponDeg: facing === 'up' ? (stride ? 150 : 156) : stride ? 158 : 164,
     });
   }
   return { ...base };

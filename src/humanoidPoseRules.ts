@@ -44,7 +44,6 @@ export function humanoidLimbsLocal(pose: MinimalLimbPose): HumanoidLimbsLocal {
   const bw = HUMANOID_DRAW.bodyW;
   const bh = HUMANOID_DRAW.bodyH;
   const headR = HUMANOID_DRAW.headR;
-  const shoulderY = -bh / 2 + 3;
   const hipY = hipLocalY(bh);
   const legLen = legDrawLength(bh);
   const hipL = { x: -bw / 4, y: hipY };
@@ -52,9 +51,9 @@ export function humanoidLimbsLocal(pose: MinimalLimbPose): HumanoidLimbsLocal {
   const footL = limbEndFromDeg(hipL.x, hipL.y, pose.legDegL, legLen);
   const footR = limbEndFromDeg(hipR.x, hipR.y, pose.legDegR, legLen);
   const offAx = -bw / 2 + 1;
-  const offAy = -bh / 2 + 9;
+  const offAy = -bh / 2 + 1;
   const offArmB = limbEndFromDeg(offAx, offAy, pose.offArmDeg, HUMANOID_DRAW.offArmLen);
-  const headCy = shoulderY - headR + 2;
+  const headCy = -bh / 2 - headR + 2;
   return {
     headCx: 0,
     headCy,
