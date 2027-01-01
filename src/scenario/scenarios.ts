@@ -1,3 +1,7 @@
+import { allyLabelAlpha } from '../allyLabels.ts';
+import { computeRenderMetrics } from '../render.ts';
+import { emptyInput, stepSimulation } from '../sim.ts';
+import { worldToScreen } from '../viewport.ts';
 import { ALLY_COLORS, HERO_BLUE, SMALL_ENEMY_PURPLE } from '../allyColors.ts';
 import { renderFrame } from '../render.ts';
 import { computeHudLayout } from '../ui.ts';
@@ -1682,5 +1686,236 @@ SCENARIOS.push({
     loadCorridors(corridors, 1);
     playingArena(corridors);
     return checkAllyColors(corridors);
+  },
+});
+
+// ---- v0.2.44 / DR-272: short Ally labels at the start of a fight ----
+function recordedAllyLabels(state: SimState, width: number, height: number) {
+  const labels: { x: number; y: number; alpha: number; halfW: number; font: number }[] = [];
+  const values: Record<PropertyKey, unknown> = { globalAlpha: 1 };
+  const stack: Record<PropertyKey, unknown>[] = [];
+  const ctx = new Proxy(values, {
+    get(t, k) {
+      if (k in t) return t[k];
+      if (k === 'then') return undefined;
+      if (k === 'save') return () => { stack.push({ ...t }); };
+      if (k === 'restore') return () => {
+        const prev = stack.pop();
+        if (prev) for (const key of Object.keys(t)) if (!(key in prev)) delete t[key];
+        if (prev) Object.assign(t, prev);
+      };
+      if (k === 'measureText') return (text: unknown) => ({ width: String(text).length * 7 });
+      if (k === 'createLinearGradient' || k === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (k === 'fillText') return (text: string, x: number, y: number) => {
+        if (text === 'Ally') {
+          const font = Number((/([0-9]+)px/.exec(String(t.font)) ?? [])[1] ?? 0);
+          labels.push({ x, y, alpha: Number(t.globalAlpha), halfW: (28 + 10) / 2, font });
+        }
+      };
+      return () => {};
+    },
+  });
+  const layout = computeHudLayout(width, height, state.paused);
+  const camera = createArenaCamera(state.hero.x, state.hero.y);
+  renderFrame(ctx as unknown as CanvasRenderingContext2D, state, layout, camera, 0);
+  return { labels, layout, metrics: computeRenderMetrics(layout, camera) };
+}
+
+function checkDrawnAllyLabels(original: SimState, expected: 'full' | 'fading' | 'none'): string | undefined {
+  for (const [width, height] of [[1280, 720], [412, 915]] as const) {
+    const state = structuredClone(original);
+    const { labels, layout, metrics } = recordedAllyLabels(state, width, height);
+    const where = width + 'x' + height + ' at ' + state.elapsed.toFixed(2) + 's';
+    if (expected === 'none') {
+      if (labels.length) return 'Ally labels still visible on ' + where;
+      continue;
+    }
+    const live = state.companions.filter((c) => c.alive && !c.ko);
+    if (labels.length !== live.length)
+      return 'expected ' + live.length + ' Ally labels, got ' + labels.length + ' on ' + where;
+    const roleDx = { front: 10, flank: -10, back: 4 } as const;
+    for (let i = 0; i < labels.length; i++) {
+      const l = labels[i]!;
+      if (expected === 'full' ? l.alpha < 0.999 : !(l.alpha > 0.05 && l.alpha < 0.95))
+        return 'Ally label alpha ' + l.alpha + ' is not ' + expected + ' on ' + where;
+      if (l.font < 12) return 'Ally label is too small on ' + where;
+      const h = l.font + 6;
+      const rect = { x: l.x - l.halfW, y: l.y - 0.5 - h / 2, w: l.halfW * 2, h };
+      const hit = (b: { x: number; y: number; w: number; h: number }) =>
+        rect.x < b.x + b.w && rect.x + rect.w > b.x && rect.y < b.y + b.h && rect.y + rect.h > b.y;
+      for (const bar of [layout.heroHp, layout.bossHp, layout.rechargeGauge, ...layout.companionPips])
+        if (hit(bar)) return 'Ally label overlaps a HUD bar on ' + where;
+      const iconR = Math.max(5, metrics.scale * 5.5);
+      const anchors = live.map((c) => {
+        const p = worldToScreen(c.x, c.y, metrics);
+        return { x: p.x + roleDx[c.role], y: p.y - 5 };
+      });
+      for (let k = 0; k < anchors.length; k++) {
+        let ix = anchors[k]!.x;
+        const iy = anchors[k]!.y;
+        for (let j = 0; j < k; j++) {
+          const o = anchors[j]!;
+          const d = Math.hypot(ix - o.x, iy - o.y);
+          if (d < iconR * 2 + 4 && d > 0.01) ix += ix > o.x ? iconR * 2 + 4 : -(iconR * 2 + 4);
+        }
+        if (hit({ x: ix - iconR, y: iy - iconR, w: iconR * 2, h: iconR * 2 }))
+          return 'Ally label overlaps a stance icon on ' + where;
+      }
+      for (let j = i + 1; j < labels.length; j++) {
+        const o = labels[j]!;
+        if (hit({ x: o.x - o.halfW, y: o.y - 0.5 - (o.font + 6) / 2, w: o.halfW * 2, h: o.font + 6 }))
+          return 'Ally labels overlap each other on ' + where;
+      }
+    }
+  }
+}
+
+function labelArena(s: SimState): void {
+  ordersArena(s);
+  s.hero.x = 480;
+  s.hero.y = 330;
+  s.hero.hp = s.hero.maxHp = 100000;
+  s.boss.x = 900;
+  s.boss.y = 500;
+  s.companions.forEach((c, k) => {
+    c.alive = true;
+    c.ko = false;
+    c.hp = c.maxHp = 100000;
+    c.x = 440 + k * 40;
+    c.y = 355 + (k === 1 ? 25 : 0);
+  });
+}
+
+const labelWatch = { error: '', seen: new Set<string>(), stage: -1 };
+
+function labelCheck(state: SimState, key: string, expected: 'full' | 'fading' | 'none', shows: number): void {
+  if (labelWatch.seen.has(key) || labelWatch.error) return;
+  labelWatch.seen.add(key);
+  const err = checkDrawnAllyLabels(state, expected);
+  if (err) labelWatch.error = key + ': ' + err;
+  else if ((state.allyLabels?.shows ?? 0) !== shows)
+    labelWatch.error = key + ': labels shown ' + (state.allyLabels?.shows ?? 0) + ' times, expected ' + shows;
+}
+
+SCENARIOS.push({
+  name: 'arena-ally-labels',
+  duration: 24,
+  setup(s) {
+    labelArena(s);
+    labelWatch.error = '';
+    labelWatch.seen.clear();
+  },
+  bots: [
+    (state) => {
+      const t = state.elapsed;
+      if (t > 0.05) labelCheck(state, 'start', 'full', 1);
+      if (t >= 2.4) labelCheck(state, 'hold', 'full', 1);
+      if (t >= 2.75) labelCheck(state, 'fade', 'fading', 1);
+      if (t >= 3.05) labelCheck(state, 'gone', 'none', 1);
+      if (t >= 23) labelCheck(state, 'later', 'none', 1);
+      // Keep the allies in the camera view while their labels are checked.
+      state.companions.forEach((c, k) => {
+        c.x = state.hero.x - 40 + k * 40;
+        c.y = state.hero.y + 25 + (k === 1 ? 25 : 0);
+      });
+    },
+  ],
+  expect({ state }) {
+    if (labelWatch.error) return labelWatch.error;
+    for (const key of ['start', 'hold', 'fade', 'gone', 'later'])
+      if (!labelWatch.seen.has(key)) return 'arena label check missing: ' + key;
+
+    // A new arena run shows its labels again, but not during the intro banner.
+    const fresh = structuredClone(state);
+    fresh.phase = 'victory';
+    stepSimulation(fresh, 1 / 60, { ...emptyInput(), restart: true });
+    stepSimulation(fresh, 1 / 60, emptyInput());
+    if (fresh.allyLabels?.shows !== 1 || allyLabelAlpha(fresh) !== 1)
+      return 'restarted arena did not show Ally labels';
+
+    fresh.paused = true;
+    const age = fresh.allyLabels.age;
+    stepSimulation(fresh, 1, emptyInput());
+    if (fresh.allyLabels.age !== age) return 'Ally labels advanced while paused';
+
+    const intro = createInitialState('arena');
+    stepSimulation(intro, 1 / 60, { ...emptyInput(), startPlay: true, startLevel: 'arena' });
+    if (allyLabelAlpha(intro) !== 0) return 'Ally labels appeared during the intro';
+    for (let i = 0; i < 600 && intro.phase === 'intro'; i++) stepSimulation(intro, 1 / 60, emptyInput());
+    stepSimulation(intro, 1 / 60, emptyInput());
+    if (intro.allyLabels?.shows !== 1 || allyLabelAlpha(intro) !== 1)
+      return 'arena did not show Ally labels after the intro';
+  },
+});
+
+function corridorLabelControl(state: SimState, engaged: boolean): void {
+  state.hero.x = 170;
+  state.hero.y = 770;
+  state.companions.forEach((c, k) => {
+    c.x = 140 + k * 30;
+    c.y = 800;
+  });
+  state.boss.alive = true;
+  state.boss.state = 'idle';
+  state.boss.x = 830;
+  state.boss.y = 830;
+  state.boss.hp = state.boss.maxHp;
+  state.leaderGroups = [];
+  state.imps.forEach((imp, i) => {
+    imp.alive = i === 0;
+    if (i !== 0) return;
+    imp.hp = imp.maxHp = 100000;
+    imp.x = engaged ? 170 : 830;
+    imp.y = engaged ? 700 : 430;
+    imp.dormant = !engaged;
+  });
+}
+
+SCENARIOS.push({
+  name: 'corridors-ally-labels',
+  duration: 30,
+  setup(s) {
+    loadCorridors(s, 1);
+    s.hero.hp = s.hero.maxHp = 100000;
+    for (const c of s.companions) c.hp = c.maxHp = 100000;
+    corridorLabelControl(s, false);
+    labelWatch.error = '';
+    labelWatch.seen.clear();
+  },
+  bots: [
+    (state) => {
+      const t = state.elapsed;
+      if (t >= 0.5) labelCheck(state, 'no combat', 'none', 0);
+      if (t >= 1.2) labelCheck(state, 'first fight', 'full', 1);
+      if (t >= 3.4) labelCheck(state, 'hold', 'full', 1);
+      if (t >= 3.78) labelCheck(state, 'fade', 'fading', 1);
+      if (t >= 4.1) labelCheck(state, 'gone', 'none', 1);
+      if (t >= 5.8) labelCheck(state, 'calm', 'none', 1);
+      if (t >= 6.5) labelCheck(state, 'cooldown', 'none', 1);
+      if (t >= 8.2) labelCheck(state, 'second calm', 'none', 1);
+      if (t >= 20.5) labelCheck(state, 'suppressed fight stays hidden', 'none', 1);
+      if (t >= 21.5) labelCheck(state, 'third calm', 'none', 1);
+      if (t >= 22.2) labelCheck(state, 'after cooldown', 'full', 2);
+      if (t >= 24.78) labelCheck(state, 'second fade', 'fading', 2);
+      if (t >= 25.2) labelCheck(state, 'second gone', 'none', 2);
+      if (t >= 29.5) labelCheck(state, 'continuous fight', 'none', 2);
+
+      const engaged =
+        (t >= 1 && t < 5) ||
+        (t >= 6 && t < 8) ||
+        (t >= 9 && t < 21) ||
+        t >= 22;
+      corridorLabelControl(state, engaged);
+    },
+  ],
+  expect() {
+    if (labelWatch.error) return labelWatch.error;
+    const keys = [
+      'no combat', 'first fight', 'hold', 'fade', 'gone', 'calm', 'cooldown',
+      'second calm', 'suppressed fight stays hidden', 'third calm',
+      'after cooldown', 'second fade', 'second gone', 'continuous fight',
+    ];
+    for (const key of keys)
+      if (!labelWatch.seen.has(key)) return 'corridor label check missing: ' + key;
   },
 });

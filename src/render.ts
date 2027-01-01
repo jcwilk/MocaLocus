@@ -1,3 +1,4 @@
+import { allyLabelAlpha } from './allyLabels.ts';
 import { ALLY_COLORS } from './allyColors.ts';
 import { drawSmallEnemy, smallEnemyPose } from './smallEnemyVisual.ts';
 import { followButtonVisible, holdButtonVisible, isHolding } from './companionOrders.ts';
@@ -874,6 +875,78 @@ function drawCompanion(
   }
 }
 
+const frameAllyMarkers: { x: number; y: number; w: number; h: number }[] = [];
+
+function drawAllyLabels(
+  ctx: CanvasRenderingContext2D,
+  m: RenderMetrics,
+  state: SimState,
+  layout: HudLayout,
+): void {
+  const alpha = allyLabelAlpha(state);
+  if (alpha <= 0 || artifactPoseActive()) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  const fontSize = Math.round(Math.max(12, Math.min(14, s(m, 10))));
+  ctx.font = 'bold ' + fontSize + 'px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const w = Math.ceil(ctx.measureText('Ally').width) + 10;
+  const h = fontSize + 6;
+  const bounds = layout.arena;
+
+  const blocked = [
+    ...frameAllyMarkers,
+    layout.heroHp,
+    layout.rechargeGauge,
+    layout.bossHp,
+    layout.windupBar,
+    ...layout.companionPips,
+  ];
+  for (const c of state.companions) {
+    if (c.alive && !c.ko && isHolding(c)) {
+      const p = worldToScreen(c.x, c.y, m);
+      blocked.push({ x: p.x - 14, y: p.y - 21, w: 37, h: 28 });
+    }
+  }
+
+  const overlaps = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
+    a.x < b.x + b.w + 2 && a.x + a.w + 2 > b.x && a.y < b.y + b.h + 2 && a.y + a.h + 2 > b.y;
+
+  const live = state.companions.filter((c) => c.alive && !c.ko).sort((a, b) => b.y - a.y);
+  for (const c of live) {
+    const feet = worldToScreen(c.x, c.y, m);
+    if (
+      feet.x < bounds.x || feet.x > bounds.x + bounds.w ||
+      feet.y < bounds.y || feet.y > bounds.y + bounds.h + s(m, 36)
+    ) continue;
+    const rect = {
+      x: Math.max(bounds.x + 2, Math.min(bounds.x + bounds.w - w - 2, feet.x - w / 2)),
+      y: feet.y - s(m, 36) - 3 - h,
+      w,
+      h,
+    };
+    for (let tries = 0; tries < 12; tries++) {
+      const hit = blocked.find((b) => overlaps(rect, b));
+      if (!hit) break;
+      rect.y = hit.y - rect.h - 3;
+    }
+    if (rect.y < bounds.y + 2) rect.y = Math.max(rect.y, bounds.y + 2);
+    if (rect.y + rect.h > bounds.y + bounds.h || blocked.some((b) => overlaps(rect, b))) continue;
+
+    ctx.fillStyle = 'rgba(12, 22, 40, 0.88)';
+    roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 4);
+    ctx.fill();
+    ctx.strokeStyle = ALLY_COLORS[c.role].body;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('Ally', rect.x + rect.w / 2, rect.y + rect.h / 2 + 0.5);
+    blocked.push(rect);
+  }
+  ctx.restore();
+}
+
 function drawCompanionStanceOverlays(
   ctx: CanvasRenderingContext2D,
   m: RenderMetrics,
@@ -883,6 +956,7 @@ function drawCompanionStanceOverlays(
 ): void {
   const live = state.companions.filter((c) => !c.ko && c.alive);
   const roleDx = { front: 10, flank: -10, back: 4 } as const;
+  frameAllyMarkers.length = 0;
   const anchors = live.map((c) => {
     const feet = worldToScreen(c.x, c.y, m);
     return { c, x: feet.x + roleDx[c.role], y: feet.y - 5 };
@@ -902,6 +976,11 @@ function drawCompanionStanceOverlays(
     }
     const c = a.c;
     const iconY = iy;
+    frameAllyMarkers.push({ x: ix - iconR - 3, y: iconY - iconR - 3, w: (iconR + 3) * 2, h: (iconR + 3) * 2 });
+    if (c.queuedStance) {
+      const qp = Math.max(8, s(m, 8));
+      frameAllyMarkers.push({ x: ix + iconR + 5 - qp - 3, y: iconY - iconR + 2 - qp - 3, w: (qp + 3) * 2 + 14, h: (qp + 3) * 2 });
+    }
     const activeStance = c.stance;
     const queued = c.queuedStance;
     const glyph = STANCE_ICON[activeStance];
@@ -1568,6 +1647,7 @@ export function renderFrame(
   }
 
   drawAllFloatingText(ctx, m, state);
+  drawAllyLabels(ctx, m, state, layout);
   if (state.debugHitboxes) drawHitboxDebug(ctx, m, state);
   if (state.debugHitboxes && activeLevel().generated) drawCorridorDebugMarkers(ctx, m);
 

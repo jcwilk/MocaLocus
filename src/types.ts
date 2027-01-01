@@ -357,6 +357,8 @@ export interface QueuedAction {
 }
 
 export interface SimState {
+  /** Visual-only fight-start ally labels. */
+  allyLabels?: import('./allyLabels.ts').AllyLabelState;
   /** Which level data this state was built from (defaults to the arena). */
   levelId?: import('./levels.ts').LevelId;
   /** Corridor levels: seed of the generated layout. */
@@ -400,7 +402,7 @@ export interface SimState {
   scenarioTick: number;
 }
 
-export const VERSION = 'v0.2.43';
+export const VERSION = 'v0.2.44';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {
