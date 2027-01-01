@@ -1,6 +1,7 @@
 import { trySlideMove, type ActorBody, type MoveBounds } from './combat.ts';
 import { PLAY_SURFACE_BOTTOM, PLAY_SURFACE_TOP } from './bossVisual.ts';
 import { ARENA, type Rect } from './types.ts';
+import { activeLevel } from './levels.ts';
 
 export const PATH_CELL = 11;
 
@@ -10,6 +11,8 @@ export interface WalkSpec {
 }
 
 export function bossWalkSpec(bodyR: number): WalkSpec {
+  const level = activeLevel();
+  if (level.id !== 'arena') return { bodyR, bounds: { ...level.walkBounds } };
   const padX = ARENA.pad + 10 + bodyR;
   return {
     bodyR,

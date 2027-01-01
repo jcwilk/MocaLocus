@@ -1,4 +1,5 @@
 import { activeLevel } from './levels.ts';
+import { partyNotices } from './notice.ts';
 import { IMP_LUNGE } from './animation.ts';
 import {
   armPostChopSlow,
@@ -722,6 +723,15 @@ export function stepImpAi(
   tickPostChopSlow(imp, dt);
   if (!impKnockbackBlocksAiMovement(imp)) {
     nudgeImpOutOfObstacles(imp, deps.obstacles, deps.bounds);
+  }
+  if (imp.dormant) {
+    if (imp.hp < imp.maxHp || partyNotices(imp.x, imp.y, state, deps.obstacles)) {
+      imp.dormant = false;
+    } else {
+      imp.charging = false;
+      imp.aiPhase = 'recharge';
+      return;
+    }
   }
   const target = resolveImpTarget(state, imp);
   if (!target) {

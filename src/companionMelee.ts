@@ -1,3 +1,4 @@
+import { bossDrawnBodyRects } from './poseGeometry.ts';
 import {
   COMPANION_STRIKE,
   companionOverlapsBossBody,
@@ -128,17 +129,21 @@ function routeCompanionToStand(state: SimState, comp: Companion, gx: number, gy:
   x: number;
   y: number;
 } {
-  if (!segmentBlockedByObstacles(state.obstacles, comp.x, comp.y, gx, gy, comp.bodyR)) {
+  const corridor = activeLevel().id !== 'arena';
+  const routeObstacles =
+    corridor && state.boss.alive ? [...state.obstacles, ...bossDrawnBodyRects(state.boss)] : state.obstacles;
+  if (!segmentBlockedByObstacles(routeObstacles, comp.x, comp.y, gx, gy, comp.bodyR)) {
     return { x: gx, y: gy };
   }
-  if (activeLevel().id !== 'arena') {
+  if (corridor) {
     // Corridor levels: long walls defeat the one-corner detour, so follow the shared A* grid path.
+    // The boss body is solid for allies, so route around it.
     const path = planArenaPath(
       comp.x,
       comp.y,
       gx,
       gy,
-      state.obstacles,
+      routeObstacles,
       impWalkSpec(comp.bodyR + 2, activeLevel().walkBounds),
     );
     if (path.length > 0) {
@@ -472,6 +477,12 @@ export function enforcePartySoftSeparation(_state: SimState): void {}
 
 type StandFinder = () => { x: number; y: number } | null;
 
+/** Corridor dwellers that have not noticed the party yet. */
+function targetIsDormant(state: SimState, id: string): boolean {
+  if (state.boss.id === id) return state.boss.state === 'idle';
+  return state.imps.some((i) => i.id === id && i.dormant === true);
+}
+
 function planAggressiveMeleeLoop(
   state: SimState,
   comp: Companion,
@@ -652,8 +663,9 @@ export function planCompanionMelee(
 
   if (
     activeLevel().id !== 'arena' &&
-    dist(comp.x, comp.y, state.hero.x, state.hero.y) > 64 &&
-    dist(target.x, target.y, state.hero.x, state.hero.y) > 120
+    ((dist(comp.x, comp.y, state.hero.x, state.hero.y) > 64 &&
+      dist(target.x, target.y, state.hero.x, state.hero.y) > 120) ||
+      targetIsDormant(state, target.id))
   ) {
     // Corridor levels: regroup with the hero instead of chasing a distant enemy alone.
     comp.meleePhase = 'seek';

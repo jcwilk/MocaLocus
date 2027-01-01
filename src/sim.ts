@@ -50,6 +50,8 @@ import {
   smashStandingObstaclesInSlam,
 } from './obstacleCover.ts';
 import { invalidateActorPathsAfterObstacleChange } from './obstaclePaths.ts';
+import { CORRIDOR_CELL } from './levels.ts';
+import { partyNotices } from './notice.ts';
 import { activeLevel, buildCorridorLevel, levelById, randomSeed, setActiveLevelForState, type LevelId } from './levels.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
@@ -687,6 +689,16 @@ export function createInitialState(levelId: LevelId = 'arena', seed?: number): S
       imp.moveGoalPrevY = sp.y;
     });
     boss.alive = level.bossPresent;
+    const gen = level.generated;
+    if (gen) {
+      const room = gen.rooms[gen.bossRoom]!;
+      boss.x = (room.cx + 0.5) * CORRIDOR_CELL;
+      boss.y = (room.cy + 0.5) * CORRIDOR_CELL;
+      boss.state = 'idle';
+    }
+    imps.forEach((imp) => {
+      imp.dormant = true;
+    });
   }
 
   return {
@@ -720,6 +732,16 @@ export function createInitialState(levelId: LevelId = 'arena', seed?: number): S
     obstacles: level.obstacles.map((o) => ({ ...o })),
     levelId: level.id,
     levelSeed: level.seed,
+    treasures:
+      level.id === 'corridors' && level.generated
+        ? level.generated.treasureSpots.map((s) => ({
+            x: (s.x + 0.5) * CORRIDOR_CELL,
+            y: (s.y + 0.5) * CORRIDOR_CELL,
+            collected: false,
+          }))
+        : [],
+    treasuresFound: 0,
+    treasurePoints: 0,
     rubble: [],
     statsSeed: 1,
     pendingExecuteQueue: false,
@@ -1510,7 +1532,10 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   enforceImpSoftSeparation(state, moveBoundsNow());
 
   const boss = state.boss;
-  if (boss.alive) {
+  if (boss.alive && boss.state === 'idle' && (state.levelId ?? 'arena') === 'corridors') {
+    if (boss.hp < boss.maxHp || partyNotices(boss.x, boss.y, state)) boss.state = 'chase';
+  }
+  if (boss.alive && !(boss.state === 'idle' && (state.levelId ?? 'arena') === 'corridors')) {
     const bossStateBefore = boss.state;
     if (boss.vulnerableTimer > 0) {
       boss.vulnerableTimer = Math.max(0, boss.vulnerableTimer - dt);
@@ -1614,7 +1639,9 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     return p.life > 0;
   });
 
-  const impsDead = state.imps.every((i) => !i.alive);
+  collectTreasures(state);
+  const corridors = (state.levelId ?? 'arena') === 'corridors';
+  const impsDead = corridors || state.imps.every((i) => !i.alive);
   if (impsDead && !boss.alive && state.phase === 'playing') {
     state.phase = 'victory';
     pushScenarioEvent(state, { kind: 'outcome', phase: 'victory' });
@@ -1674,3 +1701,17 @@ export function simTryHeroMove(
 }
 
 export { damageNumberOffset };
+export const TREASURE_POINTS = 100;
+
+/** Walking over a corridor treasure collects it. */
+function collectTreasures(state: SimState): void {
+  if (!state.treasures || state.treasures.length === 0 || !state.hero.alive) return;
+  for (const tr of state.treasures) {
+    if (tr.collected) continue;
+    if (Math.hypot(tr.x - state.hero.x, tr.y - state.hero.y) <= state.hero.bodyR + 12) {
+      tr.collected = true;
+      state.treasuresFound = (state.treasuresFound ?? 0) + 1;
+      state.treasurePoints = (state.treasurePoints ?? 0) + TREASURE_POINTS;
+    }
+  }
+}

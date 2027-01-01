@@ -1076,6 +1076,16 @@ function drawHud(
   ctx.textAlign = 'right';
   ctx.textBaseline = 'alphabetic';
   ctx.fillText(state.version, vr.x + vr.w - 2, vr.y + 10);
+  if ((state.levelId ?? 'arena') === 'corridors' && state.treasures) {
+    ctx.font = '600 12px "Source Serif 4", serif';
+    ctx.fillStyle = '#f2c23a';
+    ctx.textAlign = 'right';
+    ctx.fillText(
+      'Treasure ' + (state.treasuresFound ?? 0) + '/' + state.treasures.length + '  ' + (state.treasurePoints ?? 0) + ' pts',
+      vr.x + vr.w - 2 - ctx.measureText(state.version).width - 14,
+      vr.y + 10,
+    );
+  }
 
   if (layout.touchControls.visible && state.phase === 'playing') {
     drawTouchControls(ctx, layout.touchControls, touchStickVisual);
@@ -1312,6 +1322,15 @@ function drawSubtitleLines(
   }
 }
 
+function endSubtitle(state: SimState): string {
+  const base = 'Press R or tap Play Again';
+  if ((state.levelId ?? 'arena') !== 'corridors' || !state.treasures) return base;
+  return (
+    'Treasures found ' + (state.treasuresFound ?? 0) + '/' + state.treasures.length +
+    '  (' + (state.treasurePoints ?? 0) + ' pts)\n' + base
+  );
+}
+
 function drawOverlay(
   ctx: CanvasRenderingContext2D,
   layout: HudLayout,
@@ -1344,6 +1363,31 @@ export function listActorLayerTiesForTest(state: SimState): string[] {
     ties.push(`d-${c.id}`);
   }
   return ties;
+}
+
+/** Corridor treasures: small gold diamonds; collected ones are not drawn. */
+function drawTreasures(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimState): void {
+  if (!state.treasures) return;
+  for (const tr of state.treasures) {
+    if (tr.collected) continue;
+    const c = worldToScreen(tr.x, tr.y - 6, m);
+    const r = s(m, 8);
+    ctx.fillStyle = 'rgba(20, 16, 8, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y + r + s(m, 4), r * 0.9, r * 0.35, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f2c23a';
+    ctx.strokeStyle = '#8a6410';
+    ctx.lineWidth = Math.max(1, s(m, 1.5));
+    ctx.beginPath();
+    ctx.moveTo(c.x, c.y - r);
+    ctx.lineTo(c.x + r * 0.8, c.y);
+    ctx.lineTo(c.x, c.y + r);
+    ctx.lineTo(c.x - r * 0.8, c.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
 }
 
 function drawCorridorFloor(
@@ -1419,6 +1463,8 @@ export function renderFrame(
   if (activeLevel().id === 'arena') drawMeadow(ctx, layout, m);
   else drawCorridorFloor(ctx, layout, m);
 
+  drawTreasures(ctx, m, state);
+
   const standingWalls: Rect[] = [];
   for (const r of state.obstacles) {
     if (isArenaObstaclePillar(r)) drawObstaclePillar(ctx, m, r);
@@ -1492,8 +1538,8 @@ export function renderFrame(
     );
     if (layout.splashCorridors) drawBtn(ctx, layout.splashCorridors, 'Corridors');
   } else if (state.phase === 'victory') {
-    drawOverlay(ctx, layout, 'Victory', 'Press R or tap Play Again', layout.summaryPlayAgain, 'Play Again');
+    drawOverlay(ctx, layout, 'Victory', endSubtitle(state), layout.summaryPlayAgain, 'Play Again');
   } else if (state.phase === 'defeat') {
-    drawOverlay(ctx, layout, 'Defeated', 'Press R or tap Play Again', layout.summaryPlayAgain, 'Play Again');
+    drawOverlay(ctx, layout, 'Defeated', endSubtitle(state), layout.summaryPlayAgain, 'Play Again');
   }
 }

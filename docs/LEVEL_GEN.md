@@ -16,7 +16,9 @@ All tunable numbers are in `src/levelGen/params.ts` (`CORRIDOR_GEN_PARAMS`). Siz
 | `roomCount` | [7, 9] | Rooms placed |
 | `roomSize` | [6, 11] | Room width; height uses up to 9 |
 | `roomGap` | 2 | Empty cells kept between rooms |
-| `corridorWidth` | [3, 5] | Normal corridor width (60-100 units) |
+| `corridorWidth` | [2, 3] | Normal corridor width (40-60 units); most corridors use this (DR-268) |
+| `wideCorridorChance` | 1/6 | Chance a normal corridor is wide instead |
+| `wideCorridorWidth` | [4, 5] | Wide corridor width (80-100 units) |
 | `chokepointWidth` | 2 | Chokepoint width (40 units) |
 | `chokepointCount` | 3 | Minimum chokepoint passages (sometimes one more) |
 | `loopCount` | 2 | Minimum extra connections beyond the spanning tree |
@@ -28,4 +30,4 @@ All tunable numbers are in `src/levelGen/params.ts` (`CORRIDOR_GEN_PARAMS`). Siz
 
 The start room is the room nearest the bottom-left corner. Rooms are joined by a minimum spanning tree of L-shaped corridors, then extra short connections add loops.
 
-Debug view: add `&hitboxes` to draw the planned boss room (purple ring) and treasure spots (gold diamonds). Neither affects gameplay yet; winning is still defeating all enemies.
+Debug view: add `&hitboxes` to draw the planned boss room (purple ring) and treasure spots (gold diamonds). Neither is a gameplay marker. Since v0.2.38 the boss spawns in the boss room and treasures are placed at the treasure spots.

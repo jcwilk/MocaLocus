@@ -125,7 +125,7 @@ export function buildCorridorLevel(seed: number): LevelDef {
       cellCenter(start.cx + 2, start.cy + 2),
     ],
     impSpawns: gen.enemySpots.map((s) => cellCenter(s.x, s.y)),
-    bossPresent: false,
+    bossPresent: true,
     seed: key,
     generated: gen,
     floorRects: mergeCells(gen.map, CORRIDOR_CELL, (ch) => ch !== '#'),
