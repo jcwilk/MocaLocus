@@ -295,7 +295,50 @@ function chopVerticalBody(
   };
 }
 
+// Every chop pose depends only on direction, one of three steps, and follow-through.
+const heroChopPoseCache = new Map<Facing4, (MinimalLimbPose | undefined)[]>();
+
+function cachedHeroChopPose(
+  facing: Facing4,
+  swingFrame: number,
+  fullFollowThrough: boolean,
+): MinimalLimbPose {
+  const step = heroChopStep(swingFrame);
+  if (step !== 0 && step !== 1 && step !== 2) {
+    return buildHeroChopPose(facing, swingFrame, { fullFollowThrough });
+  }
+  let poses = heroChopPoseCache.get(facing);
+  if (!poses) {
+    poses = [];
+    heroChopPoseCache.set(facing, poses);
+  }
+  const index = step * 2 + (fullFollowThrough ? 1 : 0);
+  let pose = poses[index];
+  if (!pose) {
+    pose = buildHeroChopPose(facing, swingFrame, { fullFollowThrough });
+    poses[index] = pose;
+  }
+  return pose;
+}
+
 export function heroChopPose(
+  facing: Facing4,
+  swingFrame: number,
+  opts: HeroChopPoseOpts = {},
+): MinimalLimbPose {
+  // Return an independent copy so callers cannot change the cached pose.
+  return { ...cachedHeroChopPose(facing, swingFrame, opts.fullFollowThrough !== false) };
+}
+
+export function heroChopPoseReadOnly(
+  facing: Facing4,
+  swingFrame: number,
+  fullFollowThrough = true,
+): Readonly<MinimalLimbPose> {
+  return cachedHeroChopPose(facing, swingFrame, fullFollowThrough);
+}
+
+function buildHeroChopPose(
   facing: Facing4,
   swingFrame: number,
   opts: HeroChopPoseOpts = {},

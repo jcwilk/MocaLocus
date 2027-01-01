@@ -392,10 +392,15 @@ export function findCompanionStandPoint(
   let best: { x: number; y: number; d: number } | null = null;
   for (let k = 0; k < 8; k++) {
     const angle = comp.approachSide * (Math.PI / 4) + k * (Math.PI / 4);
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
     for (let ring = minRing; ring <= maxRing; ring += 3) {
-      const px = target.x + Math.cos(angle) * ring;
-      const py = target.y + Math.sin(angle) * ring;
+      const px = target.x + cos * ring;
+      const py = target.y + sin * ring;
       if (!inArena(px, py)) continue;
+      const d = dist(px, py, comp.x, comp.y);
+      // An equal or farther point cannot replace the current best (earlier ties win).
+      if (best && d >= best.d) continue;
       if (pointBlockedByObstacle(state.obstacles, px, py, comp.bodyR)) continue;
       const face = facingFromAxes(target.x - px, target.y - py, comp.facing);
       if (!companionDrawnBladeHitsTarget(px, py, face, target, state)) continue;
@@ -405,7 +410,6 @@ export function findCompanionStandPoint(
       ) {
         continue;
       }
-      const d = dist(px, py, comp.x, comp.y);
       if (!best || d < best.d) best = { x: px, y: py, d };
     }
   }
