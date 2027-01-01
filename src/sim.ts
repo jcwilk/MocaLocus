@@ -1104,13 +1104,10 @@ export function resolveMagmaBurst(state: SimState): void {
   const standingForCover = state.obstacles;
   const standingCount = state.obstacles.length;
   const rubbleBefore = state.rubble.length;
-  const broken = smashStandingObstaclesInSlam(
-    state.obstacles,
-    state.rubble,
-    cx,
-    cy,
-    MAGMA_SLAM_RADIUS,
-  );
+  // Corridor walls are permanent: they are drawn from the generated map and must keep blocking movement.
+  const broken = (state.levelId ?? 'arena') === 'corridors'
+    ? state.obstacles
+    : smashStandingObstaclesInSlam(state.obstacles, state.rubble, cx, cy, MAGMA_SLAM_RADIUS);
   state.obstacles = broken;
   if (broken.length < standingCount) {
     for (let i = rubbleBefore; i < state.rubble.length; i++) {

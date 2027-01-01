@@ -1,3 +1,4 @@
+import { clipCorridorEnemyMove } from './corridorEnemyWalls.ts';
 import { activeLevel } from './levels.ts';
 import { followerDamageMult, AURA_RECHARGE_MULT } from './leaderGroup.ts';
 import { partyNotices } from './notice.ts';
@@ -611,7 +612,14 @@ function touchesActorBody(
 
 export const IMP_SEPARATION_MAX_STEP = 7;
 
-export function nudgeImpOffActor(imp: Imp, ax: number, ay: number, ar: number): void {
+export function nudgeImpOffActor(imp: Imp, ax: number, ay: number, ar: number, obstacles?: readonly Rect[]): void {
+  const startX = imp.x;
+  const startY = imp.y;
+  pushImpOffActor(imp, ax, ay, ar);
+  if (obstacles) clipCorridorEnemyMove(imp, startX, startY, obstacles);
+}
+
+function pushImpOffActor(imp: Imp, ax: number, ay: number, ar: number): void {
   const d = dist(imp.x, imp.y, ax, ay);
   const minD = imp.bodyR + ar;
   const gap = d - minD;
@@ -973,12 +981,21 @@ export function stepImpAi(
           if (ny < minY) {
             ny = minY;
           }
-          imp.x = nx;
-          imp.y = ny;
+          if ((state.levelId ?? 'arena') === 'corridors') {
+            const startX = imp.x;
+            const startY = imp.y;
+            imp.x = nx;
+            imp.y = ny;
+            clipCorridorEnemyMove(imp, startX, startY, deps.obstacles);
+          } else {
+            imp.x = nx;
+            imp.y = ny;
+          }
           break;
         }
         if (target.isHero && state.hero.alive) {
-          nudgeImpOffActor(imp, state.hero.x, state.hero.y, COMBAT.bodyHero);
+          nudgeImpOffActor(imp, state.hero.x, state.hero.y, COMBAT.bodyHero,
+            (state.levelId ?? 'arena') === 'corridors' ? deps.obstacles : undefined);
         }
         const block = obstacleBlockingPath(imp, ringPt.x, ringPt.y, deps.obstacles);
         if (block) {

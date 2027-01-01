@@ -1,3 +1,6 @@
+import { buildCorridorLevel } from '../levels.ts';
+import { feetOverlapObstacle, pushFeetFromFacingClipped } from '../combat.ts';
+import { resolveMagmaBurst } from '../sim.ts';
 import { allyLabelAlpha } from '../allyLabels.ts';
 import { computeRenderMetrics } from '../render.ts';
 import { emptyInput, stepSimulation } from '../sim.ts';
@@ -1919,3 +1922,152 @@ SCENARIOS.push({
       if (!labelWatch.seen.has(key)) return 'corridor label check missing: ' + key;
   },
 });
+
+// ---- v0.2.45: corridor walls remain solid for every enemy ----
+SCENARIOS.push({
+  name: 'corridors-enemies-collide-with-walls',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect() {
+    for (const seed of [1, 2, 3, 7]) {
+      const s = createInitialState('corridors', seed);
+      setActiveLevelForState(s);
+      const level = buildCorridorLevel(seed);
+      s.phase = 'playing';
+      s.introTimer = 0;
+      s.paused = false;
+      const groups = s.leaderGroups ?? [];
+      const home = { x: s.hero.x, y: s.hero.y };
+      const free = (x: number, y: number, r: number) => !feetOverlapObstacle(x, y, r, level.obstacles);
+      const entities = () => [...s.imps, s.boss];
+      const previous = new Map(entities().map((e) => [e.id, { x: e.x, y: e.y }]));
+      let bursts = 0;
+      let bossMoved = 0;
+      let hits = 0;
+
+      for (let f = 0; f < 60 * 60; f++) {
+        const t = f / 60;
+        s.hero.hp = s.hero.maxHp = 100000;
+        for (const c of s.companions) if (c.alive && !c.ko) c.hp = c.maxHp = 100000;
+        for (const imp of s.imps) if (imp.alive && imp.hp < imp.maxHp * 0.6) imp.hp = imp.maxHp;
+        if (s.boss.hp < s.boss.maxHp * 0.6) s.boss.hp = s.boss.maxHp;
+
+        if (f === 5 * 60 || (t >= 5 && f % 180 === 0)) {
+          const slot = Math.floor((t - 5) / 3);
+          const g = groups[slot % Math.max(1, groups.length)];
+          let target: { x: number; y: number } | undefined;
+          if (slot % 4 === 3) target = home;
+          else if (slot % 5 === 4 && t > 12) target = s.boss;
+          else if (g) target = s.imps.find((i) => i.id === g.leaderId && i.alive) ?? s.imps.find((i) => i.alive);
+          if (target) {
+            let placed = false;
+            for (const [dx, dy] of [[0, 65], [0, -65], [65, 0], [-65, 0], [0, 35], [0, 0]] as const) {
+              if (free(target.x + dx, target.y + dy, 10)) {
+                s.hero.x = target.x + dx;
+                s.hero.y = target.y + dy;
+                for (const c of s.companions) {
+                  if (target === s.boss || slot % 4 !== 3) {
+                    c.x = s.hero.x;
+                    c.y = s.hero.y;
+                  }
+                }
+                placed = true;
+                break;
+              }
+            }
+            if (!placed) {
+              s.hero.x = home.x;
+              s.hero.y = home.y;
+            }
+          }
+        }
+        // Visit the boss early so its slams happen during every run.
+        if (f === 8 * 60 || f === 9 * 60 || f === 10 * 60 || f === 11 * 60) {
+          if (f === 8 * 60) {
+            s.hero.x = s.boss.x;
+            s.hero.y = s.boss.y;
+            for (const c of s.companions) {
+              c.x = s.boss.x;
+              c.y = s.boss.y;
+            }
+            s.nextWindupAt = s.elapsed;
+          }
+        }
+        if (f === 40 * 60) {
+          const leader = s.imps.find((i) => i.groupRole === 'leader' && i.alive);
+          if (leader) {
+            leader.hp = 0;
+            leader.alive = false;
+          }
+        }
+        // Knock a nearby enemy back once per second to exercise knockback as well.
+        if (f > 0 && f % 60 === 0) {
+          const near = s.imps.find((i) => i.alive && Math.hypot(i.x - s.hero.x, i.y - s.hero.y) < 80);
+          if (near) {
+            applyKnockbackForWallScenario(s, near);
+          }
+        }
+
+        const input = emptyInput();
+        input.attack = f % 30 === 0;
+        const a = t * 0.7;
+        input.moveAxis = { x: Math.round(Math.cos(a)) as -1 | 0 | 1, y: Math.round(Math.sin(a)) as -1 | 0 | 1 };
+        const bossBefore = { x: s.boss.x, y: s.boss.y, state: s.boss.state };
+        stepSimulation(s, 1 / 60, input);
+        if (bossBefore.state === 'detonate' && (s.boss.state as string) !== 'detonate') bursts++;
+        bossMoved += Math.hypot(s.boss.x - bossBefore.x, s.boss.y - bossBefore.y);
+        hits = s.stats.damageTaken;
+
+        if (s.obstacles.length !== level.obstacles.length)
+          return 'seed ' + seed + ': boss removed corridor wall collision at ' + s.elapsed.toFixed(2) + 's';
+        for (const e of entities()) {
+          const p = previous.get(e.id)!;
+          if (e.alive) {
+            const d = Math.hypot(e.x - p.x, e.y - p.y);
+            const steps = Math.max(1, Math.ceil(d / 3));
+            if (feetOverlapObstacle(e.x, e.y, e.bodyR - 0.05, level.obstacles))
+              return 'seed ' + seed + ': ' + e.id + ' inside a wall at ' + s.elapsed.toFixed(2) + 's (' + e.x.toFixed(1) + ',' + e.y.toFixed(1) + ')';
+            if (d > 0) {
+              for (let k = 1; k < steps; k++) {
+                const x = p.x + (e.x - p.x) * k / steps;
+                const y = p.y + (e.y - p.y) * k / steps;
+                if (feetOverlapObstacle(x, y, 0.01, level.obstacles))
+                  return 'seed ' + seed + ': ' + e.id + ' crossed a wall at ' + s.elapsed.toFixed(2) + 's';
+              }
+            }
+          }
+          p.x = e.x;
+          p.y = e.y;
+        }
+        if (s.phase !== 'playing') return 'seed ' + seed + ': corridor run ended early with ' + s.phase;
+      }
+      if (bossMoved < 5) return 'seed ' + seed + ': boss never moved';
+      if (hits <= 0) return 'seed ' + seed + ': party did not engage in combat';
+
+      // Force a final slam beside the boss-room walls as well.
+      resolveMagmaBurst(s);
+      if (s.obstacles.length !== level.obstacles.length)
+        return 'seed ' + seed + ': magma burst removed corridor walls';
+      if (bursts === 0) return 'seed ' + seed + ': no natural boss magma burst occurred';
+    }
+
+    // Arena pillars remain destructible.
+    const arena = createInitialState('arena');
+    setActiveLevelForState(arena);
+    const pillar = arena.obstacles[0];
+    if (pillar) {
+      const count = arena.obstacles.length;
+      arena.boss.x = pillar.x + pillar.w / 2;
+      arena.boss.y = pillar.y + pillar.h / 2 - 28;
+      resolveMagmaBurst(arena);
+      if (arena.obstacles.length >= count) return 'arena magma burst no longer breaks obstacles';
+    }
+  },
+});
+
+function applyKnockbackForWallScenario(s: SimState, imp: SimState['imps'][0]): void {
+  const facing = s.hero.facing;
+  pushFeetFromFacingClipped(imp, facing, 12, s.obstacles, [], buildCorridorLevel(s.levelSeed ?? 1).walkBounds);
+}
