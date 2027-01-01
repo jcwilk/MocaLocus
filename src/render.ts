@@ -266,6 +266,53 @@ function drawObstacleWallGroup(ctx: CanvasRenderingContext2D, m: RenderMetrics, 
   }
 }
 
+export const BREAKABLE_FILL = {
+  crate: '#d9a95b',
+  barrier: '#e8dcc0',
+  divider: '#e8dcc0',
+} as const;
+export const BREAKABLE_RUBBLE_FILL = '#a58b66';
+
+function drawCorridorBreakable(ctx: CanvasRenderingContext2D, m: RenderMetrics, r: Rect): void {
+  if (!r.breakable) return;
+  const clipped = clipObstacleToPlaySurface(r);
+  if (!clipped) return;
+  const tl = worldToScreen(clipped.x, clipped.y, m);
+  const w = s(m, clipped.w);
+  const h = s(m, clipped.h);
+  ctx.save();
+  ctx.fillStyle = BREAKABLE_FILL[r.breakable];
+  ctx.fillRect(tl.x, tl.y, w, h);
+  ctx.beginPath();
+  ctx.rect(tl.x, tl.y, w, h);
+  ctx.clip();
+  ctx.strokeStyle = '#6f5538';
+  ctx.lineWidth = Math.max(1, s(m, 2));
+  ctx.strokeRect(tl.x + 1, tl.y + 1, Math.max(0, w - 2), Math.max(0, h - 2));
+  ctx.beginPath();
+  if (r.breakable === 'crate') {
+    ctx.moveTo(tl.x, tl.y);
+    ctx.lineTo(tl.x + w, tl.y + h);
+    ctx.moveTo(tl.x + w, tl.y);
+    ctx.lineTo(tl.x, tl.y + h);
+  } else {
+    const horizontal = w >= h;
+    for (const f of [0.28, 0.72]) {
+      const pts = horizontal
+        ? [[f, 0], [f - 0.06, 0.3], [f + 0.04, 0.55], [f - 0.03, 1]]
+        : [[0, f], [0.3, f - 0.06], [0.55, f + 0.04], [1, f - 0.03]];
+      pts.forEach((p, i) => {
+        const x = tl.x + p[0]! * w;
+        const y = tl.y + p[1]! * h;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
 const RUBBLE_FILL = '#686870';
 
 function rubbleChunkLayout(r: Rect): Rect[] {
@@ -293,7 +340,7 @@ function drawRubblePile(ctx: CanvasRenderingContext2D, m: RenderMetrics, r: Rect
     const clipped = clipObstacleToPlaySurface(chunk);
     if (!clipped) continue;
     const tl = worldToScreen(clipped.x, clipped.y, m);
-    ctx.fillStyle = RUBBLE_FILL;
+    ctx.fillStyle = activeLevel().id === 'corridors' && r.breakable ? BREAKABLE_RUBBLE_FILL : RUBBLE_FILL;
     ctx.fillRect(tl.x, tl.y, s(m, clipped.w), s(m, clipped.h));
   }
 }
@@ -1592,11 +1639,14 @@ export function renderFrame(
   drawLeaderAuras(ctx, m, state);
 
   const standingWalls: Rect[] = [];
+  const breakables: Rect[] = [];
   for (const r of state.obstacles) {
-    if (isArenaObstaclePillar(r)) drawObstaclePillar(ctx, m, r);
+    if (activeLevel().id === 'corridors' && r.breakable) breakables.push(r);
+    else if (isArenaObstaclePillar(r)) drawObstaclePillar(ctx, m, r);
     else standingWalls.push(r);
   }
   if (standingWalls.length > 0) drawObstacleWallGroup(ctx, m, standingWalls);
+  for (const b of breakables) drawCorridorBreakable(ctx, m, b);
   for (const pile of state.rubble) {
     drawRubblePile(ctx, m, pile);
   }

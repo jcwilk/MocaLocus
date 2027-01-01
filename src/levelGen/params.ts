@@ -37,6 +37,17 @@ export interface CorridorGenParams {
   followersPerGroup: number;
   /** Rooms in a group's patrol route. */
   groupRouteRooms: number;
+  /** Breakable crates and cracked barriers placed in room corners (DR-273). */
+  breakableRoomObjectCount: number;
+  /** Breakable interior dividing walls that open shortcuts (DR-273). */
+  breakableDividerCount: number;
+  /** Width of the passage opened by a broken divider. */
+  breakableDividerWidth: number;
+  /** Maximum thickness of an interior wall that can become a divider. */
+  breakableDividerMaxThickness: number;
+  /** Minimum walking distance saved by opening a divider, in cells. */
+  breakableDividerFallbackMaxThickness: number;
+  breakableDividerMinSaving: number;
   /** Generation attempts before falling back to the best attempt. */
   maxAttempts: number;
 }
@@ -62,5 +73,11 @@ export const CORRIDOR_GEN_PARAMS: CorridorGenParams = {
   groupCount: [1, 2],
   followersPerGroup: 3,
   groupRouteRooms: 3,
+  breakableRoomObjectCount: 3,
+  breakableDividerCount: 2,
+  breakableDividerWidth: 3,
+  breakableDividerMaxThickness: 3,
+  breakableDividerFallbackMaxThickness: 5,
+  breakableDividerMinSaving: 6,
   maxAttempts: 40,
 };

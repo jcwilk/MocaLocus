@@ -29,9 +29,17 @@ All tunable numbers are in `src/levelGen/params.ts` (`CORRIDOR_GEN_PARAMS`). Siz
 | `enemyMinRoomSteps` | 2 | Clusters stay at least this many connections from the start room |
 | `treasureCount` | [0, 3] | Treasure spots placed in non-start rooms (data only) |
 | `bossDepthBand` | [0.6, 0.9] | Boss room chosen within this percentile band of walking distance from the start, never the deepest room (data only) |
+| `breakableRoomObjectCount` | 3 | Breakable crates and cracked barriers in closed room corners, starting with the boss room (DR-273) |
+| `breakableDividerCount` | 2 | Breakable interior dividing walls between open areas that become shortcuts (DR-273) |
+| `breakableDividerWidth` | 3 | Width of the passage opened by destroying a divider; 60 units fits the boss |
+| `breakableDividerMaxThickness` | 3 | Maximum thickness of an interior wall eligible to become a breakable divider |
+| `breakableDividerFallbackMaxThickness` | 5 | Fallback maximum thickness when a map has too few aligned thin walls |
+| `breakableDividerMinSaving` | 6 | Minimum walking distance a divider shortcut must save |
 | `maxAttempts` | 40 | Retries with derived seeds if a layout misses the loop/chokepoint targets |
 
 The start room is the room nearest the bottom-left corner. Rooms are joined by a minimum spanning tree of L-shaped corridors, then extra short connections add loops.
+
+Since v0.2.47 (DR-273), each seed deterministically places light, cracked breakable objects: only the boss magma burst turns them into walkable rubble, removing their collision in the same step; all other cavern walls remain solid, and every room can be reached without breaking anything.
 
 Debug view: add `&hitboxes` to draw the planned boss room (purple ring) and treasure spots (gold diamonds). Neither is a gameplay marker. Since v0.2.38 the boss spawns in the boss room and treasures are placed at the treasure spots.
 
