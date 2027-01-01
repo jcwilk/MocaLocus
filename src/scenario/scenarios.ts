@@ -11,6 +11,7 @@ import type { ScenarioBot } from './bots.ts';
 import { planArenaPath, impWalkSpec } from '../arenaPath.ts';
 import { activeLevel, setActiveLevelForState, CORRIDOR_CELL } from '../levels.ts';
 import { createInitialState } from '../sim.ts';
+import { followButtonVisible, holdButtonVisible, isHolding, orderFollow, orderHold } from '../companionOrders.ts';
 
 function playingArena(s: SimState): void {
   s.phase = 'playing';
@@ -1129,3 +1130,234 @@ SCENARIOS.push(...V0239_SCENARIOS);
 export function scenarioByName(name: string): ScenarioDefinition | undefined {
   return SCENARIOS.find((s) => s.name === name);
 }
+// ---- v0.2.40: companion Hold / Follow orders ----
+const orderWatch = {
+  log: [] as string[],
+  vis: [] as string[],
+  holdDrift: 0,
+  holderHits: 0,
+  holderHpLost: 0,
+  enemyStartHp: 0,
+  enemyMinHeroDist: 1e9,
+  enemyCrossed: false,
+  reset() {
+    this.log = [];
+    this.vis = [];
+    this.holdDrift = 0;
+    this.holderHits = 0;
+    this.holderHpLost = 0;
+    this.enemyMinHeroDist = 1e9;
+    this.enemyCrossed = false;
+  },
+};
+
+function ordersArena(s: SimState): void {
+  playingArena(s);
+  parkBoss(s, 900, 40);
+  s.boss.state = 'idle';
+  for (const i of s.imps) {
+    i.x = 40;
+    i.y = 40;
+    i.alive = false;
+    i.hp = 0;
+  }
+  s.hero.x = 480;
+  s.hero.y = 380;
+  s.hero.facing = 'right';
+  s.companions.forEach((c, k) => {
+    c.x = 440 - k * 10;
+    c.y = 360 + k * 20;
+    c.stance = 'aggressive';
+  });
+}
+
+function holdingIds(s: SimState): string {
+  return s.companions.filter((c) => isHolding(c)).map((c) => c.id.slice(5)).join('+') || 'none';
+}
+
+function orderScript(steps: { at: number; order: 'hold' | 'follow' }[]): ScenarioBot {
+  return (state, input) => {
+    void input;
+    for (const st of steps) {
+      const key = st.order + st.at;
+      if (Math.abs(state.elapsed - st.at) < 1 / 120 && !(orderWatch as any)[key]) {
+        (orderWatch as any)[key] = true;
+        if (st.order === 'hold') orderHold(state);
+        else orderFollow(state);
+        orderWatch.log.push(st.order + ':' + holdingIds(state));
+        orderWatch.vis.push('H' + (holdButtonVisible(state) ? 1 : 0) + 'F' + (followButtonVisible(state) ? 1 : 0));
+      }
+    }
+  };
+}
+
+function resetOrderKeys(): void {
+  for (const k of Object.keys(orderWatch)) if (/^(hold|follow)[0-9]/.test(k)) delete (orderWatch as any)[k];
+}
+
+/** Find a straight 40-unit-wide passage: returns center point and axis. */
+function findNarrowPassage(s: SimState): { x: number; y: number; horizontal: boolean } | null {
+  const g = genOf(s);
+  const C = CORRIDOR_CELL;
+  const floor = (cx: number, cy: number) => g.map[cy]?.[cx] === '.';
+  for (let cy = 2; cy < g.map.length - 2; cy++) {
+    for (let cx = 2; cx < g.map[cy]!.length - 2; cx++) {
+      if (!floor(cx, cy) || !floor(cx + 1, cy)) continue;
+      // horizontal passage: walls above and below, open left/right for 3 cells
+      let horiz = true;
+      for (let k = -2; k <= 3 && horiz; k++) {
+        if (!floor(cx + k, cy) || !floor(cx + k, cy + 1) || floor(cx + k, cy - 1) || floor(cx + k, cy + 2)) horiz = false;
+      }
+      if (horiz && !floor(cx, cy - 1) && !floor(cx + 1, cy + 2)) {
+        return { x: (cx + 1) * C, y: (cy + 1) * C, horizontal: true };
+      }
+    }
+  }
+  for (let cy = 2; cy < g.map.length - 2; cy++) {
+    for (let cx = 2; cx < g.map[cy]!.length - 2; cx++) {
+      let vert = true;
+      for (let k = -2; k <= 3 && vert; k++) {
+        if (!floor(cx, cy + k) || !floor(cx + 1, cy + k) || floor(cx - 1, cy + k) || floor(cx + 2, cy + k)) vert = false;
+      }
+      if (vert) return { x: (cx + 1) * C, y: (cy + 1) * C, horizontal: false };
+    }
+  }
+  return null;
+}
+
+const V0240_SCENARIOS: ScenarioDefinition[] = [
+  {
+    name: 'orders-hold-follow-sequence',
+    duration: 8,
+    setup(s) {
+      ordersArena(s);
+      orderWatch.reset();
+      resetOrderKeys();
+      orderWatch.vis.push('H' + (holdButtonVisible(s) ? 1 : 0) + 'F' + (followButtonVisible(s) ? 1 : 0));
+    },
+    bots: [
+      botStandStill,
+      orderScript([
+        { at: 0.5, order: 'hold' },
+        { at: 1.5, order: 'hold' },
+        { at: 2.5, order: 'follow' },
+        { at: 3.5, order: 'hold' },
+        { at: 4.5, order: 'hold' },
+        { at: 5.5, order: 'hold' },
+        { at: 6.5, order: 'follow' },
+      ]),
+    ],
+    expect() {
+      const want = [
+        'hold:front',
+        'hold:front+flank',
+        'follow:flank',
+        'hold:flank+back',
+        'hold:front+flank+back',
+        'hold:front+flank+back',
+        'follow:front+flank',
+      ];
+      const got = orderWatch.log.join(' ');
+      if (got !== want.join(' ')) return 'order sequence ' + got + ' expected ' + want.join(' ');
+      const vis = orderWatch.vis.join(' ');
+      const wantVis = 'H1F0 H1F1 H1F1 H1F1 H1F1 H0F1 H0F1 H1F1';
+      if (vis !== wantVis) return 'button visibility ' + vis + ' expected ' + wantVis;
+    },
+  },
+  {
+    name: 'orders-holder-stays-and-fights',
+    duration: 10,
+    setup(s) {
+      ordersArena(s);
+      orderWatch.reset();
+      resetOrderKeys();
+      const imp = s.imps[0]!;
+      imp.alive = true;
+      imp.hp = imp.maxHp = 60;
+      imp.x = 700;
+      imp.y = 380;
+      orderWatch.enemyStartHp = imp.hp;
+      s.companions[1]!.alive = false;
+      s.companions[2]!.alive = false;
+    },
+    bots: [
+      botStandStill,
+      orderScript([{ at: 0.3, order: 'hold' }]),
+      (state) => {
+        const holder = state.companions.find((c) => isHolding(c));
+        if (!holder || state.elapsed < 1.5) return;
+        orderWatch.holdDrift = Math.max(
+          orderWatch.holdDrift,
+          Math.hypot(holder.x - holder.holdAnchorX, holder.y - holder.holdAnchorY),
+        );
+        const imp = state.imps[0]!;
+        if (imp.hp < orderWatch.enemyStartHp) orderWatch.holderHits++;
+      },
+    ],
+    expect({ state }) {
+      const holder = state.companions.find((c) => isHolding(c));
+      if (!holder) return 'no holder';
+      const ahead = holder.holdAnchorX - state.hero.x;
+      if (ahead < 20) return 'hold spot not ahead of the hero (' + ahead.toFixed(0) + ')';
+      if (orderWatch.holdDrift > 30) return 'holder left its spot by ' + orderWatch.holdDrift.toFixed(0);
+      if (state.imps[0]!.hp >= orderWatch.enemyStartHp) return 'holder never hit the approaching enemy';
+    },
+  },
+  {
+    name: 'orders-holder-blocks-chokepoint',
+    duration: 12,
+    setup(s) {
+      loadCorridors(s, 1);
+      orderWatch.reset();
+      resetOrderKeys();
+      for (const i of s.imps) {
+        i.alive = false;
+        i.hp = 0;
+      }
+      const pass = findNarrowPassage(s);
+      (orderWatch as any).pass = pass;
+      if (!pass) return;
+      const ax = pass.horizontal ? 1 : 0;
+      const ay = pass.horizontal ? 0 : 1;
+      s.hero.x = pass.x + ax * 70;
+      s.hero.y = pass.y + ay * 70;
+      s.hero.facing = pass.horizontal ? 'left' : 'up';
+      s.companions.forEach((c, k) => {
+        c.x = s.hero.x + ax * (30 + k * 20);
+        c.y = s.hero.y + ay * (30 + k * 20);
+      });
+      const imp = s.imps[0]!;
+      imp.alive = true;
+      imp.hp = imp.maxHp = 400;
+      imp.dormant = false;
+      imp.x = pass.x - ax * 90;
+      imp.y = pass.y - ay * 90;
+    },
+    bots: [
+      botStandStill,
+      orderScript([
+        { at: 0.3, order: 'hold' },
+        { at: 0.6, order: 'hold' },
+        { at: 0.9, order: 'hold' },
+      ]),
+      (state) => {
+        const pass = (orderWatch as any).pass as { x: number; y: number; horizontal: boolean } | null;
+        const imp = state.imps[0]!;
+        if (!pass || !imp.alive || state.elapsed < 0.5) return;
+        const ax = pass.horizontal ? 1 : 0;
+        const ay = pass.horizontal ? 0 : 1;
+        const along = (imp.x - pass.x) * ax + (imp.y - pass.y) * ay;
+        if (along > 20) orderWatch.enemyCrossed = true;
+        orderWatch.enemyMinHeroDist = Math.min(orderWatch.enemyMinHeroDist, Math.hypot(imp.x - state.hero.x, imp.y - state.hero.y));
+      },
+    ],
+    expect({ state }) {
+      const pass = (orderWatch as any).pass;
+      if (!pass) return 'no 40-unit passage found';
+      const holder = state.companions.find((c) => isHolding(c));
+      if (!holder) return 'no holder';
+      if (orderWatch.enemyCrossed) return 'enemy got past the holder';
+    },
+  },
+];
+SCENARIOS.push(...V0240_SCENARIOS);

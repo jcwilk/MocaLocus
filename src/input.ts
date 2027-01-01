@@ -42,6 +42,8 @@ export class InputManager {
   private pointerRoles = new Map<number, PointerRole>();
   private stickVector = { dx: 0, dy: 0, active: false };
   private pendingTouchAttack = false;
+  private pendingOrder: 'hold' | 'follow' | null = null;
+  getOrderButtons: (() => { hold: boolean; follow: boolean }) | null = null;
   private dodgeArena: { x: number; y: number } | null = null;
   private getPaused = (): boolean => false;
   private getPhase = (): GamePhase => 'splash';
@@ -139,14 +141,26 @@ export class InputManager {
     layout: HudLayout,
   ): boolean {
     const tc = layout.touchControls;
-    if (!tc.visible || this.getPhase() !== 'playing') return false;
+    if (this.getPhase() !== 'playing' || this.getPaused()) return false;
+    const orders = this.getOrderButtons?.() ?? { hold: true, follow: true };
+    if (orders.hold && pointInRect(p.x, p.y, tc.holdBtn)) {
+      this.pendingOrder = 'hold';
+      this.pointerRoles.set(e.pointerId, 'attack');
+      return true;
+    }
+    if (orders.follow && pointInRect(p.x, p.y, tc.followBtn)) {
+      this.pendingOrder = 'follow';
+      this.pointerRoles.set(e.pointerId, 'attack');
+      return true;
+    }
+    if (!tc.visible) return false;
 
-    if (pointInRect(p.x, p.y, tc.attackBtn)) {
+    if (tc.touchVisible && pointInRect(p.x, p.y, tc.attackBtn)) {
       this.pendingTouchAttack = true;
       this.pointerRoles.set(e.pointerId, 'attack');
       return true;
     }
-    if (pointInRect(p.x, p.y, tc.stickHit)) {
+    if (tc.touchVisible && pointInRect(p.x, p.y, tc.stickHit)) {
       this.pointerRoles.set(e.pointerId, 'stick');
       this.updateStickFromPointer(p, tc);
       try {
@@ -257,7 +271,9 @@ export class InputManager {
     }
 
     const edge = (k: string) => this.edges.has(k);
-    if (edge('h') && phase === 'playing') sim.toggleHitboxes = true;
+    // v0.2.40: H holds, F follows (hitbox debug view stays on the ?hitboxes URL flag).
+    if (edge('h') && phase === 'playing' && !paused) sim.orderHold = true;
+    if (edge('f') && phase === 'playing' && !paused) sim.orderFollow = true;
     if (edge('r')) sim.restart = true;
     if (edge('p') || edge('escape')) sim.togglePause = true;
     if (edge('enter')) sim.startPlay = true;
@@ -295,6 +311,9 @@ export class InputManager {
       sim.attack = true;
       this.pendingTouchAttack = false;
     }
+    if (this.pendingOrder === 'hold') sim.orderHold = true;
+    if (this.pendingOrder === 'follow') sim.orderFollow = true;
+    this.pendingOrder = null;
 
     if (paused && this.dodgeArena) {
       sim.dodgeAim = {

@@ -1,3 +1,4 @@
+import { followButtonVisible, holdButtonVisible } from './companionOrders.ts';
 import {
   createInitialState,
   emptyInput,
@@ -50,6 +51,10 @@ function main(): void {
 
   const inputMgr = new InputManager();
   inputMgr.attach(canvas);
+  inputMgr.getOrderButtons = () => ({
+    hold: holdButtonVisible(state),
+    follow: followButtonVisible(state),
+  });
 
   const initialScenario = parseScenarioUrl(window.location.search);
   const urlLevel = initialScenario ?? 'arena';

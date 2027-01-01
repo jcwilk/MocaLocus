@@ -1,3 +1,4 @@
+import { followButtonVisible, holdButtonVisible, isHolding } from './companionOrders.ts';
 import {
   isArenaObstaclePillar,
   BODY_HURTBOXES,
@@ -847,6 +848,25 @@ const STANCE_ICON: Record<CompanionStance, string> = {
   hold: '🛡',
 };
 
+function drawHoldMarker(ctx: CanvasRenderingContext2D, m: RenderMetrics, c: SimState['companions'][0]): void {
+  const p = worldToScreen(c.x, c.y, m);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 214, 92, 0.9)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y + 2, 13, 6, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255, 214, 92, 0.95)';
+  ctx.fillRect(p.x + 11, p.y - 20, 2, 20);
+  ctx.beginPath();
+  ctx.moveTo(p.x + 13, p.y - 20);
+  ctx.lineTo(p.x + 22, p.y - 16);
+  ctx.lineTo(p.x + 13, p.y - 12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawCompanion(
   ctx: CanvasRenderingContext2D,
   m: RenderMetrics,
@@ -1090,6 +1110,9 @@ function drawHud(
   if (layout.touchControls.visible && state.phase === 'playing') {
     drawTouchControls(ctx, layout.touchControls, touchStickVisual);
   }
+  if (state.phase === 'playing' && !state.paused) {
+    drawOrderButtons(ctx, layout.touchControls, state);
+  }
 
   for (let i = 0; i < state.companions.length; i++) {
     const comp = state.companions[i]!;
@@ -1111,6 +1134,19 @@ function drawHud(
       ctx.fillRect(pip.x, pip.y, pip.w * ratio, pip.h);
     }
   }
+}
+
+function drawOrderButtons(
+  ctx: CanvasRenderingContext2D,
+  tc: TouchControlsLayout,
+  state: SimState,
+): void {
+  const desktop = !tc.touchVisible;
+  ctx.save();
+  ctx.globalAlpha = 0.9;
+  if (holdButtonVisible(state)) drawBtn(ctx, tc.holdBtn, desktop ? 'Hold H' : 'Hold');
+  if (followButtonVisible(state)) drawBtn(ctx, tc.followBtn, desktop ? 'Follow F' : 'Follow');
+  ctx.restore();
 }
 
 function drawTouchControls(
@@ -1571,7 +1607,10 @@ export function renderFrame(
     layers.push({
       sortY: c.y,
       tie: `d-${c.id}`,
-      draw: () => drawCompanion(ctx, m, c),
+      draw: () => {
+        if (c.alive && !c.ko && isHolding(c)) drawHoldMarker(ctx, m, c);
+        drawCompanion(ctx, m, c);
+      },
     });
   }
   layers.sort((a, b) => a.sortY - b.sortY || a.tie.localeCompare(b.tie));
