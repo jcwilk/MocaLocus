@@ -16,8 +16,8 @@ import {
   type ArenaCamera,
 } from './viewport.ts';
 import * as audio from './audio.ts';
-import { setActiveLevel, type LevelId } from './levels.ts';
-import { buildScenarioUrl, parseScenarioUrl } from './scenarioUrl.ts';
+import { setActiveLevelForState, type LevelId } from './levels.ts';
+import { buildScenarioUrl, parseScenarioUrl, parseSeedUrl } from './scenarioUrl.ts';
 import { applyArtifactScene, freezeArtifactVisualFrame } from './demoSnapshot.ts';
 import type { CompanionStance, QueuedActionKind, SimState } from './types.ts';
 
@@ -53,10 +53,26 @@ function main(): void {
 
   const initialScenario = parseScenarioUrl(window.location.search);
   const urlLevel = initialScenario ?? 'arena';
-  let state: SimState = createInitialState(urlLevel);
+  const urlSeed = parseSeedUrl(window.location.search);
+  let state: SimState = createInitialState(urlLevel, urlSeed ?? undefined);
   if (initialScenario) {
-    stepSimulation(state, FIXED_DT, { ...emptyInput(), startPlay: true, startLevel: initialScenario });
+    stepSimulation(state, FIXED_DT, {
+      ...emptyInput(),
+      startPlay: true,
+      startLevel: initialScenario,
+      startSeed: urlSeed,
+    });
   }
+  /** Corridors always show their seed in the URL; a freshly generated seed replaces the current entry. */
+  function syncSeedUrl(mode: 'replace' | 'push' = 'replace'): void {
+    if ((state.levelId ?? 'arena') !== 'corridors' || state.levelSeed == null) return;
+    const next = buildScenarioUrl(window.location, 'corridors', state.levelSeed);
+    const current = window.location.pathname + window.location.search + window.location.hash;
+    if (next === current) return;
+    if (mode === 'push') window.history.pushState(null, '', next);
+    else window.history.replaceState(null, '', next);
+  }
+  if (initialScenario === 'corridors') syncSeedUrl('replace');
   let arenaCamera: ArenaCamera = arenaCameraFromHero(state.hero);
   inputMgr.setGameStateAccessors(() => state.paused, () => state.phase);
   inputMgr.setCompanionAccessor(() => state.companions);
@@ -100,12 +116,21 @@ function main(): void {
       audio.toggleMute();
     }
     const wasSplash = state.phase === 'splash';
+    const seedBefore = state.levelSeed;
+    const phaseBefore = state.phase;
     stepSimulation(state, FIXED_DT, sim);
+    if (
+      (phaseBefore === 'victory' || phaseBefore === 'defeat') &&
+      state.phase === 'playing' &&
+      state.levelSeed !== seedBefore
+    ) {
+      syncSeedUrl('replace');
+    }
     if (wasSplash && state.phase !== 'splash') {
       arenaCamera = createArenaCamera(state.hero.x, state.hero.y);
       inputMgr.setArenaCamera(arenaCamera);
       const id: LevelId = state.levelId ?? 'arena';
-      const next = buildScenarioUrl(window.location, id);
+      const next = buildScenarioUrl(window.location, id, state.levelSeed);
       const current = window.location.pathname + window.location.search + window.location.hash;
       if (next !== current) window.history.pushState(null, '', next);
     }
@@ -143,7 +168,7 @@ function main(): void {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     layout = computeHudLayout(window.innerWidth, window.innerHeight, state.paused);
-    setActiveLevel(state.levelId ?? 'arena');
+    setActiveLevelForState(state);
     arenaCamera = stepArenaCamera(arenaCamera, state.hero.x, state.hero.y, layout, dt);
     inputMgr.setArenaCamera(arenaCamera);
     step(dt);
@@ -215,8 +240,12 @@ function main(): void {
       setPartyCompanionStance(state, stance);
     },
     restart() {
-      state = createInitialState(state.levelId ?? urlLevel);
+      state = createInitialState(
+        state.levelId ?? urlLevel,
+        state.levelId === 'corridors' ? undefined : state.levelSeed,
+      );
       state.phase = 'playing';
+      syncSeedUrl('replace');
       arenaCamera = createArenaCamera(state.hero.x, state.hero.y);
       inputMgr.setArenaCamera(arenaCamera);
     },
@@ -225,11 +254,13 @@ function main(): void {
   window.addEventListener('popstate', () => {
     const id = parseScenarioUrl(window.location.search);
     const debug = state.debugHitboxes;
-    state = createInitialState(id ?? 'arena');
+    const seed = parseSeedUrl(window.location.search);
+    state = createInitialState(id ?? 'arena', seed ?? undefined);
     state.debugHitboxes = debug;
     if (id) {
-      stepSimulation(state, FIXED_DT, { ...emptyInput(), startPlay: true, startLevel: id });
+      stepSimulation(state, FIXED_DT, { ...emptyInput(), startPlay: true, startLevel: id, startSeed: seed });
     }
+    if (id === 'corridors') syncSeedUrl('replace');
     accum = 0;
     inputMgr.uiHitQueue.length = 0;
     arenaCamera = createArenaCamera(state.hero.x, state.hero.y);

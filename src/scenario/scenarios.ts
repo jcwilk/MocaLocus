@@ -9,7 +9,7 @@ import { botApproachBossChop, botKiteBossWindup, botStandStill } from './bots.ts
 import type { ScenarioDefinition } from './types.ts';
 import type { ScenarioBot } from './bots.ts';
 import { planArenaPath, impWalkSpec } from '../arenaPath.ts';
-import { activeLevel, setActiveLevel, CORRIDOR_CELL } from '../levels.ts';
+import { activeLevel, setActiveLevelForState, CORRIDOR_CELL } from '../levels.ts';
 import { createInitialState } from '../sim.ts';
 
 function playingArena(s: SimState): void {
@@ -417,36 +417,56 @@ export const SCENARIOS: ScenarioDefinition[] = [
 ];
 
 
-/** Scenario 2: switch the fresh state to the corridor level. */
-function loadCorridors(s: SimState): void {
-  const fresh = createInitialState('corridors');
+/** Scenario 2: switch the fresh state to a generated corridor level with a fixed seed. */
+function loadCorridors(s: SimState, seed: number): void {
+  const fresh = createInitialState('corridors', seed);
   Object.assign(s, fresh);
-  setActiveLevel('corridors');
+  setActiveLevelForState(s);
   s.phase = 'playing';
   s.paused = false;
   s.introTimer = 0;
   s.elapsed = 0;
 }
 
-const cellPt = (col: number, row: number) => ({ x: (col + 0.5) * CORRIDOR_CELL, y: (row + 0.5) * CORRIDOR_CELL });
-
-/** Top-right room (far side from the bottom-left start). */
-function inFarRoom(x: number, y: number): boolean {
-  return x >= 46 * CORRIDOR_CELL && x <= 58 * CORRIDOR_CELL && y >= 3 * CORRIDOR_CELL && y <= 15 * CORRIDOR_CELL;
+function genOf(s: SimState) {
+  setActiveLevelForState(s);
+  return activeLevel().generated!;
 }
 
-/** Bottom-left start room. */
-function inStartRoom(x: number, y: number): boolean {
-  return x >= 2 * CORRIDOR_CELL && x <= 14 * CORRIDOR_CELL && y >= 32 * CORRIDOR_CELL && y <= 42 * CORRIDOR_CELL;
+function roomCenter(s: SimState, room: number): { x: number; y: number } {
+  const g = genOf(s);
+  const r = g.rooms[room]!;
+  return { x: (r.cx + 0.5) * CORRIDOR_CELL, y: (r.cy + 0.5) * CORRIDOR_CELL };
+}
+
+function inRoom(s: SimState, room: number, x: number, y: number): boolean {
+  const r = genOf(s).rooms[room]!;
+  return (
+    x >= r.x * CORRIDOR_CELL &&
+    x <= (r.x + r.w) * CORRIDOR_CELL &&
+    y >= r.y * CORRIDOR_CELL &&
+    y <= (r.y + r.h) * CORRIDOR_CELL
+  );
+}
+
+/** Room farthest (walking) from the start. */
+function farRoom(s: SimState): number {
+  const g = genOf(s);
+  let best = g.startRoom;
+  for (let i = 0; i < g.rooms.length; i++) {
+    if (g.roomSteps[i]! > g.roomSteps[best]!) best = i;
+  }
+  return best;
 }
 
 interface RouteBot {
   bot: ScenarioBot;
   reached: Set<string>;
+  goalRooms: (s: SimState) => number[];
 }
 
-/** Walk the hero along corridor waypoints with the shared A* path; chop nearby enemies; heal when hurt. */
-function corridorRouteBot(route: [number, number][], fight: boolean): RouteBot {
+/** Walk the hero through goal rooms with the shared A* path; chop nearby enemies; heal when hurt. */
+function corridorRouteBot(goalRooms: (s: SimState) => number[], fight: boolean): RouteBot {
   let wi = 0;
   let path: { x: number; y: number }[] = [];
   let idx = 0;
@@ -454,8 +474,10 @@ function corridorRouteBot(route: [number, number][], fight: boolean): RouteBot {
   const reached = new Set<string>();
   const bot: ScenarioBot = (state, input) => {
     const h = state.hero;
-    if (inFarRoom(h.x, h.y)) reached.add('hero');
-    for (const c of state.companions) if (!c.ko && inFarRoom(c.x, c.y)) reached.add(c.id);
+    const goals = goalRooms(state);
+    const far = goals[goals.length - 1]!;
+    if (inRoom(state, far, h.x, h.y)) reached.add('hero');
+    for (const c of state.companions) if (!c.ko && inRoom(state, far, c.x, c.y)) reached.add(c.id);
     let enemy: { x: number; y: number; d: number } | null = null;
     for (const i of state.imps) {
       if (!i.alive) continue;
@@ -472,13 +494,13 @@ function corridorRouteBot(route: [number, number][], fight: boolean): RouteBot {
       if (enemy.d < 44 && h.recharge >= h.rechargeMax && !h.swingActive) input.attack = true;
       planned = false;
     } else {
-      const g = cellPt(route[wi]![0], route[wi]![1]);
-      if (Math.hypot(g.x - h.x, g.y - h.y) < 24 && wi < route.length - 1) {
+      const g = roomCenter(state, goals[Math.min(wi, goals.length - 1)]!);
+      if (Math.hypot(g.x - h.x, g.y - h.y) < 24 && wi < goals.length - 1) {
         wi++;
         planned = false;
       }
       if (!planned) {
-        const goal = cellPt(route[wi]![0], route[wi]![1]);
+        const goal = roomCenter(state, goals[Math.min(wi, goals.length - 1)]!);
         path = planArenaPath(h.x, h.y, goal.x, goal.y, state.obstacles, impWalkSpec(h.bodyR, activeLevel().walkBounds));
         idx = 0;
         planned = true;
@@ -492,14 +514,26 @@ function corridorRouteBot(route: [number, number][], fight: boolean): RouteBot {
     }
     if (h.hp < 70) input.heal = true;
   };
-  return { bot, reached };
+  return {
+    bot: (state, input) => {
+      if (state.elapsed <= 0) {
+        wi = 0;
+        planned = false;
+        path = [];
+        idx = 0;
+      }
+      bot(state, input);
+    },
+    reached,
+    goalRooms,
+  };
 }
 
-const corridorTraverse = corridorRouteBot(
-  [[18.5, 39], [20, 33], [29.5, 30], [29.5, 22.5], [42, 22.5], [43.5, 36.5], [51.5, 36.5], [52.5, 22], [52.5, 8.5]],
-  false,
-);
-const corridorClear = corridorRouteBot([[29.5, 22.5], [51.5, 36.5], [51.5, 8.5]], true);
+const corridorTraverse = corridorRouteBot((s) => [farRoom(s)], false);
+const corridorClear = corridorRouteBot((s) => {
+  const g = genOf(s);
+  return [...g.enemyRooms, farRoom(s)];
+}, true);
 const corridorEngaged = new Set<string>();
 const corridorClearTrack: ScenarioBot = (state, input) => {
   corridorClear.bot(state, input);
@@ -513,57 +547,66 @@ const corridorClearTrack: ScenarioBot = (state, input) => {
   }
 };
 
-export const CORRIDOR_SCENARIOS: ScenarioDefinition[] = [
-  {
-    name: 'corridors-traverse',
-    duration: 40,
-    setup(s) {
-      loadCorridors(s);
-      corridorTraverse.reached.clear();
+function corridorScenariosForSeed(seed: number, suffix: string): ScenarioDefinition[] {
+  return [
+    {
+      name: 'corridors-traverse' + suffix,
+      duration: 60,
+      setup(s) {
+        loadCorridors(s, seed);
+        corridorTraverse.reached.clear();
+      },
+      bots: [corridorTraverse.bot],
+      stopWhen(s) {
+        return corridorTraverse.reached.size >= 1 + s.companions.length;
+      },
+      expect({ state, metrics }) {
+        const missing = ['hero', ...state.companions.map((c) => c.id)].filter((id) => !corridorTraverse.reached.has(id));
+        if (missing.length) return 'did not reach far room: ' + missing.join(',');
+        if (metrics.maxStuckSeconds > 4) return 'stuck too long (' + metrics.maxStuckSeconds.toFixed(2) + 's)';
+      },
     },
-    bots: [corridorTraverse.bot],
-    stopWhen(s) {
-      return corridorTraverse.reached.size >= 1 + s.companions.length;
+    {
+      name: 'corridors-enemy-chokepoint' + suffix,
+      duration: 45,
+      setup(s) {
+        loadCorridors(s, seed);
+      },
+      bots: [botStandStill],
+      expect({ state, metrics }) {
+        const start = genOf(state).startRoom;
+        const arrived = state.imps.filter((i) => inRoom(state, start, i.x, i.y)).length;
+        if (arrived < 1 && metrics.heroDamageTaken <= 0) return 'no enemy reached the start room';
+        if (metrics.maxStuckSeconds > 6) return 'stuck too long (' + metrics.maxStuckSeconds.toFixed(2) + 's)';
+      },
     },
-    expect({ state, metrics }) {
-      const missing = ['hero', ...state.companions.map((c) => c.id)].filter((id) => !corridorTraverse.reached.has(id));
-      if (missing.length) return 'did not reach far room: ' + missing.join(',');
-      if (metrics.maxStuckSeconds > 4) return 'stuck too long (' + metrics.maxStuckSeconds.toFixed(2) + 's)';
+    {
+      name: 'corridors-clear' + suffix,
+      duration: 120,
+      setup(s) {
+        loadCorridors(s, seed);
+        corridorEngaged.clear();
+      },
+      bots: [corridorClearTrack],
+      stopWhen(s) {
+        return s.phase === 'victory' || s.phase === 'defeat';
+      },
+      expect({ state, metrics }) {
+        if (state.phase === 'victory') return;
+        if (corridorEngaged.size < state.imps.length) {
+          return 'engaged ' + corridorEngaged.size + '/' + state.imps.length + ', outcome ' + state.phase;
+        }
+        if (metrics.maxStuckSeconds > 8) return 'stuck too long (' + metrics.maxStuckSeconds.toFixed(2) + 's)';
+      },
     },
-  },
-  {
-    name: 'corridors-enemy-chokepoint',
-    duration: 30,
-    setup(s) {
-      loadCorridors(s);
-    },
-    bots: [botStandStill],
-    expect({ state, metrics }) {
-      const arrived = state.imps.filter((i) => inStartRoom(i.x, i.y)).length;
-      if (arrived < 1 && metrics.heroDamageTaken <= 0) return 'no enemy reached the start room';
-      if (metrics.maxStuckSeconds > 6) return 'stuck too long (' + metrics.maxStuckSeconds.toFixed(2) + 's)';
-    },
-  },
-  {
-    name: 'corridors-clear',
-    duration: 90,
-    setup(s) {
-      loadCorridors(s);
-      corridorEngaged.clear();
-    },
-    bots: [corridorClearTrack],
-    stopWhen(s) {
-      return s.phase === 'victory' || s.phase === 'defeat';
-    },
-    expect({ state, metrics }) {
-      if (state.phase === 'victory') return;
-      if (corridorEngaged.size < state.imps.length) {
-        return 'engaged ' + corridorEngaged.size + '/' + state.imps.length + ', outcome ' + state.phase;
-      }
-      if (metrics.maxStuckSeconds > 8) return 'stuck too long (' + metrics.maxStuckSeconds.toFixed(2) + 's)';
-    },
-  },
-];
+  ];
+}
+
+export const CORRIDOR_SCENARIO_SEEDS = [1, 7, 23];
+
+export const CORRIDOR_SCENARIOS: ScenarioDefinition[] = CORRIDOR_SCENARIO_SEEDS.flatMap((seed, i) =>
+  corridorScenariosForSeed(seed, i === 0 ? '' : '-seed' + seed),
+);
 
 function sImpReversals(rev: Record<string, number>): number {
   let n = 0;

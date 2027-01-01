@@ -1,0 +1,51 @@
+/** Tunable parameters for the random corridor level (DR-263). Sizes are in 20-unit cells. */
+export interface CorridorGenParams {
+  /** Map size in cells, including the outer wall. */
+  mapCols: number;
+  mapRows: number;
+  cellSize: number;
+  /** Number of rooms placed (inclusive range). */
+  roomCount: [number, number];
+  /** Room width/height in cells (inclusive range). */
+  roomSize: [number, number];
+  /** Empty cells kept between rooms. */
+  roomGap: number;
+  /** Corridor width in cells for normal passages (3 = 60 units, 5 = 100). */
+  corridorWidth: [number, number];
+  /** Chokepoint width in cells (2 = 40 units). */
+  chokepointWidth: number;
+  /** Minimum chokepoint passages. */
+  chokepointCount: number;
+  /** Minimum independent loops (extra connections beyond the spanning tree). */
+  loopCount: number;
+  /** Enemy clusters and enemies per cluster. */
+  enemyClusters: number;
+  enemiesPerCluster: number;
+  /** Clusters are only placed in rooms at least this many path steps from the start. */
+  enemyMinRoomSteps: number;
+  /** Treasure spots (inclusive range). */
+  treasureCount: [number, number];
+  /** Boss room depth band as percentiles of room path distance from the start. */
+  bossDepthBand: [number, number];
+  /** Generation attempts before falling back to the best attempt. */
+  maxAttempts: number;
+}
+
+export const CORRIDOR_GEN_PARAMS: CorridorGenParams = {
+  mapCols: 64,
+  mapRows: 48,
+  cellSize: 20,
+  roomCount: [7, 9],
+  roomSize: [6, 11],
+  roomGap: 2,
+  corridorWidth: [3, 5],
+  chokepointWidth: 2,
+  chokepointCount: 3,
+  loopCount: 2,
+  enemyClusters: 3,
+  enemiesPerCluster: 1,
+  enemyMinRoomSteps: 2,
+  treasureCount: [0, 3],
+  bossDepthBand: [0.6, 0.9],
+  maxAttempts: 40,
+};

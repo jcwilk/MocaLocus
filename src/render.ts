@@ -68,7 +68,7 @@ import {
   PLAY_FIELD_GREEN_RECT,
   PLAY_FIELD_WALK_BOUNDS,
 } from './playField.ts';
-import { activeLevel, floorRects, setActiveLevel } from './levels.ts';
+import { activeLevel, floorRects, setActiveLevelForState, CORRIDOR_CELL } from './levels.ts';
 import {
   PAUSED_ACTION_IDS,
   PAUSED_ACTION_LABELS,
@@ -1361,6 +1361,34 @@ function drawCorridorFloor(
   }
 }
 
+/** Debug view (?hitboxes): planned boss room (purple ring) and treasure spots (gold diamonds). Not gameplay. */
+function drawCorridorDebugMarkers(ctx: CanvasRenderingContext2D, m: RenderMetrics): void {
+  const gen = activeLevel().generated;
+  if (!gen) return;
+  const cell = CORRIDOR_CELL;
+  const boss = gen.rooms[gen.bossRoom];
+  if (boss) {
+    const c = worldToScreen((boss.cx + 0.5) * cell, (boss.cy + 0.5) * cell, m);
+    ctx.strokeStyle = '#b060e0';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, s(m, 16), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#f0c040';
+  for (const t of gen.treasureSpots) {
+    const c = worldToScreen((t.x + 0.5) * cell, (t.y + 0.5) * cell, m);
+    const r = s(m, 7);
+    ctx.beginPath();
+    ctx.moveTo(c.x, c.y - r);
+    ctx.lineTo(c.x + r, c.y);
+    ctx.lineTo(c.x, c.y + r);
+    ctx.lineTo(c.x - r, c.y);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
 export function renderFrame(
   ctx: CanvasRenderingContext2D,
   state: SimState,
@@ -1373,7 +1401,7 @@ export function renderFrame(
   ctx.clearRect(0, 0, cw, ch);
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, cw, ch);
-  setActiveLevel(state.levelId ?? 'arena');
+  setActiveLevelForState(state);
   const m = computeRenderMetrics(layout, camera);
 
   ctx.save();
@@ -1442,6 +1470,7 @@ export function renderFrame(
 
   drawAllFloatingText(ctx, m, state);
   if (state.debugHitboxes) drawHitboxDebug(ctx, m, state);
+  if (state.debugHitboxes && activeLevel().generated) drawCorridorDebugMarkers(ctx, m);
 
   ctx.restore();
   ctx.restore();
