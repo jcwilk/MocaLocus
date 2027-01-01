@@ -1,3 +1,4 @@
+import { drawSmallEnemy, smallEnemyPose } from './smallEnemyVisual.ts';
 import { followButtonVisible, holdButtonVisible, isHolding } from './companionOrders.ts';
 import {
   isArenaObstaclePillar,
@@ -63,7 +64,6 @@ import {
   impCorpseDrawActive,
   victimDrawMods,
 } from './victimHitVisual.ts';
-import { impChargeLimbTuck, impChargePoseLean } from './impAI.ts';
 import {
   PLAY_FIELD_FILL_COLOR,
   PLAY_FIELD_GREEN_RECT,
@@ -526,66 +526,18 @@ function drawHero(
 function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState['imps'][0], t: number): void {
   if (artifactPoseHides('imp')) return;
   if (!impActorLayerVisible(imp)) return;
-  const p = worldToScreen(imp.x, imp.y - 12, m);
-  const inLungeMotionEarly = imp.aiPhase === 'lunge' || (imp.charging && imp.animKind === 'lunge');
-  const inChargeWindupEarly = imp.aiPhase === 'charge';
-  const impCalm =
-    !inLungeMotionEarly &&
-    !inChargeWindupEarly &&
-    imp.lastMoveDist < 0.08 &&
-    imp.aiPhase !== 'approach';
-  const hop = impCalm ? 0 : Math.sin(imp.hopPhase) * s(m, 3);
-  ctx.save();
   void t;
+  const feet = worldToScreen(imp.x, imp.y, m);
+  ctx.save();
   if (imp.armorBreakFlash > 0) {
-    ctx.strokeStyle = `rgba(255, 240, 120, ${imp.armorBreakFlash * 2.2})`;
+    ctx.strokeStyle = 'rgba(255, 240, 120, ' + imp.armorBreakFlash * 2.2 + ')';
     ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.arc(p.x, p.y + hop, s(m, 18), 0, Math.PI * 2);
+    ctx.arc(feet.x, feet.y - s(m, 12), s(m, 18), 0, Math.PI * 2);
     ctx.stroke();
   }
-  const vMods = victimDrawMods(imp);
-  const inLungeMotion = inLungeMotionEarly;
-  const inChargeWindup = inChargeWindupEarly;
-  const chargeTuck = inChargeWindup ? impChargeLimbTuck(imp) : null;
-  const lungePose = impCalm
-    ? orientRestPose(calmStandingPose(imp.calmBreathPhase), imp.facing)
-    : inLungeMotion || inChargeWindup
-      ? {
-          ...orientRestPose(heroIdlePose(), imp.facing),
-          torsoOy: inChargeWindup
-            ? impChargePoseLean(imp)
-            : imp.animFrame < 5
-              ? 2
-              : -Math.min(12, (imp.animFrame - 5) * 0.8),
-          legDegL: chargeTuck
-            ? chargeTuck.legDegL
-            : imp.animFrame < 5
-              ? 165
-              : 178,
-          legDegR: chargeTuck
-            ? chargeTuck.legDegR
-            : imp.animFrame < 5
-              ? 195
-              : 182,
-          armDeg: chargeTuck ? chargeTuck.armDeg : imp.animFrame < 5 ? -40 : 55,
-          weaponDeg: chargeTuck ? chargeTuck.weaponDeg : imp.animFrame < 5 ? -35 : 50,
-        }
-      : heroWalkPose(imp.facing, Math.floor(imp.hopPhase * 10));
-  const impVisualPose = lungePose;
-  const drawPose = applyVictimDrawToPose(impVisualPose, vMods);
-  ctx.translate(p.x, p.y + hop);
-  drawHumanoidPose(ctx, m, imp.facing, '#7a4a9a', '#5a3080', drawPose, {
-    weapon: false,
-    hurtTintFrames: imp.hurtTintFrames,
-    offArmAttachY: 9,
-    offArmDeg: 198,
-    scaleX: vMods.scaleX,
-    scaleY: vMods.scaleY,
-    bodyRotDeg: vMods.bodyRotDeg,
-    feetAnchorLift: 12,
-    alpha: vMods.alpha,
-  });
+  ctx.translate(feet.x, feet.y);
+  drawSmallEnemy(ctx, m.scale, imp, smallEnemyPose(imp), hurtTintStyle(imp.hurtTintFrames), victimDrawMods(imp));
   ctx.restore();
 }
 
@@ -1429,12 +1381,6 @@ function drawGroupOverlay(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: 
   if (!imp.alive || !imp.groupRole) return;
   const p = worldToScreen(imp.x, imp.y, m);
   if (imp.groupRole === 'leader') {
-    ctx.fillStyle = '#7b4fd6';
-    ctx.fillRect(p.x - s(m, 9), p.y - s(m, 30), s(m, 18), s(m, 26));
-    ctx.fillStyle = '#e8d8ff';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y - s(m, 36), s(m, 7), 0, Math.PI * 2);
-    ctx.fill();
     ctx.strokeStyle = '#d8c08a';
     ctx.lineWidth = Math.max(1.5, s(m, 2));
     ctx.beginPath();
