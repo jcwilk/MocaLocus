@@ -1361,3 +1361,127 @@ const V0240_SCENARIOS: ScenarioDefinition[] = [
   },
 ];
 SCENARIOS.push(...V0240_SCENARIOS);
+
+// ---- v0.2.41 / DR-269: leader-group followers roam in a tight formation ----
+type FormationPos = { x: number; y: number };
+const formationWatch = {
+  started: false,
+  windowStart: 0,
+  snap: new Map<string, FormationPos>(),
+  maxDist: 0,
+  far: '',
+  windows: new Map<string, { tracked: number; missed: number }>(),
+  asleepWindows: 0,
+  combat: false,
+  combatEngaged: false,
+  mismatch: 0,
+  samples: 0,
+};
+const formationBot: ScenarioBot = (state, input) => {
+  botStandStill(state, input);
+  const w = formationWatch;
+  const groups = state.leaderGroups ?? [];
+  const members = state.imps.filter((i) => i.groupRole);
+  if (!w.started) {
+    w.started = true;
+    w.windowStart = state.elapsed;
+    w.snap = new Map(members.map((m) => [m.id, { x: m.x, y: m.y }]));
+  }
+  if (w.combat) {
+    for (const g of groups) {
+      if (!g.awake) continue;
+      const engaged = g.followerIds.some((id) => {
+        const f = state.imps.find((i) => i.id === id);
+        return !!f && f.alive && (f.aiPhase === 'approach' || f.aiPhase === 'charge' || f.aiPhase === 'lunge');
+      });
+      if (engaged) w.combatEngaged = true;
+    }
+    return;
+  }
+
+  for (const g of groups) {
+    if (g.awake) continue;
+    const leader = state.imps.find((i) => i.id === g.leaderId)!;
+    for (const id of g.followerIds) {
+      const f = state.imps.find((i) => i.id === id)!;
+      const d = Math.hypot(f.x - leader.x, f.y - leader.y);
+      if (d > w.maxDist) {
+        w.maxDist = d;
+        w.far = id;
+      }
+    }
+  }
+
+  if (state.elapsed - w.windowStart >= 1) {
+    for (const g of groups) {
+      if (g.awake) continue;
+      const leader = state.imps.find((i) => i.id === g.leaderId)!;
+      const l0 = w.snap.get(leader.id)!;
+      const lx = leader.x - l0.x;
+      const ly = leader.y - l0.y;
+      const lm = Math.hypot(lx, ly);
+      if (lm < 25) continue;
+      w.asleepWindows++;
+      for (const id of g.followerIds) {
+        const f = state.imps.find((i) => i.id === id)!;
+        const f0 = w.snap.get(id)!;
+        const along = ((f.x - f0.x) * lx + (f.y - f0.y) * ly) / lm;
+        const rec = w.windows.get(id) ?? { tracked: 0, missed: 0 };
+        if (along >= lm * 0.4) rec.tracked++;
+        else rec.missed++;
+        w.windows.set(id, rec);
+        w.samples++;
+        if (f.facing !== leader.facing) w.mismatch++;
+      }
+    }
+    w.windowStart = state.elapsed;
+    w.snap = new Map(members.map((m) => [m.id, { x: m.x, y: m.y }]));
+  }
+
+  // After roaming, bring the party next to the first group: combat rules must still take over.
+  if (state.elapsed >= 28 && groups[0]) {
+    const leader = state.imps.find((i) => i.id === groups[0]!.leaderId)!;
+    w.combat = true;
+    state.hero.x = leader.x;
+    state.hero.y = leader.y + 40;
+  }
+};
+
+function formationScenario(name: string, seed: number): ScenarioDefinition {
+  return {
+    name,
+    duration: 30,
+    setup(s) {
+      loadCorridors(s, seed);
+      for (const c of s.companions) c.alive = false;
+      s.hero.hp = s.hero.maxHp = 100000;
+      formationWatch.started = false;
+      formationWatch.maxDist = 0;
+      formationWatch.far = '';
+      formationWatch.windows.clear();
+      formationWatch.asleepWindows = 0;
+      formationWatch.combat = false;
+      formationWatch.combatEngaged = false;
+      formationWatch.mismatch = 0;
+      formationWatch.samples = 0;
+    },
+    bots: [formationBot],
+    expect({ state }) {
+      const w = formationWatch;
+      const groups = state.leaderGroups ?? [];
+      if (!groups.length) return 'no roaming group spawned';
+      if (w.maxDist > 60) return w.far + ' was ' + w.maxDist.toFixed(0) + ' from its leader (limit 60)';
+      for (const g of groups) {
+        for (const id of g.followerIds) {
+          const rec = w.windows.get(id);
+          if (!rec || rec.tracked < 15) return id + ' rarely tracked its moving leader (' + (rec?.tracked ?? 0) + ' windows)';
+          if (rec.tracked < (rec.tracked + rec.missed) * 0.75)
+            return id + ' tracked its leader in only ' + rec.tracked + ' of ' + (rec.tracked + rec.missed) + ' windows';
+        }
+      }
+      if (w.mismatch > w.samples * 0.1) return 'followers faced differently from their leader in ' + w.mismatch + ' of ' + w.samples + ' samples';
+      if (!groups[0]!.awake || !w.combatEngaged) return 'followers did not switch to combat when the party approached';
+    },
+  };
+}
+SCENARIOS.push(formationScenario('corridors-group-formation', 1), formationScenario('corridors-group-formation-seed2', 2));

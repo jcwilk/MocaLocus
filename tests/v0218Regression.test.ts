@@ -8,7 +8,7 @@ import { VERSION } from '../src/types.ts';
 
 describe('v0.2.20 regression', () => {
   it('version label matches boss pathing release', () => {
-    expect(VERSION).toBe('v0.2.40');
+    expect(VERSION).toBe('v0.2.41');
   });
 
   it('post-chop slow never drops below configured floor', () => {

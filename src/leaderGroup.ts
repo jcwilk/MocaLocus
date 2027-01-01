@@ -1,6 +1,6 @@
 
 import { impWalkSpec, planArenaPath } from './arenaPath.ts';
-import { WALK_SPEED, type MoveBounds } from './combat.ts';
+import { circleRectOverlap, WALK_SPEED, type MoveBounds } from './combat.ts';
 import { activeLevel, CORRIDOR_CELL } from './levels.ts';
 import { CORRIDOR_GEN_PARAMS } from './levelGen/params.ts';
 import { partyNotices } from './notice.ts';
@@ -15,8 +15,11 @@ export const HEAL_INTERVAL = 4;
 export const HEAL_AMOUNT = 12;
 export const SCATTER_SECONDS = 1.2;
 const LEADER_PATROL_SPEED = WALK_SPEED * 0.55;
-const FOLLOW_SPEED = WALK_SPEED * 0.8;
-const TRAIL_SPACING = 30;
+const FOLLOW_SPEED = WALK_SPEED * 1.5;
+/** v0.2.41 / DR-269: close staggered formation behind the leader, alternating flanks. */
+const FORMATION_WIDE: readonly [number, number][] = [[18, -18], [34, 18], [48, -12]];
+const FORMATION_MEDIUM: readonly [number, number][] = [[20, -7], [34, 7], [48, -6]];
+const NARROW_TRAIL = [20, 33, 46];
 const LEADER_KEEP_DIST = 150;
 
 function byId(state: SimState, id: string): Imp | undefined {
@@ -152,6 +155,76 @@ function trailPoint(group: LeaderGroup, leader: Imp, dist: number): { x: number;
   return { x: px, y: py };
 }
 
+/** Smoothed roaming heading of each leader, kept while the leader is idle. */
+const roamHeadings = new WeakMap<LeaderGroup, { x: number; y: number }>();
+
+function headingOf(group: LeaderGroup, leader: Imp): { x: number; y: number } {
+  let h = roamHeadings.get(group);
+  if (!h) {
+    const goal = group.route[group.routeIndex] ?? leader;
+    const dx = goal.x - leader.x;
+    const dy = goal.y - leader.y;
+    const d = Math.hypot(dx, dy);
+    h = d > 0.01 ? { x: dx / d, y: dy / d } : { x: 0, y: 1 };
+    roamHeadings.set(group, h);
+  }
+  return h;
+}
+
+function updateHeading(group: LeaderGroup, leader: Imp, dx: number, dy: number): void {
+  const h = headingOf(group, leader);
+  const d = Math.hypot(dx, dy);
+  if (d < 0.05) return;
+  const ux = dx / d;
+  const uy = dy / d;
+  // A reversal flips the formation around; other turns ease into the new heading.
+  const blend = h.x * ux + h.y * uy < -0.5 ? 1 : 0.15;
+  const nx = h.x + (ux - h.x) * blend;
+  const ny = h.y + (uy - h.y) * blend;
+  const n = Math.hypot(nx, ny) || 1;
+  h.x = nx / n;
+  h.y = ny / n;
+}
+
+function clearLine(state: SimState, ax: number, ay: number, bx: number, by: number, r: number, bounds: MoveBounds): boolean {
+  const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 5));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = ax + (bx - ax) * t;
+    const y = ay + (by - ay) * t;
+    if (x < bounds.minX + r || x > bounds.maxX - r || y < bounds.minY + r || y > bounds.maxY - r) return false;
+    for (const o of state.obstacles) if (circleRectOverlap(x, y, r, o)) return false;
+  }
+  return true;
+}
+
+/** Tight formation behind the leader: open ground uses the flanks; narrow passages close up along the leader's trail. */
+function formationSlots(state: SimState, group: LeaderGroup, leader: Imp, followers: Imp[], bounds: MoveBounds): { x: number; y: number }[] {
+  const h = headingOf(group, leader);
+  for (const formation of [FORMATION_WIDE, FORMATION_MEDIUM]) {
+    const slots = followers.map((_, k) => {
+      const [back, side] = formation[k] ?? [48 + (k - 2) * 14, 0];
+      return { x: leader.x - h.x * back - h.y * side, y: leader.y - h.y * back + h.x * side };
+    });
+    const ok = slots.every((s, k) => {
+      const f = followers[k]!;
+      return !f.alive || clearLine(state, leader.x, leader.y, s.x, s.y, f.bodyR - 0.5, bounds);
+    });
+    if (ok) return slots;
+  }
+  return followers.map((_, k) => {
+    const back = NARROW_TRAIL[k] ?? 46 + (k - 2) * 13;
+    const trail = trailPoint(group, leader, back);
+    // Before enough trail exists, stand directly behind the heading if that spot is free.
+    if (Math.hypot(trail.x - leader.x, trail.y - leader.y) < back - 1) {
+      const x = leader.x - h.x * back;
+      const y = leader.y - h.y * back;
+      if (clearLine(state, leader.x, leader.y, x, y, followers[k]!.bodyR - 0.5, bounds)) return { x, y };
+    }
+    return trail;
+  });
+}
+
 function advanceRoute(group: LeaderGroup, leader: Imp): void {
   const goal = group.route[group.routeIndex]!;
   if (Math.hypot(goal.x - leader.x, goal.y - leader.y) > 52) return;
@@ -192,7 +265,13 @@ export function stepLeaderGroups(state: SimState, dt: number, bounds: MoveBounds
           group.pathGoal = key;
           group.pathIndex = 0;
         }
+        headingOf(group, leader);
+        const lx = leader.x;
+        const ly = leader.y;
         moveAlong(state, leader, group, goal, LEADER_PATROL_SPEED, dt, bounds);
+        updateHeading(group, leader, leader.x - lx, leader.y - ly);
+        const h = headingOf(group, leader);
+        leader.facing = Math.abs(h.x) >= Math.abs(h.y) ? (h.x > 0 ? 'right' : 'left') : h.y > 0 ? 'down' : 'up';
       } else {
         // Support: keep distance from the party, behind the followers.
         const threat = nearestParty(state, leader.x, leader.y);
@@ -247,6 +326,7 @@ export function stepLeaderGroups(state: SimState, dt: number, bounds: MoveBounds
     }
 
     const leaderUp = !!leader && leader.alive && group.leaderAlive;
+    const slots = leaderUp && !group.awake ? formationSlots(state, group, leader!, followers, bounds) : null;
     for (let k = 0; k < followers.length; k++) {
       const f = followers[k]!;
       if (!f.alive) continue;
@@ -269,9 +349,19 @@ export function stepLeaderGroups(state: SimState, dt: number, bounds: MoveBounds
         continue;
       }
       if (!group.awake) {
-        const slot = trailPoint(group, leader!, TRAIL_SPACING * (k + 1));
-        const path = plan(state, f, slot.x, slot.y, bounds);
-        moveBody(state, f, slot.x, slot.y, FOLLOW_SPEED, dt, state.obstacles, bounds, path.length > 1 ? path : []);
+        const slot = slots![k]!;
+        const direct = clearLine(state, f.x, f.y, slot.x, slot.y, f.bodyR - 0.5, bounds);
+        const path = direct ? [] : plan(state, f, slot.x, slot.y, bounds);
+        const remaining = Math.hypot(slot.x - f.x, slot.y - f.y);
+        // Keep pace with the leader, and hurry when out of position.
+        const speed = Math.min(FOLLOW_SPEED, LEADER_PATROL_SPEED + remaining * 0.08);
+        if (remaining >= 0.5) {
+          moveBody(state, f, slot.x, slot.y, speed, dt, state.obstacles, bounds, path.length > 1 ? path : []);
+        } else {
+          f.lastMoveDist = 0;
+        }
+        const h = headingOf(group, leader!);
+        f.facing = Math.abs(h.x) >= Math.abs(h.y) ? (h.x > 0 ? 'right' : 'left') : h.y > 0 ? 'down' : 'up';
       }
       // Awake followers use normal imp AI (called from sim).
     }
