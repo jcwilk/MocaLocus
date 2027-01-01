@@ -1,4 +1,4 @@
-import { bossClawPose, heroChopPose, type MinimalLimbPose } from './animation.ts';
+import { bossClawPose, heroChopPoseReadOnly, type MinimalLimbPose } from './animation.ts';
 import { bossDrawFeetAnchorY } from './bossVisual.ts';
 import type { Boss, Facing4, Rect } from './types.ts';
 
@@ -45,7 +45,7 @@ export function humanoidTorsoOrigin(
   feetX: number,
   feetY: number,
   feetAnchorLift: number,
-  pose: MinimalLimbPose,
+  pose: Readonly<MinimalLimbPose>,
 ): { x: number; y: number } {
   const pivotY = feetY - feetAnchorLift;
   const raw = {
@@ -217,7 +217,7 @@ export function humanoidElbowLocal(
 export function heroWeaponChainWorld(
   feetX: number,
   feetY: number,
-  pose: MinimalLimbPose,
+  pose: Readonly<MinimalLimbPose>,
   facing: Facing4 = 'right',
 ): WeaponChainWorld {
   const lift = HUMANOID_DRAW.feetToTorso;
@@ -236,7 +236,7 @@ export function heroChopWeaponChain(
   return heroWeaponChainWorld(
     feetX,
     feetY,
-    heroChopPose(facing, swingFrame, { fullFollowThrough }),
+    heroChopPoseReadOnly(facing, swingFrame, fullFollowThrough),
     facing,
   );
 }
@@ -290,11 +290,14 @@ export function humanoidDrawnBodyRects(
   return [torsoRect, headRect];
 }
 
+// Lazy because animation and geometry modules can import each other.
+let restingBossPose: MinimalLimbPose | undefined;
+
 export function bossDrawnBodyRects(
   boss: Pick<Boss, 'x' | 'y' | 'state' | 'ringProgress'>,
 ): Rect[] {
   const claw =
-    boss.state === 'windup' ? bossClawPose(boss.ringProgress) : bossClawPose(0);
+    boss.state === 'windup' ? bossClawPose(boss.ringProgress) : (restingBossPose ??= bossClawPose(0));
   const torsoX = boss.x + claw.torsoLeanX;
   const torsoY = bossDrawFeetAnchorY(boss.y) + claw.torsoOy;
   const bh = 50;
@@ -341,7 +344,7 @@ export function bladeHitsDrawnBody(
     chain.tip.y,
     HUMANOID_DRAW.bladeThick,
   );
-  const pose = targetPose ?? defaultTargetPose();
+  const pose = targetPose ?? DEFAULT_TARGET_POSE;
   const lift = targetKind === 'imp' ? 12 : 22;
   const bodies =
     targetKind === 'boss'
@@ -355,26 +358,25 @@ export function bladeHitsDrawnBody(
   return bodies.some((r) => rectsOverlap(blade, r));
 }
 
-function defaultTargetPose(): MinimalLimbPose {
-  return {
-    torsoOx: 0,
-    torsoOy: 0,
-    torsoLeanX: 0,
-    bodyRotDeg: 0,
-    headTiltDeg: 0,
-    armDeg: 75,
-    offArmDeg: -40,
-    legDegL: 172,
-    legDegR: 188,
-    weaponDeg: 32,
-    hurtboxShiftX: 0,
-    hurtboxShiftY: 0,
-    weaponReach: 0,
-    weaponThickness: 0,
-    weaponOx: 0,
-    weaponOy: 0,
-  };
-}
+const DEFAULT_TARGET_POSE: MinimalLimbPose = {
+  torsoOx: 0,
+  torsoOy: 0,
+  torsoLeanX: 0,
+  bodyRotDeg: 0,
+  headTiltDeg: 0,
+  armDeg: 75,
+  offArmDeg: -40,
+  legDegL: 172,
+  legDegR: 188,
+  weaponDeg: 32,
+  hurtboxShiftX: 0,
+  hurtboxShiftY: 0,
+  weaponReach: 0,
+  weaponThickness: 0,
+  weaponOx: 0,
+  weaponOy: 0,
+};
+
 
 export function isChopSwingFrameActive(swingFrame: number): boolean {
   return swingFrame >= 0 && swingFrame < 15;
