@@ -16,6 +16,8 @@ import {
   type ArenaCamera,
 } from './viewport.ts';
 import * as audio from './audio.ts';
+import { setActiveLevel, type LevelId } from './levels.ts';
+import { buildScenarioUrl, parseScenarioUrl } from './scenarioUrl.ts';
 import { applyArtifactScene, freezeArtifactVisualFrame } from './demoSnapshot.ts';
 import type { CompanionStance, QueuedActionKind, SimState } from './types.ts';
 
@@ -49,7 +51,12 @@ function main(): void {
   const inputMgr = new InputManager();
   inputMgr.attach(canvas);
 
-  let state: SimState = createInitialState();
+  const initialScenario = parseScenarioUrl(window.location.search);
+  const urlLevel = initialScenario ?? 'arena';
+  let state: SimState = createInitialState(urlLevel);
+  if (initialScenario) {
+    stepSimulation(state, FIXED_DT, { ...emptyInput(), startPlay: true, startLevel: initialScenario });
+  }
   let arenaCamera: ArenaCamera = arenaCameraFromHero(state.hero);
   inputMgr.setGameStateAccessors(() => state.paused, () => state.phase);
   inputMgr.setCompanionAccessor(() => state.companions);
@@ -92,7 +99,16 @@ function main(): void {
       inputMgr.uiHitQueue = inputMgr.uiHitQueue.filter((h) => h !== '__mute__');
       audio.toggleMute();
     }
+    const wasSplash = state.phase === 'splash';
     stepSimulation(state, FIXED_DT, sim);
+    if (wasSplash && state.phase !== 'splash') {
+      arenaCamera = createArenaCamera(state.hero.x, state.hero.y);
+      inputMgr.setArenaCamera(arenaCamera);
+      const id: LevelId = state.levelId ?? 'arena';
+      const next = buildScenarioUrl(window.location, id);
+      const current = window.location.pathname + window.location.search + window.location.hash;
+      if (next !== current) window.history.pushState(null, '', next);
+    }
   }
 
   function togglePause(): void {
@@ -127,6 +143,7 @@ function main(): void {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     layout = computeHudLayout(window.innerWidth, window.innerHeight, state.paused);
+    setActiveLevel(state.levelId ?? 'arena');
     arenaCamera = stepArenaCamera(arenaCamera, state.hero.x, state.hero.y, layout, dt);
     inputMgr.setArenaCamera(arenaCamera);
     step(dt);
@@ -198,12 +215,26 @@ function main(): void {
       setPartyCompanionStance(state, stance);
     },
     restart() {
-      state = createInitialState();
+      state = createInitialState(state.levelId ?? urlLevel);
       state.phase = 'playing';
       arenaCamera = createArenaCamera(state.hero.x, state.hero.y);
       inputMgr.setArenaCamera(arenaCamera);
     },
   };
+
+  window.addEventListener('popstate', () => {
+    const id = parseScenarioUrl(window.location.search);
+    const debug = state.debugHitboxes;
+    state = createInitialState(id ?? 'arena');
+    state.debugHitboxes = debug;
+    if (id) {
+      stepSimulation(state, FIXED_DT, { ...emptyInput(), startPlay: true, startLevel: id });
+    }
+    accum = 0;
+    inputMgr.uiHitQueue.length = 0;
+    arenaCamera = createArenaCamera(state.hero.x, state.hero.y);
+    inputMgr.setArenaCamera(arenaCamera);
+  });
 
   requestAnimationFrame(loop);
 }

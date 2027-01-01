@@ -68,6 +68,7 @@ import {
   PLAY_FIELD_GREEN_RECT,
   PLAY_FIELD_WALK_BOUNDS,
 } from './playField.ts';
+import { activeLevel, floorRects, setActiveLevel } from './levels.ts';
 import {
   PAUSED_ACTION_IDS,
   PAUSED_ACTION_LABELS,
@@ -209,7 +210,7 @@ function hurtTintStyle(frames: number): string | null {
 }
 
 function clipObstacleToPlaySurface(ob: Rect): Rect | null {
-  const b = PLAY_FIELD_WALK_BOUNDS;
+  const b = activeLevel().id === 'arena' ? PLAY_FIELD_WALK_BOUNDS : activeLevel().walkBounds;
   const x = Math.max(ob.x, b.minX);
   const y = Math.max(ob.y, b.minY);
   const x2 = Math.min(ob.x + ob.w, b.maxX);
@@ -1165,7 +1166,7 @@ function drawBtn(ctx: CanvasRenderingContext2D, rect: { x: number; y: number; w:
   ctx.fillStyle = '#f0e4d0';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const fs = label.length > 6 ? 9 : 11;
+  const fs = label === 'Arena' || label === 'Corridors' ? 18 : label.length > 6 ? 9 : 11;
   ctx.font = `600 ${fs}px "Cinzel", serif`;
   ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
 }
@@ -1345,6 +1346,21 @@ export function listActorLayerTiesForTest(state: SimState): string[] {
   return ties;
 }
 
+function drawCorridorFloor(
+  ctx: CanvasRenderingContext2D,
+  layout: HudLayout,
+  m: RenderMetrics,
+): void {
+  const arena = layout.arena;
+  ctx.fillStyle = activeLevel().wallColor;
+  ctx.fillRect(arena.x, arena.y, arena.w, arena.h);
+  ctx.fillStyle = activeLevel().floorColor;
+  for (const f of floorRects()) {
+    const tl = worldToScreen(f.x, f.y, m);
+    ctx.fillRect(tl.x, tl.y, s(m, f.w) + 0.5, s(m, f.h) + 0.5);
+  }
+}
+
 export function renderFrame(
   ctx: CanvasRenderingContext2D,
   state: SimState,
@@ -1357,6 +1373,7 @@ export function renderFrame(
   ctx.clearRect(0, 0, cw, ch);
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, cw, ch);
+  setActiveLevel(state.levelId ?? 'arena');
   const m = computeRenderMetrics(layout, camera);
 
   ctx.save();
@@ -1371,7 +1388,8 @@ export function renderFrame(
   ctx.rect(arenaClip.x, arenaClip.y, arenaClip.w, arenaClip.h);
   ctx.clip();
 
-  drawMeadow(ctx, layout, m);
+  if (activeLevel().id === 'arena') drawMeadow(ctx, layout, m);
+  else drawCorridorFloor(ctx, layout, m);
 
   const standingWalls: Rect[] = [];
   for (const r of state.obstacles) {
@@ -1441,8 +1459,9 @@ export function renderFrame(
       'Read the Wind-Up',
       splashLines.join('\n'),
       layout.splashPlay,
-      'Play',
+      'Arena',
     );
+    if (layout.splashCorridors) drawBtn(ctx, layout.splashCorridors, 'Corridors');
   } else if (state.phase === 'victory') {
     drawOverlay(ctx, layout, 'Victory', 'Press R or tap Play Again', layout.summaryPlayAgain, 'Play Again');
   } else if (state.phase === 'defeat') {

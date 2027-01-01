@@ -233,7 +233,14 @@ export class InputManager {
     const uiHits = this.uiHitQueue.splice(0);
 
     for (const hit of uiHits) {
-      if (hit === 'splash-play') sim.startPlay = true;
+      if (hit === 'splash-play') {
+        sim.startPlay = true;
+        sim.startLevel = 'arena';
+      }
+      if (hit === 'splash-corridors') {
+        sim.startPlay = true;
+        sim.startLevel = 'corridors';
+      }
       if (hit === 'play-again') sim.restart = true;
       if (hit === 'pause') sim.togglePause = true;
       if (hit === 'mute') this.uiHitQueue.push('__mute__');
