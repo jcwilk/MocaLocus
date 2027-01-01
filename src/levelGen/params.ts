@@ -31,6 +31,12 @@ export interface CorridorGenParams {
   treasureCount: [number, number];
   /** Boss room depth band as percentiles of room path distance from the start. */
   bossDepthBand: [number, number];
+  /** Roaming support-leader groups per level (inclusive range). */
+  groupCount: [number, number];
+  /** Follower fighters per group. */
+  followersPerGroup: number;
+  /** Rooms in a group's patrol route. */
+  groupRouteRooms: number;
   /** Generation attempts before falling back to the best attempt. */
   maxAttempts: number;
 }
@@ -48,10 +54,13 @@ export const CORRIDOR_GEN_PARAMS: CorridorGenParams = {
   chokepointWidth: 2,
   chokepointCount: 3,
   loopCount: 2,
-  enemyClusters: 3,
+  enemyClusters: 2,
   enemiesPerCluster: 1,
   enemyMinRoomSteps: 2,
   treasureCount: [0, 3],
   bossDepthBand: [0.6, 0.9],
+  groupCount: [1, 2],
+  followersPerGroup: 3,
+  groupRouteRooms: 3,
   maxAttempts: 40,
 };

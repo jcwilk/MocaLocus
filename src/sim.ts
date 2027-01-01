@@ -13,6 +13,9 @@ import {
   onCompanionSwingEnded,
   pickCompanionTargetResolved,
   planCompanionMelee,
+  recordHeroTrail,
+  separateCorridorFollowersFromHero,
+  separateCorridorFollowersFromEachOther,
 } from './companionMelee.ts';
 import { isBossQuickSweepState, stepBossQuickSweep } from './bossQuickSweep.ts';
 import {
@@ -142,6 +145,8 @@ import {
   heroChopConnectsToImp,
 } from './heroCloseMelee.ts';
 import { pushScenarioEvent } from './scenarioEvents.ts';
+import { separateCorridorSpawns } from './spawnSpacing.ts';
+import { groupControlsImp, spawnLeaderGroups, stepLeaderGroups } from './leaderGroup.ts';
 
 const IMP_IDS = ['imp0', 'imp1', 'imp2'] as const;
 
@@ -701,7 +706,7 @@ export function createInitialState(levelId: LevelId = 'arena', seed?: number): S
     });
   }
 
-  return {
+  const state: SimState = {
     phase: 'splash',
     paused: false,
     elapsed: 0,
@@ -758,6 +763,29 @@ export function createInitialState(levelId: LevelId = 'arena', seed?: number): S
     scenarioEvents: [],
     scenarioTick: 0,
   };
+  if (level.id !== 'arena' && level.generated && imps.length) {
+    const template = imps[0]!;
+    spawnLeaderGroups(state, (id, x, y) => {
+      const imp: Imp = structuredClone(template);
+      imp.id = id;
+      imp.x = x;
+      imp.y = y;
+      imp.hp = imp.maxHp;
+      imp.alive = true;
+      imp.lungeHitIds = new Set();
+      imp.dormant = false;
+      imp.moveGoalPrevX = x;
+      imp.moveGoalPrevY = y;
+      initImpAiFields(imp, state.imps.length);
+      return imp;
+    });
+  }
+  if (level.id !== 'arena') separateCorridorSpawns(state);
+  for (const g of state.leaderGroups ?? []) {
+    const l = state.imps.find((i) => i.id === g.leaderId);
+    if (l) g.trail = [{ x: l.x, y: l.y }];
+  }
+  return state;
 }
 
 function resetCombat(state: SimState): void {
@@ -1428,6 +1456,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     spawnParticle(state, hero.x, hero.y, 'heal', 130, 10);
   }
 
+  recordHeroTrail(state);
   for (const comp of state.companions) {
     tickDamageNumbers(comp);
     tryApplyQueuedStance(comp);
@@ -1517,18 +1546,22 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     bodiesFor: (id) => actorsBlockingImp(state, id),
     bounds: moveBoundsNow(),
   };
+  stepLeaderGroups(state, dt, moveBoundsNow());
   for (let impIndex = 0; impIndex < state.imps.length; impIndex++) {
     const imp = state.imps[impIndex]!;
     if (!imp.alive) continue;
     imp.hopPhase += dt * 6;
     imp.lungeCooldown -= dt;
     if (!imp.lungeHitIds) imp.lungeHitIds = new Set();
-    stepImpAi(imp, state, dt, impDeps, impIndex);
+    if (!groupControlsImp(state, imp)) stepImpAi(imp, state, dt, impDeps, impIndex);
     if (imp.hp <= 0) {
       imp.hp = 0;
       imp.alive = false;
     }
   }
+  separateCorridorFollowersFromHero(state);
+  separateCorridorFollowersFromEachOther(state);
+  separateCorridorFollowersFromHero(state);
   enforceImpSoftSeparation(state, moveBoundsNow());
 
   const boss = state.boss;

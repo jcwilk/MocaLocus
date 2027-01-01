@@ -495,7 +495,7 @@ function corridorRouteBot(goalRooms: (s: SimState) => number[], fight: boolean):
         enemy.d > 26
           ? { x: dx > 4 ? 1 : dx < -4 ? -1 : 0, y: dy > 4 ? 1 : dy < -4 ? -1 : 0 }
           : { x: 0, y: 0 };
-      if (enemy.d < 44 && h.recharge >= h.rechargeMax && !h.swingActive) input.attack = true;
+      if (enemy.d < 44 && !h.swingActive) input.attack = true;
       planned = false;
     } else {
       const g = roomCenter(state, goals[Math.min(wi, goals.length - 1)]!);
@@ -514,7 +514,7 @@ function corridorRouteBot(goalRooms: (s: SimState) => number[], fight: boolean):
       const dx = t.x - h.x;
       const dy = t.y - h.y;
       input.moveAxis = { x: dx > 3 ? 1 : dx < -3 ? -1 : 0, y: dy > 3 ? 1 : dy < -3 ? -1 : 0 };
-      if (enemy && enemy.d < 40 && h.recharge >= h.rechargeMax && !h.swingActive) input.attack = true;
+      if (enemy && enemy.d < 40 && !h.swingActive) input.attack = true;
     }
     if (h.hp < 70) input.heal = true;
   };
@@ -607,10 +607,10 @@ function makeChokeLure(): LureState {
     if (phase === 'wait') {
       input.moveAxis = { x: 0, y: 0 };
       if (state.elapsed >= 4) {
-        out.sawIdle = state.imps.every((i) => !i.alive || i.dormant === true);
+        out.sawIdle = state.imps.every((i) => !!i.groupRole || !i.alive || i.dormant === true);
         let best: { id: string; d: number } | null = null;
         for (const imp of state.imps) {
-          if (!imp.alive) continue;
+          if (!imp.alive || imp.groupRole) continue;
           const d = Math.hypot(imp.x - h.x, imp.y - h.y);
           if (!best || d < best.d) best = { id: imp.id, d };
         }
@@ -724,9 +724,10 @@ const idleBot: ScenarioBot = (state) => {
   }
   idleWatch.bossMoved = Math.max(idleWatch.bossMoved, Math.hypot(state.boss.x - idleWatch.bx, state.boss.y - idleWatch.by));
   state.imps.forEach((imp, n) => {
+    if (imp.groupRole) return;
     idleWatch.impMoved = Math.max(idleWatch.impMoved, Math.hypot(imp.x - idleWatch.ix[n]!, imp.y - idleWatch.iy[n]!));
   });
-  idleWatch.impsDormant = idleWatch.impsDormant && state.imps.every((i) => i.dormant === true);
+  idleWatch.impsDormant = idleWatch.impsDormant && state.imps.every((i) => !!i.groupRole || i.dormant === true);
 };
 
 const treasureBotState = { planned: false, path: [] as { x: number; y: number }[], idx: 0, goal: '' };
@@ -793,7 +794,7 @@ const V0238_SCENARIOS: ScenarioDefinition[] = [
       if (!idleWatch.impsDormant) return 'a small enemy woke while the party stayed in the start room';
       if (idleWatch.impMoved > 2) return 'a small enemy moved ' + idleWatch.impMoved.toFixed(1) + ' before being noticed';
       const start = genOf(state).startRoom;
-      if (state.imps.some((i) => inRoom(state, start, i.x, i.y))) return 'a small enemy entered the start room';
+      if (state.imps.some((i) => !i.groupRole && inRoom(state, start, i.x, i.y))) return 'a small enemy entered the start room';
       if (state.companions.some((c) => c.ko)) return 'an ally was knocked out while enemies stayed idle';
     },
   },
@@ -853,6 +854,277 @@ export const FAST_SCENARIO_NAMES = ['hero-left-wall', 'chop-speeds', 'hero-escap
 
 SCENARIOS.push(...CORRIDOR_SCENARIOS);
 SCENARIOS.push(...V0238_SCENARIOS);
+
+
+interface GroupWatch {
+  maxLeaderMove: number;
+  maxFollowerDist: number;
+  lx: number[];
+  ly: number[];
+  started: boolean;
+}
+const groupWatch: GroupWatch = { maxLeaderMove: 0, maxFollowerDist: 0, lx: [], ly: [], started: false };
+const groupPatrolBot: ScenarioBot = (state) => {
+  const groups = state.leaderGroups ?? [];
+  if (state.elapsed <= 0 || !groupWatch.started) {
+    groupWatch.started = true;
+    groupWatch.maxLeaderMove = 0;
+    groupWatch.maxFollowerDist = 0;
+    groupWatch.lx = groups.map((g) => state.imps.find((i) => i.id === g.leaderId)!.x);
+    groupWatch.ly = groups.map((g) => state.imps.find((i) => i.id === g.leaderId)!.y);
+  }
+  groups.forEach((g, n) => {
+    const leader = state.imps.find((i) => i.id === g.leaderId);
+    if (!leader || !leader.alive || g.awake) return;
+    groupWatch.maxLeaderMove = Math.max(
+      groupWatch.maxLeaderMove,
+      Math.hypot(leader.x - groupWatch.lx[n]!, leader.y - groupWatch.ly[n]!),
+    );
+    for (const id of g.followerIds) {
+      const f = state.imps.find((i) => i.id === id);
+      if (!f || !f.alive) continue;
+      groupWatch.maxFollowerDist = Math.max(groupWatch.maxFollowerDist, Math.hypot(f.x - leader.x, f.y - leader.y));
+    }
+  });
+};
+
+const auraWatch = {
+  phase: 'buffed' as 'buffed' | 'plain',
+  buffedDrops: [] as number[],
+  plainDrops: [] as number[],
+  buffedLunges: 0,
+  plainLunges: 0,
+  lastHp: 0,
+  lastPhase: '',
+  buffedMarked: false,
+};
+function setupAura(state: SimState, buffed: boolean): void {
+  loadCorridors(state, 1);
+  const g = state.leaderGroups![0]!;
+  const leader = state.imps.find((i) => i.id === g.leaderId)!;
+  for (const imp of state.imps) imp.alive = false;
+  state.boss.alive = true;
+  state.boss.state = 'idle';
+  for (const c of state.companions) c.alive = false;
+  const f = state.imps.find((i) => i.id === g.followerIds[0])!;
+  f.alive = true;
+  f.hp = f.maxHp;
+  f.x = state.hero.x + 30;
+  f.y = state.hero.y;
+  g.awake = true;
+  if (buffed) {
+    leader.alive = true;
+    leader.x = f.x + 40;
+    leader.y = f.y;
+    g.leaderAlive = true;
+  } else {
+    leader.alive = false;
+    g.leaderAlive = false;
+    f.scatterTimer = 0;
+  }
+  state.hero.hp = 100000;
+  state.hero.maxHp = 100000;
+  auraWatch.lastHp = state.hero.hp;
+  auraWatch.lastPhase = '';
+}
+const auraBot: ScenarioBot = (state) => {
+  const g = state.leaderGroups?.[0];
+  if (!g) return;
+  const f = state.imps.find((i) => i.id === g.followerIds[0]);
+  if (!f) return;
+  const drop = auraWatch.lastHp - state.hero.hp;
+  if (drop > 0.01) {
+    if (auraWatch.phase === 'buffed') auraWatch.buffedDrops.push(drop);
+    else auraWatch.plainDrops.push(drop);
+  }
+  auraWatch.lastHp = state.hero.hp;
+  if (auraWatch.lastPhase !== 'lunge' && f.aiPhase === 'lunge') {
+    if (auraWatch.phase === 'buffed') auraWatch.buffedLunges++;
+    else auraWatch.plainLunges++;
+  }
+  auraWatch.lastPhase = f.aiPhase;
+  if (f.auraBuffed) auraWatch.buffedMarked = true;
+  // Keep the follower engaged next to the hero.
+  if (f.alive && Math.hypot(f.x - state.hero.x, f.y - state.hero.y) > 60) {
+    f.x = state.hero.x + 30;
+    f.y = state.hero.y;
+  }
+};
+
+const healWatch = { mostHurt: '', healed: '', before: 0, after: 0, otherBefore: 0, otherAfter: 0, flash: false };
+const healBot: ScenarioBot = (state) => {
+  const g = state.leaderGroups?.[0];
+  if (!g || healWatch.healed) return;
+  const fs = g.followerIds.map((id) => state.imps.find((i) => i.id === id)!).filter((f) => f.alive);
+  const hurt = fs.find((f) => f.id === healWatch.mostHurt);
+  if (!hurt) return;
+  if (hurt.hp > healWatch.before + 0.01) {
+    healWatch.healed = hurt.id;
+    healWatch.after = hurt.hp;
+    healWatch.flash = (hurt.healFlash ?? 0) > 0;
+    const other = fs.find((f) => f.id !== hurt.id && f.hp < f.maxHp);
+    if (other) healWatch.otherAfter = other.hp;
+  }
+};
+
+const killWatch = {
+  killed: false,
+  buffBefore: false,
+  buffAfter: false,
+  scatterSeen: false,
+  reengaged: false,
+  healAfter: false,
+  hpAtKill: new Map<string, number>(),
+};
+const killBot: ScenarioBot = (state) => {
+  const g = state.leaderGroups?.[0];
+  if (!g) return;
+  const leader = state.imps.find((i) => i.id === g.leaderId)!;
+  const fs = g.followerIds.map((id) => state.imps.find((i) => i.id === id)!);
+  if (!killWatch.killed && state.elapsed > 1) {
+    killWatch.buffBefore = fs.some((f) => f.alive && f.auraBuffed);
+    leader.hp = 0;
+    leader.alive = false;
+    killWatch.killed = true;
+    for (const f of fs) killWatch.hpAtKill.set(f.id, f.hp);
+    return;
+  }
+  if (!killWatch.killed) return;
+  if (fs.some((f) => f.auraBuffed)) killWatch.buffAfter = true;
+  if (fs.some((f) => (f.scatterTimer ?? 0) > 0)) killWatch.scatterSeen = true;
+  if (fs.some((f) => f.alive && (f.scatterTimer ?? 0) <= 0 && (f.aiPhase === 'approach' || f.aiPhase === 'charge' || f.aiPhase === 'lunge'))) {
+    if (killWatch.scatterSeen) killWatch.reengaged = true;
+  }
+  for (const f of fs) {
+    const at = killWatch.hpAtKill.get(f.id) ?? 0;
+    if (f.alive && f.hp > at + 0.01) killWatch.healAfter = true;
+  }
+};
+
+const V0239_SCENARIOS: ScenarioDefinition[] = [
+  {
+    name: 'corridors-group-patrol',
+    duration: 30,
+    setup(s) {
+      loadCorridors(s, 1);
+      groupWatch.started = false;
+      for (const c of s.companions) c.alive = false;
+    },
+    bots: [botStandStill, groupPatrolBot],
+    expect({ state, metrics }) {
+      if (!(state.leaderGroups ?? []).length) return 'no roaming group spawned';
+      if (groupWatch.maxLeaderMove < 120) return 'group leader did not patrol (' + groupWatch.maxLeaderMove.toFixed(0) + ')';
+      if (groupWatch.maxFollowerDist > 170) return 'a follower strayed ' + groupWatch.maxFollowerDist.toFixed(0) + ' from its leader';
+      if (metrics.maxStuckSeconds > 4) return 'stuck too long (' + metrics.maxStuckSeconds.toFixed(2) + 's)';
+    },
+  },
+  {
+    name: 'corridors-group-aura-buff',
+    duration: 10,
+    setup(s) {
+      auraWatch.phase = 'buffed';
+      auraWatch.buffedDrops = [];
+      auraWatch.buffedLunges = 0;
+      auraWatch.buffedMarked = false;
+      setupAura(s, true);
+    },
+    bots: [botStandStill, auraBot],
+    expect() {
+      if (!auraWatch.buffedDrops.length) return 'buffed follower never damaged the hero';
+    },
+  },
+  {
+    name: 'corridors-group-aura-unbuffed',
+    duration: 10,
+    setup(s) {
+      auraWatch.phase = 'plain';
+      auraWatch.plainDrops = [];
+      auraWatch.plainLunges = 0;
+      setupAura(s, false);
+    },
+    bots: [botStandStill, auraBot],
+    expect() {
+      if (!auraWatch.plainDrops.length) return 'unbuffed follower never damaged the hero';
+      const buffed = Math.max(...auraWatch.buffedDrops);
+      const plain = Math.max(...auraWatch.plainDrops);
+      if (!(buffed > plain)) return 'aura did not increase follower damage (' + buffed + ' vs ' + plain + ')';
+      if (!(auraWatch.buffedLunges > auraWatch.plainLunges)) {
+        return 'aura did not increase attack rate (' + auraWatch.buffedLunges + ' vs ' + auraWatch.plainLunges + ' lunges)';
+      }
+    },
+  },
+  {
+    name: 'corridors-group-leader-heal',
+    duration: 6,
+    setup(s) {
+      loadCorridors(s, 1);
+      const g = s.leaderGroups![0]!;
+      const leader = s.imps.find((i) => i.id === g.leaderId)!;
+      const fs = g.followerIds.map((id) => s.imps.find((i) => i.id === id)!);
+      fs[0]!.hp = 20;
+      fs[1]!.hp = 35;
+      fs[2]!.hp = 50;
+      for (const f of fs) {
+        f.x = leader.x + 24;
+        f.y = leader.y + 10;
+      }
+      g.healTimer = 0.5;
+      healWatch.mostHurt = fs[0]!.id;
+      healWatch.healed = '';
+      healWatch.before = fs[0]!.hp;
+      healWatch.otherBefore = fs[1]!.hp;
+      healWatch.otherAfter = fs[1]!.hp;
+      healWatch.flash = false;
+    },
+    bots: [botStandStill, healBot],
+    expect() {
+      if (healWatch.healed !== healWatch.mostHurt) return 'leader did not heal the most hurt follower';
+      if (!(healWatch.after > healWatch.before)) return 'heal did not restore hp';
+      if (healWatch.otherAfter > healWatch.otherBefore + 0.01) return 'leader healed a less hurt follower too';
+      if (!healWatch.flash) return 'heal had no visible effect flag';
+    },
+  },
+  {
+    name: 'corridors-group-leader-death',
+    duration: 8,
+    setup(s) {
+      setupAura(s, true);
+      const g = s.leaderGroups![0]!;
+      const leader = s.imps.find((i) => i.id === g.leaderId)!;
+      g.followerIds.forEach((id, k) => {
+        const f = s.imps.find((i) => i.id === id)!;
+        f.alive = true;
+        f.hp = 25;
+        f.x = state0x(s) + 30 + k * 16;
+        f.y = s.hero.y + (k - 1) * 14;
+      });
+      leader.x = s.hero.x + 90;
+      leader.y = s.hero.y;
+      killWatch.killed = false;
+      killWatch.buffBefore = false;
+      killWatch.buffAfter = false;
+      killWatch.scatterSeen = false;
+      killWatch.reengaged = false;
+      killWatch.healAfter = false;
+      killWatch.hpAtKill.clear();
+    },
+    bots: [botStandStill, killBot],
+    expect() {
+      if (!killWatch.killed) return 'leader was not killed';
+      if (!killWatch.buffBefore) return 'followers were not buffed before the leader died';
+      if (killWatch.buffAfter) return 'buff remained after the leader died';
+      if (!killWatch.scatterSeen) return 'followers did not scatter after the leader died';
+      if (!killWatch.reengaged) return 'followers did not re-engage after scattering';
+      if (killWatch.healAfter) return 'followers were healed after the leader died';
+    },
+  },
+];
+
+function state0x(s: SimState): number {
+  return s.hero.x;
+}
+
+SCENARIOS.push(...V0239_SCENARIOS);
 
 export function scenarioByName(name: string): ScenarioDefinition | undefined {
   return SCENARIOS.find((s) => s.name === name);
