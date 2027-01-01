@@ -239,6 +239,60 @@ function advanceRoute(group: LeaderGroup, leader: Imp): void {
   group.pathGoal = '';
 }
 
+const regroupingFollowers = new WeakSet<Imp>();
+const packQuiet = new WeakMap<LeaderGroup, { time: number; disengaged: boolean; hp: number }>();
+const packPaths = new WeakMap<Imp, { path: { x: number; y: number }[]; at: number; tx: number; ty: number }>();
+
+function groupHp(leader: Imp, followers: Imp[]): number {
+  return [leader, ...followers].reduce((sum, m) => sum + (m.alive ? m.hp : 0), 0);
+}
+
+/** Full pace while the pack is close; slow down and stop as the last follower falls behind. */
+function leaderPace(leader: Imp, followers: Imp[], slowAt: number, stopAt: number): number {
+  let far = 0;
+  for (const f of followers) if (f.alive) far = Math.max(far, Math.hypot(f.x - leader.x, f.y - leader.y));
+  if (far <= slowAt) return 1;
+  if (far >= stopAt) return 0;
+  return (stopAt - far) / (stopAt - slowAt);
+}
+
+function movePackToward(
+  state: SimState,
+  imp: Imp,
+  tx: number,
+  ty: number,
+  speed: number,
+  dt: number,
+  bounds: MoveBounds,
+): void {
+  if (speed <= 0) {
+    imp.lastMoveDist = 0;
+    return;
+  }
+  if (clearLine(state, imp.x, imp.y, tx, ty, imp.bodyR - 0.5, bounds)) {
+    moveBody(state, imp, tx, ty, speed, dt, state.obstacles, bounds, []);
+    return;
+  }
+  let cached = packPaths.get(imp);
+  if (!cached || state.elapsed < cached.at || state.elapsed - cached.at >= 0.35 || Math.hypot(tx - cached.tx, ty - cached.ty) > 60) {
+    cached = { path: plan(state, imp, tx, ty, bounds), at: state.elapsed, tx, ty };
+    packPaths.set(imp, cached);
+  }
+  while (cached.path.length > 1 && Math.hypot(cached.path[0]!.x - imp.x, cached.path[0]!.y - imp.y) < 10) {
+    cached.path.shift();
+  }
+  // Skip ahead to the furthest nearby waypoint that can be reached directly.
+  for (let i = Math.min(cached.path.length - 1, 6); i > 0; i--) {
+    const p = cached.path[i]!;
+    if (clearLine(state, imp.x, imp.y, p.x, p.y, imp.bodyR - 0.5, bounds)) {
+      cached.path.splice(0, i);
+      break;
+    }
+  }
+  const wp = cached.path[0] ?? { x: tx, y: ty };
+  moveBody(state, imp, wp.x, wp.y, speed, dt, state.obstacles, bounds, []);
+}
+
 export function stepLeaderGroups(state: SimState, dt: number, bounds: MoveBounds): void {
   const groups = state.leaderGroups;
   if (!groups || !groups.length) return;
@@ -250,12 +304,39 @@ export function stepLeaderGroups(state: SimState, dt: number, bounds: MoveBounds
     const followers = group.followerIds.map((id) => byId(state, id)).filter((f): f is Imp => !!f);
 
     if (leader && leader.alive && group.leaderAlive) {
+      const members = [leader, ...followers.filter((f) => f.alive)];
+      const noticed = members.some((m) => partyNotices(m.x, m.y, state));
+      const hp = groupHp(leader, followers);
+      const quiet = packQuiet.get(group);
       if (!group.awake) {
-        const seen = [leader, ...followers.filter((f) => f.alive)].some(
-          (m) => m.hp < m.maxHp || partyNotices(m.x, m.y, state),
-        );
-        if (seen) group.awake = true;
+        const damaged = quiet?.disengaged ? hp < quiet.hp - 0.001 : members.some((m) => m.hp < m.maxHp);
+        if (noticed || damaged) {
+          group.awake = true;
+          if (quiet) quiet.time = 0;
+        }
+      } else if (followers.some((f) => f.alive)) {
+        const q = quiet ?? { time: 0, disengaged: false, hp };
+        if (noticed || hp < q.hp - 0.001) q.time = 0;
+        else q.time += dt;
+        if (q.time >= 1.5) {
+          // The party has left: return to the patrol formation and let the followers gather.
+          group.awake = false;
+          group.path = [];
+          group.pathGoal = '';
+          group.pathIndex = 0;
+          q.time = 0;
+          q.disengaged = true;
+          for (const f of followers) {
+            regroupingFollowers.delete(f);
+            f.charging = false;
+            f.aiPhase = 'recharge';
+          }
+        }
+        packQuiet.set(group, q);
       }
+      const currentQuiet = packQuiet.get(group);
+      if (currentQuiet) currentQuiet.hp = hp;
+      else packQuiet.set(group, { time: 0, disengaged: false, hp });
       if (!group.awake) {
         advanceRoute(group, leader);
         const goal = group.route[group.routeIndex]!;
@@ -268,22 +349,49 @@ export function stepLeaderGroups(state: SimState, dt: number, bounds: MoveBounds
         headingOf(group, leader);
         const lx = leader.x;
         const ly = leader.y;
-        moveAlong(state, leader, group, goal, LEADER_PATROL_SPEED, dt, bounds);
+        const pace = leaderPace(leader, followers, 50, 75);
+        if (pace > 0) moveAlong(state, leader, group, goal, LEADER_PATROL_SPEED * pace, dt, bounds);
+        else leader.lastMoveDist = 0;
         updateHeading(group, leader, leader.x - lx, leader.y - ly);
         const h = headingOf(group, leader);
         leader.facing = Math.abs(h.x) >= Math.abs(h.y) ? (h.x > 0 ? 'right' : 'left') : h.y > 0 ? 'down' : 'up';
       } else {
-        // Support: keep distance from the party, behind the followers.
-        const threat = nearestParty(state, leader.x, leader.y);
+        // Support: advance with the followers, but stay behind them and wait for stragglers.
+        const living = followers.filter((f) => f.alive);
+        const cx = living.length ? living.reduce((sum, f) => sum + f.x, 0) / living.length : leader.x;
+        const cy = living.length ? living.reduce((sum, f) => sum + f.y, 0) / living.length : leader.y;
+        const threat = nearestParty(state, cx, cy);
+        leader.lastMoveDist = 0;
         if (threat) {
           const d = Math.hypot(threat.x - leader.x, threat.y - leader.y);
-          if (d < LEADER_KEEP_DIST) {
-            const dx = leader.x - threat.x;
-            const dy = leader.y - threat.y;
-            const m = Math.hypot(dx, dy) || 1;
-            const tx = leader.x + (dx / m) * 40;
-            const ty = leader.y + (dy / m) * 40;
-            moveBody(state, leader, tx, ty, WALK_SPEED * 0.7, dt, state.obstacles, bounds, []);
+          if (!living.length) {
+            if (d < LEADER_KEEP_DIST) {
+              const dx = leader.x - threat.x;
+              const dy = leader.y - threat.y;
+              const m = Math.hypot(dx, dy) || 1;
+              moveBody(state, leader, leader.x + (dx / m) * 40, leader.y + (dy / m) * 40,
+                WALK_SPEED * 0.7, dt, state.obstacles, bounds, []);
+            }
+          } else {
+            // Support leader stays with its followers rather than running ahead to the party.
+            const toPack = Math.hypot(cx - leader.x, cy - leader.y);
+            let far = living[0]!;
+            for (const f of living)
+              if (Math.hypot(f.x - leader.x, f.y - leader.y) > Math.hypot(far.x - leader.x, far.y - leader.y)) far = f;
+            const farD = Math.hypot(far.x - leader.x, far.y - leader.y);
+            if (farD > 75) {
+              movePackToward(state, leader, far.x, far.y, WALK_SPEED * 0.9, dt, bounds);
+            } else if (toPack > 45) {
+              const pace = leaderPace(leader, living, 65, 100);
+              movePackToward(state, leader, cx, cy, WALK_SPEED * 0.9 * pace, dt, bounds);
+            } else if (d < 45) {
+              const dx = leader.x - threat.x;
+              const dy = leader.y - threat.y;
+              const m = Math.hypot(dx, dy) || 1;
+              const pace = leaderPace(leader, living, 65, 100);
+              moveBody(state, leader, leader.x + (dx / m) * 40, leader.y + (dy / m) * 40,
+                WALK_SPEED * 0.7 * pace, dt, state.obstacles, bounds, []);
+            }
           }
         }
       }
@@ -363,7 +471,24 @@ export function stepLeaderGroups(state: SimState, dt: number, bounds: MoveBounds
         const h = headingOf(group, leader!);
         f.facing = Math.abs(h.x) >= Math.abs(h.y) ? (h.x > 0 ? 'right' : 'left') : h.y > 0 ? 'down' : 'up';
       }
-      // Awake followers use normal imp AI (called from sim).
+      // Awake followers fight normally, but return to the leader before leaving its aura.
+      if (group.awake && leader) {
+        const d = Math.hypot(f.x - leader.x, f.y - leader.y);
+        if (!regroupingFollowers.has(f) && d > 80) {
+          regroupingFollowers.add(f);
+          f.charging = false;
+          f.aiPhase = 'approach';
+        }
+        if (regroupingFollowers.has(f)) {
+          if (d <= 50) {
+            regroupingFollowers.delete(f);
+            f.aiPhase = 'approach';
+          } else {
+            f.charging = false;
+            movePackToward(state, f, leader.x, leader.y, FOLLOW_SPEED, dt, bounds);
+          }
+        }
+      }
     }
   }
 }
@@ -402,6 +527,7 @@ export function groupControlsImp(state: SimState, imp: Imp): boolean {
   const group = state.leaderGroups?.find((g) => g.id === imp.groupId);
   if (!group) return false;
   if (group.leaderAlive && !group.awake) return true;
+  if (group.leaderAlive && regroupingFollowers.has(imp)) return true;
   if (!group.leaderAlive && (imp.scatterTimer ?? 0) > 0) return true;
   return false;
 }
