@@ -523,7 +523,6 @@ function drawHero(
 
 function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState['imps'][0], t: number): void {
   if (artifactPoseHides('imp')) return;
-  const corpse = impCorpseDrawActive(imp);
   if (!impActorLayerVisible(imp)) return;
   const p = worldToScreen(imp.x, imp.y - 12, m);
   const inLungeMotionEarly = imp.aiPhase === 'lunge' || (imp.charging && imp.animKind === 'lunge');
@@ -585,12 +584,6 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
     feetAnchorLift: 12,
     alpha: vMods.alpha,
   });
-  if (!corpse) {
-  ctx.fillStyle = '#c490e0';
-  ctx.beginPath();
-  ctx.arc(0, -s(m, 16), s(m, 3), 0, Math.PI * 2);
-  ctx.fill();
-  }
   ctx.restore();
 }
 
@@ -839,20 +832,6 @@ function drawBoss(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimSta
     ctx.beginPath();
     ctx.ellipse(ringP.x, ringP.y, rad, rad * 0.55, 0, 0, Math.PI * 2);
     ctx.fill();
-    if (b.sweepVisible) {
-      const heroP = worldToScreen(b.sweepHeroX, b.sweepHeroY, m);
-      const bossBase = worldToScreen(b.x, b.y + 20, m);
-      ctx.save();
-      const angle = Math.atan2(heroP.y - bossBase.y, heroP.x - bossBase.x);
-      const cone = s(m, 56);
-      ctx.fillStyle = `rgba(255, 140, 40, ${0.12 + b.ringProgress * 0.1})`;
-      ctx.beginPath();
-      ctx.moveTo(bossBase.x, bossBase.y);
-      ctx.arc(bossBase.x, bossBase.y, cone, angle - 0.35, angle + 0.35);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
   }
   if (b.vulnerable) {
     const vp = worldToScreen(b.x, b.y - 30, m);
