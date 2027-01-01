@@ -22,7 +22,10 @@ All tunable numbers are in `src/levelGen/params.ts` (`CORRIDOR_GEN_PARAMS`). Siz
 | `chokepointWidth` | 2 | Chokepoint width (40 units) |
 | `chokepointCount` | 3 | Minimum chokepoint passages (sometimes one more) |
 | `loopCount` | 2 | Minimum extra connections beyond the spanning tree |
-| `enemyClusters`, `enemiesPerCluster` | 3, 1 | Existing small enemies placed by cluster |
+| `enemyClusters`, `enemiesPerCluster` | 2, 1 | Existing idle small enemies placed by cluster (3 before v0.2.39) |
+| `groupCount` | [1, 2] | Roaming support-leader groups per level (v0.2.39) |
+| `followersPerGroup` | 3 | Follower fighters per leader |
+| `groupRouteRooms` | 3 | Rooms in a group patrol route |
 | `enemyMinRoomSteps` | 2 | Clusters stay at least this many connections from the start room |
 | `treasureCount` | [0, 3] | Treasure spots placed in non-start rooms (data only) |
 | `bossDepthBand` | [0.6, 0.9] | Boss room chosen within this percentile band of walking distance from the start, never the deepest room (data only) |
@@ -31,3 +34,5 @@ All tunable numbers are in `src/levelGen/params.ts` (`CORRIDOR_GEN_PARAMS`). Siz
 The start room is the room nearest the bottom-left corner. Rooms are joined by a minimum spanning tree of L-shaped corridors, then extra short connections add loops.
 
 Debug view: add `&hitboxes` to draw the planned boss room (purple ring) and treasure spots (gold diamonds). Neither is a gameplay marker. Since v0.2.38 the boss spawns in the boss room and treasures are placed at the treasure spots.
+
+Since v0.2.39, spawn placement separates every spawned thing (hero, allies, boss, idle enemies, leaders, followers, treasures) by at least the sum of their body radii plus a small gap. Allies following the hero on Corridors use spaced follow slots along the hero's recent path, and while following they are kept off the hero and apart from each other.

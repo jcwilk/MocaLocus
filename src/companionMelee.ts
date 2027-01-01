@@ -475,12 +475,192 @@ export function softenCompanionMovement(
 /** Ally–ally and ally–hero separation removed (pass-through). */
 export function enforcePartySoftSeparation(_state: SimState): void {}
 
+function isCorridorFollowing(state: SimState, comp: Companion): boolean {
+  return (
+    comp.alive &&
+    !comp.ko &&
+    (comp.meleePhase === 'seek' || comp.meleePhase === 'wait') &&
+    (!comp.targetId || targetIsDormant(state, comp.targetId))
+  );
+}
+
+/** Corridors: allies that are following keep their bodies off the hero (they otherwise pass through). */
+export function separateCorridorFollowersFromHero(state: SimState): void {
+  if (activeLevel().id === 'arena') return;
+  const hero = state.hero;
+  for (const comp of state.companions) {
+    if (!comp.alive || comp.ko) continue;
+    const following =
+      (comp.meleePhase === 'seek' || comp.meleePhase === 'wait') &&
+      (!comp.targetId || targetIsDormant(state, comp.targetId));
+    if (!following) continue;
+    const minD = hero.bodyR + comp.bodyR + 2;
+    let dx = comp.x - hero.x;
+    let dy = comp.y - hero.y;
+    let d = Math.hypot(dx, dy);
+    if (d >= minD) continue;
+    if (d < 0.01) {
+      const back: Record<string, [number, number]> = { left: [1, 0], right: [-1, 0], up: [0, 1], down: [0, -1] };
+      [dx, dy] = back[hero.facing] ?? [0, 1];
+      d = 1;
+    }
+    const nx = dx / d;
+    const ny = dy / d;
+    const tries: [number, number][] = [[nx, ny], [-ny, nx], [ny, -nx], [-nx, -ny]];
+    for (let k = 0; k < 12; k++) {
+      const a = Math.atan2(ny, nx) + (k % 2 === 0 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 6);
+      tries.push([Math.cos(a), Math.sin(a)]);
+    }
+    for (const [ux, uy] of tries) {
+      const x = hero.x + ux * minD;
+      const y = hero.y + uy * minD;
+      if (!pointBlockedByObstacle(state.obstacles, x, y, comp.bodyR)) {
+        comp.x = x;
+        comp.y = y;
+        break;
+      }
+    }
+  }
+}
+
 type StandFinder = () => { x: number; y: number } | null;
+
+const heroTrails = new WeakMap<SimState, { x: number; y: number }[]>();
+const heroStillFrames = new WeakMap<SimState, number>();
+const heroLastPos = new WeakMap<SimState, { x: number; y: number }>();
+
+/** Record the hero's route once per frame (called from the sim) so follow slots trail behind it. */
+export function recordHeroTrail(state: SimState): void {
+  if (activeLevel().id === 'arena') return;
+  let trail = heroTrails.get(state);
+  if (!trail) {
+    trail = [{ x: state.hero.x, y: state.hero.y }];
+    heroTrails.set(state, trail);
+    return;
+  }
+  const head = trail[0]!;
+  const last = heroLastPos.get(state) ?? { x: state.hero.x, y: state.hero.y };
+  const movedNow = Math.hypot(state.hero.x - last.x, state.hero.y - last.y);
+  heroLastPos.set(state, { x: state.hero.x, y: state.hero.y });
+  heroStillFrames.set(state, movedNow >= 0.5 ? 0 : (heroStillFrames.get(state) ?? 0) + 1);
+  const moved = Math.hypot(state.hero.x - head.x, state.hero.y - head.y);
+  if (moved > 60) {
+    trail.length = 0;
+    trail.push({ x: state.hero.x, y: state.hero.y });
+  } else if (moved >= 3) {
+    // Backtracking: if the hero returns onto an older trail point, drop the newer points.
+    let back = -1;
+    for (let k = 2; k < trail.length; k++) {
+      if (Math.hypot(state.hero.x - trail[k]!.x, state.hero.y - trail[k]!.y) <= 4) {
+        back = k;
+        break;
+      }
+    }
+    if (back > 0) trail.splice(0, back);
+    trail.unshift({ x: state.hero.x, y: state.hero.y });
+    if (trail.length > 120) trail.length = 120;
+  }
+}
+
+/** Corridor follow slots: points spaced back along the hero's recent path, one per ally. */
+function corridorFollowSlot(state: SimState, comp: Companion): { x: number; y: number } {
+  const i = Math.max(0, state.companions.indexOf(comp));
+  let trail = heroTrails.get(state);
+  if ((heroStillFrames.get(state) ?? 0) >= 30) {
+    // Hero standing still: gather into a compact ring so allies join the hero (e.g. inside a room).
+    const ring: [number, number][] = [];
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      ring.push([Math.cos(a), Math.sin(a)]);
+    }
+    const backA: Record<string, number> = { left: 0, right: Math.PI, up: Math.PI / 2, down: -Math.PI / 2 };
+    const pref = backA[state.hero.facing] ?? Math.PI / 2;
+    ring.sort((u, v) => {
+      const du = Math.abs(Math.atan2(Math.sin(Math.atan2(u[1], u[0]) - pref), Math.cos(Math.atan2(u[1], u[0]) - pref)));
+      const dv = Math.abs(Math.atan2(Math.sin(Math.atan2(v[1], v[0]) - pref), Math.cos(Math.atan2(v[1], v[0]) - pref)));
+      return du - dv;
+    });
+    const open = ring
+      .map(([ux, uy]) => ({ x: state.hero.x + ux * 34, y: state.hero.y + uy * 34 }))
+      .filter((c) => !pointBlockedByObstacle(state.obstacles, c.x, c.y, comp.bodyR));
+    if (open.length > 0) return open[Math.min(i, open.length - 1)]!;
+  }
+  if (!trail) {
+    trail = [{ x: state.hero.x, y: state.hero.y }];
+    heroTrails.set(state, trail);
+  }
+  const want = 34 + i * 24;
+  {
+    // Hero turned to face back along its trail: line allies up behind the new facing.
+    const fwd: Record<string, [number, number]> = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] };
+    const [fx, fy] = fwd[state.hero.facing] ?? [0, 1];
+    let tx = 0;
+    let ty = 0;
+    for (const q of trail) {
+      tx = q.x - state.hero.x;
+      ty = q.y - state.hero.y;
+      if (Math.hypot(tx, ty) >= 12) break;
+    }
+    const tl = Math.hypot(tx, ty);
+    if (tl >= 12 && (fx * tx + fy * ty) / tl > 0.5) {
+      const c = { x: state.hero.x - fx * want, y: state.hero.y - fy * want };
+      if (!pointBlockedByObstacle(state.obstacles, c.x, c.y, comp.bodyR)) return (c);
+    }
+  }
+  let acc = Math.hypot(trail[0]!.x - state.hero.x, trail[0]!.y - state.hero.y);
+  let pt: { x: number; y: number } | null = null;
+  let prev = { x: state.hero.x, y: state.hero.y };
+  for (let k = 0; k < trail.length; k++) {
+    const b = trail[k]!;
+    const seg = Math.hypot(b.x - prev.x, b.y - prev.y);
+    const before = k === 0 ? 0 : acc - seg;
+    if (acc >= want && seg > 0) {
+      const t = (want - before) / seg;
+      pt = { x: prev.x + (b.x - prev.x) * t, y: prev.y + (b.y - prev.y) * t };
+      break;
+    }
+    prev = b;
+    if (k + 1 < trail.length) acc += Math.hypot(trail[k + 1]!.x - b.x, trail[k + 1]!.y - b.y);
+  }
+  if (!pt) {
+    const back: Record<string, [number, number]> = { left: [1, 0], right: [-1, 0], up: [0, 1], down: [0, -1] };
+    const tail = trail[trail.length - 1]!;
+    let dx = tail.x - state.hero.x;
+    let dy = tail.y - state.hero.y;
+    const len = Math.hypot(dx, dy);
+    if (len > 1) {
+      dx /= len;
+      dy /= len;
+    } else {
+      [dx, dy] = back[state.hero.facing] ?? [0, 1];
+    }
+    const extra = Math.max(0, want - acc);
+    pt = { x: tail.x + dx * extra, y: tail.y + dy * extra };
+    if (pointBlockedByObstacle(state.obstacles, pt.x, pt.y, comp.bodyR)) {
+      for (const [ox, oy] of [[-dy, dx], [dy, -dx]] as [number, number][]) {
+        const side = { x: state.hero.x + ox * 32 + dx * 12, y: state.hero.y + oy * 32 + dy * 12 };
+        if (!pointBlockedByObstacle(state.obstacles, side.x, side.y, comp.bodyR)) {
+          pt = side;
+          break;
+        }
+      }
+    }
+  }
+  if (pointBlockedByObstacle(state.obstacles, pt.x, pt.y, comp.bodyR)) return ({ x: comp.x, y: comp.y });
+  return (pt);
+}
 
 /** Corridor dwellers that have not noticed the party yet. */
 function targetIsDormant(state: SimState, id: string): boolean {
   if (state.boss.id === id) return state.boss.state === 'idle';
-  return state.imps.some((i) => i.id === id && i.dormant === true);
+  const imp = state.imps.find((i) => i.id === id);
+  if (!imp) return false;
+  if (imp.dormant === true) return true;
+  if (imp.groupRole) {
+    const g = state.leaderGroups?.find((x) => x.id === imp.groupId);
+    return !!g && !g.awake;
+  }
+  return false;
 }
 
 function planAggressiveMeleeLoop(
@@ -626,8 +806,9 @@ export function planCompanionMelee(
     comp.meleePhase = 'wait';
     if (activeLevel().id !== 'arena') {
       // No enemies left to chase: stay with the hero.
-      if (dist(comp.x, comp.y, state.hero.x, state.hero.y) > 44) {
-        const g = routeCompanionToStand(state, comp, state.hero.x, state.hero.y);
+      const slot0 = corridorFollowSlot(state, comp);
+      if (dist(comp.x, comp.y, slot0.x, slot0.y) > 10) {
+        const g = routeCompanionToStand(state, comp, slot0.x, slot0.y);
         const m = moveToward(comp, g.x, g.y, SEEK_SPEED * 0.9);
         return { ...m, facing: m.dx || m.dy ? facingFromAxes(m.dx, m.dy, comp.facing) : null, startSwing: false };
       }
@@ -669,7 +850,9 @@ export function planCompanionMelee(
   ) {
     // Corridor levels: regroup with the hero instead of chasing a distant enemy alone.
     comp.meleePhase = 'seek';
-    const g = routeCompanionToStand(state, comp, state.hero.x, state.hero.y);
+    const slot = corridorFollowSlot(state, comp);
+    if (dist(comp.x, comp.y, slot.x, slot.y) <= 10) return noop;
+    const g = routeCompanionToStand(state, comp, slot.x, slot.y);
     const m = moveToward(comp, g.x, g.y, SEEK_SPEED);
     return { ...m, facing: m.dx || m.dy ? facingFromAxes(m.dx, m.dy, comp.facing) : null, startSwing: false };
   }
@@ -699,4 +882,52 @@ export function onCompanionSwingEnded(comp: Companion, _stance: CompanionStance 
   comp.recoverTime = 0.28;
   comp.meleePhase = 'recover';
   if (companionPostChopSlowEnabled()) armPostChopSlow(comp);
+}
+
+/** Corridors: following allies also keep apart from each other. */
+export function separateCorridorFollowersFromEachOther(state: SimState): void {
+  if (activeLevel().id === 'arena') return;
+  const cs = state.companions;
+  for (let a = 0; a < cs.length; a++) {
+    for (let b = a + 1; b < cs.length; b++) {
+      const A = cs[a]!;
+      const B = cs[b]!;
+      if (!isCorridorFollowing(state, A) || !isCorridorFollowing(state, B)) continue;
+      const minD = A.bodyR + B.bodyR + 1;
+      let dx = B.x - A.x;
+      let dy = B.y - A.y;
+      let d = Math.hypot(dx, dy);
+      if (d >= minD) continue;
+      if (d < 0.01) {
+        dx = 1;
+        dy = 0;
+        d = 1;
+      }
+      const nx = dx / d;
+      const ny = dy / d;
+      const need = minD - d;
+      const bx = B.x + nx * need;
+      const by = B.y + ny * need;
+      const ax = A.x - nx * need;
+      const ay = A.y - ny * need;
+      const bOk = !pointBlockedByObstacle(state.obstacles, bx, by, B.bodyR);
+      const aOk = !pointBlockedByObstacle(state.obstacles, ax, ay, A.bodyR);
+      if (bOk && aOk) {
+        B.x = B.x + nx * need * 0.5;
+        B.y = B.y + ny * need * 0.5;
+        A.x = A.x - nx * need * 0.5;
+        A.y = A.y - ny * need * 0.5;
+        if (pointBlockedByObstacle(state.obstacles, B.x, B.y, B.bodyR)) {
+          B.x = bx;
+          B.y = by;
+        }
+      } else if (bOk) {
+        B.x = bx;
+        B.y = by;
+      } else if (aOk) {
+        A.x = ax;
+        A.y = ay;
+      }
+    }
+  }
 }

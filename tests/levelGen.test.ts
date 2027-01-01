@@ -42,8 +42,33 @@ describe('random corridor generator', () => {
 
       const state = createInitialState('corridors', seed);
       expect(state.levelSeed).toBe(seed);
-      expect(state.imps.length).toBe(p.enemyClusters * p.enemiesPerCluster);
+      const idle = state.imps.filter((m) => !m.groupRole).length;
+      expect(idle).toBe(p.enemyClusters * p.enemiesPerCluster);
+      const groups = state.leaderGroups ?? [];
+      expect(groups.length).toBeGreaterThanOrEqual(p.groupCount[0]);
+      expect(groups.length).toBeLessThanOrEqual(p.groupCount[1]);
+      expect(state.imps.filter((m) => m.groupRole === 'leader').length).toBe(groups.length);
+      expect(state.imps.filter((m) => m.groupRole === 'follower').length).toBe(groups.length * p.followersPerGroup);
       expect(state.boss.alive).toBe(true);
+    }
+  });
+
+  it('keeps every spawn apart over 50 seeds (hero, allies, enemies, boss, leaders, treasures)', () => {
+    for (const seed of [...seeds, 86]) {
+      const state = createInitialState('corridors', seed);
+      const pts: { id: string; x: number; y: number; r: number }[] = [
+        { id: 'hero', x: state.hero.x, y: state.hero.y, r: state.hero.bodyR },
+        ...state.companions.map((c) => ({ id: c.id, x: c.x, y: c.y, r: c.bodyR })),
+        { id: 'boss', x: state.boss.x, y: state.boss.y, r: state.boss.bodyR },
+        ...state.imps.map((m) => ({ id: m.id, x: m.x, y: m.y, r: m.bodyR })),
+        ...(state.treasures ?? []).map((tr, k) => ({ id: 'treasure' + k, x: tr.x, y: tr.y, r: 8 })),
+      ];
+      for (let a = 0; a < pts.length; a++) {
+        for (let b = a + 1; b < pts.length; b++) {
+          const d = Math.hypot(pts[a].x - pts[b].x, pts[a].y - pts[b].y);
+          expect(d, 'seed ' + seed + ' ' + pts[a].id + ' overlaps ' + pts[b].id).toBeGreaterThanOrEqual(pts[a].r + pts[b].r);
+        }
+      }
     }
   });
 

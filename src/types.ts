@@ -187,6 +187,17 @@ export interface Imp extends EntityBase {
   aiPhase: 'approach' | 'charge' | 'lunge' | 'retreat' | 'recharge';
   /** Corridor clusters wait in their rooms until the party is noticed. */
   dormant?: boolean;
+  /** Roaming support-leader group membership (Corridors). */
+  groupRole?: 'leader' | 'follower';
+  groupId?: number;
+  /** Follower is inside its living leader's aura. */
+  auraBuffed?: boolean;
+  /** Seconds of visible heal glow left. */
+  healFlash?: number;
+  /** Seconds left of scattering after the leader dies. */
+  scatterTimer?: number;
+  scatterDirX?: number;
+  scatterDirY?: number;
   targetId: string | null;
   lungeDirX: number;
   lungeDirY: number;
@@ -347,6 +358,8 @@ export interface SimState {
   /** Corridor treasures (world positions); collected by walking over. */
   treasures?: { x: number; y: number; collected: boolean }[];
   treasuresFound?: number;
+  /** Roaming support-leader groups (Corridors only). */
+  leaderGroups?: LeaderGroup[];
   treasurePoints?: number;
   phase: GamePhase;
   paused: boolean;
@@ -381,7 +394,7 @@ export interface SimState {
   scenarioTick: number;
 }
 
-export const VERSION = 'v0.2.38';
+export const VERSION = 'v0.2.39';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {
@@ -482,3 +495,22 @@ export const BOSS_ENCOUNTER = {
 };
 
 export const MAGMA_SLAM_RADIUS = 118;
+/** One roaming support-leader group on Corridors. */
+export interface LeaderGroup {
+  id: number;
+  leaderId: string;
+  followerIds: string[];
+  /** Patrol waypoints (world). */
+  route: { x: number; y: number }[];
+  routeIndex: number;
+  routeDir: 1 | -1;
+  /** Leader trail, newest last, for followers to walk single file. */
+  trail: { x: number; y: number }[];
+  awake: boolean;
+  healTimer: number;
+  leaderAlive: boolean;
+  scatterLeft: number;
+  path: { x: number; y: number }[];
+  pathIndex: number;
+  pathGoal: string;
+}

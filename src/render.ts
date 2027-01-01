@@ -1366,6 +1366,71 @@ export function listActorLayerTiesForTest(state: SimState): string[] {
 }
 
 /** Corridor treasures: small gold diamonds; collected ones are not drawn. */
+/** Glowing aura under each living support leader (Corridors roaming groups). */
+function drawLeaderAuras(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimState): void {
+  for (const imp of state.imps) {
+    if (imp.groupRole !== 'leader' || !imp.alive) continue;
+    const c = worldToScreen(imp.x, imp.y, m);
+    const r = s(m, 120);
+    const g = ctx.createRadialGradient(c.x, c.y, r * 0.2, c.x, c.y, r);
+    g.addColorStop(0, 'rgba(120, 220, 255, 0.22)');
+    g.addColorStop(1, 'rgba(120, 220, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y, r, r * 0.7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(140, 230, 255, 0.45)';
+    ctx.lineWidth = Math.max(1, s(m, 1.5));
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y, r, r * 0.7, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+/** Leader marker (tall staff, violet robe) and follower buff / heal glows. */
+function drawGroupOverlay(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState['imps'][0], state: SimState): void {
+  void state;
+  if (!imp.alive || !imp.groupRole) return;
+  const p = worldToScreen(imp.x, imp.y, m);
+  if (imp.groupRole === 'leader') {
+    ctx.fillStyle = '#7b4fd6';
+    ctx.fillRect(p.x - s(m, 9), p.y - s(m, 30), s(m, 18), s(m, 26));
+    ctx.fillStyle = '#e8d8ff';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y - s(m, 36), s(m, 7), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#d8c08a';
+    ctx.lineWidth = Math.max(1.5, s(m, 2));
+    ctx.beginPath();
+    ctx.moveTo(p.x + s(m, 12), p.y - s(m, 2));
+    ctx.lineTo(p.x + s(m, 12), p.y - s(m, 50));
+    ctx.stroke();
+    ctx.fillStyle = '#8ef0ff';
+    ctx.beginPath();
+    ctx.arc(p.x + s(m, 12), p.y - s(m, 53), s(m, 4), 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+  if (imp.auraBuffed) {
+    ctx.strokeStyle = 'rgba(140, 230, 255, 0.8)';
+    ctx.lineWidth = Math.max(1, s(m, 1.5));
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y + s(m, 2), s(m, 13), s(m, 6), 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  if ((imp.healFlash ?? 0) > 0) {
+    const a = Math.min(1, (imp.healFlash ?? 0) / 0.8);
+    ctx.strokeStyle = 'rgba(120, 255, 150, ' + a.toFixed(2) + ')';
+    ctx.lineWidth = Math.max(1.5, s(m, 2.5));
+    ctx.beginPath();
+    ctx.arc(p.x, p.y - s(m, 14), s(m, 18), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(160, 255, 180, ' + a.toFixed(2) + ')';
+    ctx.fillRect(p.x - s(m, 1.5), p.y - s(m, 44), s(m, 3), s(m, 10));
+    ctx.fillRect(p.x - s(m, 5), p.y - s(m, 40.5), s(m, 10), s(m, 3));
+  }
+}
+
 function drawTreasures(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimState): void {
   if (!state.treasures) return;
   for (const tr of state.treasures) {
@@ -1464,6 +1529,7 @@ export function renderFrame(
   else drawCorridorFloor(ctx, layout, m);
 
   drawTreasures(ctx, m, state);
+  drawLeaderAuras(ctx, m, state);
 
   const standingWalls: Rect[] = [];
   for (const r of state.obstacles) {
@@ -1494,7 +1560,10 @@ export function renderFrame(
     layers.push({
       sortY: imp.y,
       tie: `c-${imp.id}`,
-      draw: () => drawImp(ctx, m, imp, t),
+      draw: () => {
+        drawImp(ctx, m, imp, t);
+        drawGroupOverlay(ctx, m, imp, state);
+      },
     });
   }
   for (const c of state.companions) {

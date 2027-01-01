@@ -35,6 +35,8 @@ export interface GeneratedCorridor {
   treasureSpots: { x: number; y: number }[];
   enemyRooms: number[];
   enemySpots: { x: number; y: number }[];
+  /** Roaming leader groups: patrol route as room indices (a loop). */
+  groups: { route: number[] }[];
   loops: number;
   chokepoints: number;
   attempts: number;
@@ -280,6 +282,30 @@ function generateOnce(seed: number, p: CorridorGenParams): GeneratedCorridor | n
     }
   }
 
+  // Roaming leader groups: each patrols a short loop of rooms away from the start.
+  const groupN = randInt(rng, p.groupCount[0], p.groupCount[1]);
+  const adj: number[][] = rooms.map(() => []);
+  for (const e of edges) {
+    adj[e.a]!.push(e.b);
+    adj[e.b]!.push(e.a);
+  }
+  const groupStarts = shuffle(rng, others.filter((i) => steps[i]! >= 1));
+  const groups: { route: number[] }[] = [];
+  for (let gi = 0; gi < groupN && gi < groupStarts.length; gi++) {
+    const start = groupStarts[gi]!;
+    const route = [start];
+    let cur = start;
+    while (route.length < p.groupRouteRooms) {
+      const next = adj[cur]!.filter((n) => !route.includes(n) && n !== startRoom);
+      const fallback = adj[cur]!.filter((n) => !route.includes(n));
+      const choices = next.length ? next : fallback;
+      if (!choices.length) break;
+      cur = choices[Math.floor(rng() * choices.length)]!;
+      route.push(cur);
+    }
+    groups.push({ route });
+  }
+
   return {
     seed,
     cols: p.mapCols,
@@ -295,6 +321,7 @@ function generateOnce(seed: number, p: CorridorGenParams): GeneratedCorridor | n
     treasureSpots,
     enemyRooms,
     enemySpots,
+    groups,
     loops: edges.length - n + 1,
     chokepoints: edges.filter((e) => e.chokepoint).length,
     attempts: 0,

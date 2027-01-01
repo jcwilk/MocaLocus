@@ -1,4 +1,5 @@
 import { activeLevel } from './levels.ts';
+import { followerDamageMult, AURA_RECHARGE_MULT } from './leaderGroup.ts';
 import { partyNotices } from './notice.ts';
 import { IMP_LUNGE } from './animation.ts';
 import {
@@ -552,7 +553,7 @@ function applyLungeHits(
       return;
     }
     imp.lungeHitIds.add(targets.hero.id);
-    const dmg = 4;
+    const dmg = 4 * followerDamageMult(imp);
     state.stats.damageTaken += dmg;
     targets.hero.recharge = 0;
     targets.hero.weaponReadyFlash = 0;
@@ -578,7 +579,7 @@ function applyLungeHits(
         continue;
       }
       imp.lungeHitIds.add(comp.id);
-      const cdmg = 5;
+      const cdmg = 5 * followerDamageMult(imp);
       applyEntityDamage(comp, cdmg, false);
       comp.hurtTintFrames = 3;
       comp.hitFlash = 0.2;
@@ -746,7 +747,7 @@ export function stepImpAi(
 
   switch (imp.aiPhase) {
     case 'recharge': {
-      imp.rechargeTimer -= dt;
+      imp.rechargeTimer -= dt * (imp.groupRole === 'follower' && imp.auraBuffed ? AURA_RECHARGE_MULT : 1);
       const menace = nearestLivingParty(state, imp);
       if (menace) {
         const face = norm(menace.x - imp.x, menace.y - imp.y);
