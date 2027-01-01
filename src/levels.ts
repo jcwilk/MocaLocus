@@ -6,6 +6,7 @@ import {
 } from './types.ts';
 import { generateCorridor, mergeCells, type GeneratedCorridor } from './levelGen/generate.ts';
 import { CORRIDOR_GEN_PARAMS } from './levelGen/params.ts';
+import { generateCorridorBreakables } from './levelGen/breakables.ts';
 
 export type LevelId = 'arena' | 'corridors';
 
@@ -108,13 +109,22 @@ export function buildCorridorLevel(seed: number): LevelDef {
   const h = gen.rows * CORRIDOR_CELL;
   const walk: LevelBounds = { minX: 0, maxX: w, minY: 0, maxY: h };
   const start = gen.rooms[gen.startRoom]!;
+  const breakables = generateCorridorBreakables(gen);
+  const dividers = breakables.filter((o) => o.breakable === 'divider');
+  const cavernMap = gen.map.map((row, y) =>
+    [...row].map((ch, x) => {
+      const px = (x + 0.5) * CORRIDOR_CELL;
+      const py = (y + 0.5) * CORRIDOR_CELL;
+      return dividers.some((d) => px > d.x && px < d.x + d.w && py > d.y && py < d.y + d.h) ? '.' : ch;
+    }).join(''),
+  );
   const level: LevelDef = {
     id: 'corridors',
     walkBounds: walk,
     floorRect: walk,
     cameraRect: { minX: -20, maxX: w + 20, minY: -20, maxY: h + 20 },
     companionInset: { x: 0, y: 0, maxX: w, maxY: h },
-    obstacles: mergeCells(gen.map, CORRIDOR_CELL, (ch) => ch === '#'),
+    obstacles: [...mergeCells(cavernMap, CORRIDOR_CELL, (ch) => ch === '#'), ...breakables],
     pillars: [],
     floorColor: '#b9a58a',
     wallColor: '#4a4458',
@@ -128,7 +138,7 @@ export function buildCorridorLevel(seed: number): LevelDef {
     bossPresent: true,
     seed: key,
     generated: gen,
-    floorRects: mergeCells(gen.map, CORRIDOR_CELL, (ch) => ch !== '#'),
+    floorRects: mergeCells(cavernMap, CORRIDOR_CELL, (ch) => ch !== '#'),
   };
   corridorCache.set(key, level);
   return level;

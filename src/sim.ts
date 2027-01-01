@@ -52,6 +52,7 @@ import { BOSS_CLOSE_PRESSURE, BOSS_DANGER, bossSlamGapSeconds } from './bossDang
 import {
   attackLineBlockedByObstacles,
   smashStandingObstaclesInSlam,
+  magmaSlamBreaksObstacle,
 } from './obstacleCover.ts';
 import { invalidateActorPathsAfterObstacleChange } from './obstaclePaths.ts';
 import { CORRIDOR_CELL } from './levels.ts';
@@ -1104,9 +1105,13 @@ export function resolveMagmaBurst(state: SimState): void {
   const standingForCover = state.obstacles;
   const standingCount = state.obstacles.length;
   const rubbleBefore = state.rubble.length;
-  // Corridor walls are permanent: they are drawn from the generated map and must keep blocking movement.
+  // DR-273: only marked Corridors objects break; cavern walls remain solid.
   const broken = (state.levelId ?? 'arena') === 'corridors'
-    ? state.obstacles
+    ? state.obstacles.filter((o) => {
+        if (!o.breakable || !magmaSlamBreaksObstacle(cx, cy, MAGMA_SLAM_RADIUS, o)) return true;
+        state.rubble.push({ ...o });
+        return false;
+      })
     : smashStandingObstaclesInSlam(state.obstacles, state.rubble, cx, cy, MAGMA_SLAM_RADIUS);
   state.obstacles = broken;
   if (broken.length < standingCount) {

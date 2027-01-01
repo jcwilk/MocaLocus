@@ -48,6 +48,8 @@ export interface Rect {
   y: number;
   w: number;
   h: number;
+  /** DR-273: marked Corridors objects that the boss magma burst can destroy. */
+  breakable?: 'crate' | 'barrier' | 'divider';
 }
 
 /** Parabolic bouncing damage number (~62 bounce + ~36 rest frames at 60 Hz). */
@@ -402,7 +404,7 @@ export interface SimState {
   scenarioTick: number;
 }
 
-export const VERSION = 'v0.2.46';
+export const VERSION = 'v0.2.47';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {
