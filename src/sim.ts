@@ -1,3 +1,4 @@
+import { updateAllyLabels } from './allyLabels.ts';
 import {
   applyCompanionStrikeDamage,
   easeCompanionOutOfBossOverlap,
@@ -801,6 +802,7 @@ function resetCombat(state: SimState): void {
       state.levelId === 'corridors' ? randomSeed() : undefined,
     ),
   );
+  delete state.allyLabels;
 }
 
 export function setPartyCompanionStance(state: SimState, stance: CompanionStance): boolean {
@@ -1286,6 +1288,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       const fresh = createInitialState(input.startLevel, input.startSeed ?? undefined);
       fresh.debugHitboxes = state.debugHitboxes;
       Object.assign(state, fresh);
+      delete state.allyLabels;
     }
     state.phase = 'intro';
     state.introTimer = TIMING.introBanner;
@@ -1679,6 +1682,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   });
 
   collectTreasures(state);
+  updateAllyLabels(state, dt);
   const corridors = (state.levelId ?? 'arena') === 'corridors';
   const impsDead = corridors || state.imps.every((i) => !i.alive);
   if (impsDead && !boss.alive && state.phase === 'playing') {
