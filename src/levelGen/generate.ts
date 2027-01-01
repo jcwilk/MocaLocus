@@ -231,7 +231,9 @@ function generateOnce(seed: number, p: CorridorGenParams): GeneratedCorridor | n
     edges[i]!.chokepoint = true;
   });
   for (const e of edges) {
-    e.width = e.chokepoint ? p.chokepointWidth : randInt(rng, p.corridorWidth[0], p.corridorWidth[1]);
+    if (e.chokepoint) e.width = p.chokepointWidth;
+    else if (rng() < p.wideCorridorChance) e.width = randInt(rng, p.wideCorridorWidth[0], p.wideCorridorWidth[1]);
+    else e.width = randInt(rng, p.corridorWidth[0], p.corridorWidth[1]);
   }
 
   const g: Grid = Array.from({ length: p.mapRows }, () => new Array<string>(p.mapCols).fill('#'));

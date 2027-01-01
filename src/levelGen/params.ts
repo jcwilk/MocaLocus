@@ -10,8 +10,12 @@ export interface CorridorGenParams {
   roomSize: [number, number];
   /** Empty cells kept between rooms. */
   roomGap: number;
-  /** Corridor width in cells for normal passages (3 = 60 units, 5 = 100). */
+  /** Corridor width in cells for normal passages (2 = 40 units, 3 = 60). */
   corridorWidth: [number, number];
+  /** Chance a normal corridor is wide instead (DR-268). */
+  wideCorridorChance: number;
+  /** Wide corridor width in cells (4 = 80 units, 5 = 100). */
+  wideCorridorWidth: [number, number];
   /** Chokepoint width in cells (2 = 40 units). */
   chokepointWidth: number;
   /** Minimum chokepoint passages. */
@@ -38,7 +42,9 @@ export const CORRIDOR_GEN_PARAMS: CorridorGenParams = {
   roomCount: [7, 9],
   roomSize: [6, 11],
   roomGap: 2,
-  corridorWidth: [3, 5],
+  corridorWidth: [2, 3],
+  wideCorridorChance: 1 / 6,
+  wideCorridorWidth: [4, 5],
   chokepointWidth: 2,
   chokepointCount: 3,
   loopCount: 2,

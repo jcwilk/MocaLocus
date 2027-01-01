@@ -484,6 +484,10 @@ function corridorRouteBot(goalRooms: (s: SimState) => number[], fight: boolean):
       const d = Math.hypot(i.x - h.x, i.y - h.y);
       if (!enemy || d < enemy.d) enemy = { x: i.x, y: i.y, d };
     }
+    if (fight && state.boss.alive) {
+      const d = Math.hypot(state.boss.x - h.x, state.boss.y - h.y);
+      if (!enemy || d < enemy.d) enemy = { x: state.boss.x, y: state.boss.y, d };
+    }
     if (fight && enemy && enemy.d < 150) {
       const dx = enemy.x - h.x;
       const dy = enemy.y - h.y;
@@ -532,7 +536,7 @@ function corridorRouteBot(goalRooms: (s: SimState) => number[], fight: boolean):
 const corridorTraverse = corridorRouteBot((s) => [farRoom(s)], false);
 const corridorClear = corridorRouteBot((s) => {
   const g = genOf(s);
-  return [...g.enemyRooms, farRoom(s)];
+  return [...g.enemyRooms, g.bossRoom];
 }, true);
 const corridorEngaged = new Set<string>();
 const corridorClearTrack: ScenarioBot = (state, input) => {
@@ -546,6 +550,99 @@ const corridorClearTrack: ScenarioBot = (state, input) => {
     if (party.some((p) => Math.hypot(p.x - i.x, p.y - i.y) < 70)) corridorEngaged.add(i.id);
   }
 };
+
+
+interface LureState {
+  bot: ScenarioBot;
+  reset: () => void;
+  sawIdle: boolean;
+  woke: boolean;
+  enteredStart: boolean;
+}
+
+/** Wait in the start room, walk to the nearest small enemy until it wakes, then lead it back to the start room. */
+function makeChokeLure(): LureState {
+  let phase: 'wait' | 'lure' | 'back' = 'wait';
+  let path: { x: number; y: number }[] = [];
+  let idx = 0;
+  let planned = false;
+  let targetId: string | null = null;
+  const out: LureState = {
+    bot: () => {},
+    reset() {
+      phase = 'wait';
+      path = [];
+      idx = 0;
+      planned = false;
+      targetId = null;
+      out.sawIdle = false;
+      out.woke = false;
+      out.enteredStart = false;
+    },
+    sawIdle: false,
+    woke: false,
+    enteredStart: false,
+  };
+  const walkTo = (state: SimState, input: { moveAxis: { x: number; y: number } }, gx: number, gy: number) => {
+    const h = state.hero;
+    if (!planned) {
+      path = planArenaPath(h.x, h.y, gx, gy, state.obstacles, impWalkSpec(h.bodyR, activeLevel().walkBounds));
+      idx = 0;
+      planned = true;
+    }
+    while (idx < path.length - 1 && Math.hypot(path[idx]!.x - h.x, path[idx]!.y - h.y) < 8) idx++;
+    const p = path[Math.min(idx, path.length - 1)] ?? { x: h.x, y: h.y };
+    const dx = p.x - h.x;
+    const dy = p.y - h.y;
+    input.moveAxis = { x: dx > 3 ? 1 : dx < -3 ? -1 : 0, y: dy > 3 ? 1 : dy < -3 ? -1 : 0 };
+  };
+  out.bot = (state, input) => {
+    if (state.elapsed <= 0) out.reset();
+    const g = genOf(state);
+    const start = g.startRoom;
+    const h = state.hero;
+    for (const i of state.imps) {
+      if (i.alive && inRoom(state, start, i.x, i.y) && phase === 'back') out.enteredStart = true;
+    }
+    if (phase === 'wait') {
+      input.moveAxis = { x: 0, y: 0 };
+      if (state.elapsed >= 4) {
+        out.sawIdle = state.imps.every((i) => !i.alive || i.dormant === true);
+        let best: { id: string; d: number } | null = null;
+        for (const imp of state.imps) {
+          if (!imp.alive) continue;
+          const d = Math.hypot(imp.x - h.x, imp.y - h.y);
+          if (!best || d < best.d) best = { id: imp.id, d };
+        }
+        targetId = best ? best.id : null;
+        phase = 'lure';
+        planned = false;
+      }
+      return;
+    }
+    const imp = state.imps.find((i) => i.id === targetId);
+    if (phase === 'lure') {
+      if (imp && imp.alive && imp.dormant !== true) {
+        out.woke = true;
+        phase = 'back';
+        planned = false;
+      } else if (imp && imp.alive) {
+        walkTo(state, input, imp.x, imp.y);
+        return;
+      } else {
+        phase = 'back';
+        planned = false;
+      }
+    }
+    if (phase === 'back') {
+      const c = roomCenter(state, start);
+      walkTo(state, input, c.x, c.y);
+    }
+  };
+  return out;
+}
+
+const chokeLure = makeChokeLure();
 
 function corridorScenariosForSeed(seed: number, suffix: string): ScenarioDefinition[] {
   return [
@@ -568,16 +665,20 @@ function corridorScenariosForSeed(seed: number, suffix: string): ScenarioDefinit
     },
     {
       name: 'corridors-enemy-chokepoint' + suffix,
-      duration: 45,
+      duration: 90,
       setup(s) {
         loadCorridors(s, seed);
+        chokeLure.reset();
       },
-      bots: [botStandStill],
-      expect({ state, metrics }) {
-        const start = genOf(state).startRoom;
-        const arrived = state.imps.filter((i) => inRoom(state, start, i.x, i.y)).length;
-        if (arrived < 1 && metrics.heroDamageTaken <= 0) return 'no enemy reached the start room';
-        if (metrics.maxStuckSeconds > 6) return 'stuck too long (' + metrics.maxStuckSeconds.toFixed(2) + 's)';
+      bots: [chokeLure.bot],
+      stopWhen() {
+        return chokeLure.enteredStart;
+      },
+      expect({ metrics }) {
+        if (!chokeLure.sawIdle) return 'small enemies did not stay idle while the party waited in the start room';
+        if (!chokeLure.woke) return 'no small enemy woke when the party approached';
+        if (!chokeLure.enteredStart) return 'no enemy passed through the chokepoint into the start room';
+        if (metrics.maxStuckSeconds > 8) return 'stuck too long (' + metrics.maxStuckSeconds.toFixed(2) + 's)';
       },
     },
     {
@@ -602,6 +703,138 @@ function corridorScenariosForSeed(seed: number, suffix: string): ScenarioDefinit
   ];
 }
 
+
+const idleWatch = {
+  bossMoved: 0,
+  impMoved: 0,
+  impsDormant: true,
+  bx: 0,
+  by: 0,
+  ix: [] as number[],
+  iy: [] as number[],
+};
+const idleBot: ScenarioBot = (state) => {
+  if (state.elapsed <= 0) {
+    idleWatch.bossMoved = 0;
+    idleWatch.impMoved = 0;
+    idleWatch.bx = state.boss.x;
+    idleWatch.by = state.boss.y;
+    idleWatch.ix = state.imps.map((i) => i.x);
+    idleWatch.iy = state.imps.map((i) => i.y);
+  }
+  idleWatch.bossMoved = Math.max(idleWatch.bossMoved, Math.hypot(state.boss.x - idleWatch.bx, state.boss.y - idleWatch.by));
+  state.imps.forEach((imp, n) => {
+    idleWatch.impMoved = Math.max(idleWatch.impMoved, Math.hypot(imp.x - idleWatch.ix[n]!, imp.y - idleWatch.iy[n]!));
+  });
+  idleWatch.impsDormant = idleWatch.impsDormant && state.imps.every((i) => i.dormant === true);
+};
+
+const treasureBotState = { planned: false, path: [] as { x: number; y: number }[], idx: 0, goal: '' };
+const treasureBot: ScenarioBot = (state, input) => {
+  if (state.elapsed <= 0) {
+    treasureBotState.planned = false;
+    treasureBotState.path = [];
+    treasureBotState.idx = 0;
+    treasureBotState.goal = '';
+  }
+  const open = (state.treasures ?? []).filter((tr) => !tr.collected);
+  const h = state.hero;
+  if (!open.length) {
+    input.moveAxis = { x: 0, y: 0 };
+    return;
+  }
+  let best = open[0]!;
+  for (const tr of open) {
+    if (Math.hypot(tr.x - h.x, tr.y - h.y) < Math.hypot(best.x - h.x, best.y - h.y)) best = tr;
+  }
+  const key = best.x + ',' + best.y;
+  if (!treasureBotState.planned || treasureBotState.goal !== key) {
+    treasureBotState.path = planArenaPath(h.x, h.y, best.x, best.y, state.obstacles, impWalkSpec(h.bodyR, activeLevel().walkBounds));
+    treasureBotState.idx = 0;
+    treasureBotState.planned = true;
+    treasureBotState.goal = key;
+  }
+  while (
+    treasureBotState.idx < treasureBotState.path.length - 1 &&
+    Math.hypot(treasureBotState.path[treasureBotState.idx]!.x - h.x, treasureBotState.path[treasureBotState.idx]!.y - h.y) < 8
+  ) treasureBotState.idx++;
+  const p = treasureBotState.path[Math.min(treasureBotState.idx, treasureBotState.path.length - 1)] ?? best;
+  const dx = p.x - h.x;
+  const dy = p.y - h.y;
+  input.moveAxis = { x: dx > 3 ? 1 : dx < -3 ? -1 : 0, y: dy > 3 ? 1 : dy < -3 ? -1 : 0 };
+};
+
+const bossKill = corridorRouteBot((s) => [genOf(s).bossRoom], true);
+
+const V0238_SCENARIOS: ScenarioDefinition[] = [
+  {
+    name: 'corridors-boss-idle-until-approached',
+    duration: 8,
+    setup(s) {
+      loadCorridors(s, 1);
+    },
+    bots: [botStandStill, idleBot],
+    expect({ state }) {
+      if (!state.boss.alive) return 'corridor boss missing';
+      if (state.boss.state !== 'idle') return 'boss left idle, state ' + state.boss.state;
+      if (idleWatch.bossMoved > 2) return 'boss moved ' + idleWatch.bossMoved.toFixed(1) + ' while party stayed in start room';
+      const g = genOf(state);
+      if (!inRoom(state, g.bossRoom, state.boss.x, state.boss.y)) return 'boss is not in the boss room';
+    },
+  },
+  {
+    name: 'corridors-clusters-idle-until-noticed',
+    duration: 8,
+    setup(s) {
+      loadCorridors(s, 1);
+    },
+    bots: [botStandStill, idleBot],
+    expect({ state }) {
+      if (!idleWatch.impsDormant) return 'a small enemy woke while the party stayed in the start room';
+      if (idleWatch.impMoved > 2) return 'a small enemy moved ' + idleWatch.impMoved.toFixed(1) + ' before being noticed';
+      const start = genOf(state).startRoom;
+      if (state.imps.some((i) => inRoom(state, start, i.x, i.y))) return 'a small enemy entered the start room';
+      if (state.companions.some((c) => c.ko)) return 'an ally was knocked out while enemies stayed idle';
+    },
+  },
+  {
+    name: 'corridors-treasure-pickup',
+    duration: 70,
+    setup(s) {
+      loadCorridors(s, 2);
+    },
+    bots: [treasureBot],
+    stopWhen(s) {
+      return (s.treasuresFound ?? 0) > 0;
+    },
+    expect({ state }) {
+      const total = (state.treasures ?? []).length;
+      if (total === 0) return 'seed 2 generated no treasures';
+      if ((state.treasuresFound ?? 0) < 1) return 'walking over a treasure did not increment the count';
+      if ((state.treasurePoints ?? 0) < 100) return 'treasure did not award points';
+    },
+  },
+  {
+    name: 'corridors-boss-kill-victory',
+    duration: 150,
+    setup(s) {
+      loadCorridors(s, 1);
+      for (const imp of s.imps) {
+        imp.dormant = true;
+      }
+    },
+    bots: [bossKill.bot],
+    stopWhen(s) {
+      return s.phase === 'victory' || s.phase === 'defeat';
+    },
+    expect({ state }) {
+      if (state.phase !== 'victory') return 'expected victory after boss kill, got ' + state.phase;
+      if (state.boss.alive) return 'boss still alive at victory';
+      if (!state.imps.some((i) => i.alive)) return 'victory happened only because every small enemy was dead';
+    },
+  },
+];
+
 export const CORRIDOR_SCENARIO_SEEDS = [1, 7, 23];
 
 export const CORRIDOR_SCENARIOS: ScenarioDefinition[] = CORRIDOR_SCENARIO_SEEDS.flatMap((seed, i) =>
@@ -619,6 +852,7 @@ function sImpReversals(rev: Record<string, number>): number {
 export const FAST_SCENARIO_NAMES = ['hero-left-wall', 'chop-speeds', 'hero-escape-overlap'] as const;
 
 SCENARIOS.push(...CORRIDOR_SCENARIOS);
+SCENARIOS.push(...V0238_SCENARIOS);
 
 export function scenarioByName(name: string): ScenarioDefinition | undefined {
   return SCENARIOS.find((s) => s.name === name);

@@ -1,5 +1,6 @@
 import { bossClawPose } from './animation.ts';
 import { ARENA, type Boss } from './types.ts';
+import { activeLevel } from './levels.ts';
 
 /** Feet Y anchor used by `drawBoss` (`worldToScreen(b.x, b.y - 22)`). */
 export function bossDrawFeetAnchorY(feetY: number): number {
@@ -42,6 +43,13 @@ export const PLAY_SURFACE_TOP = ARENA.pad + 52;
 export const PLAY_SURFACE_BOTTOM = ARENA.groundY - 10;
 
 export function clampBossFeetForVisual(boss: Boss): void {
+  const level = activeLevel();
+  if (level.id !== 'arena') {
+    const b0 = level.walkBounds;
+    boss.x = Math.min(b0.maxX - boss.bodyR, Math.max(b0.minX + boss.bodyR, boss.x));
+    boss.y = Math.min(b0.maxY, Math.max(b0.minY + boss.bodyR, boss.y));
+    return;
+  }
   for (let i = 0; i < 5; i++) {
     const b = bossVisualBounds(boss);
     if (b.minY < PLAY_SURFACE_TOP) boss.y += PLAY_SURFACE_TOP - b.minY;

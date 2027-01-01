@@ -43,7 +43,7 @@ describe('random corridor generator', () => {
       const state = createInitialState('corridors', seed);
       expect(state.levelSeed).toBe(seed);
       expect(state.imps.length).toBe(p.enemyClusters * p.enemiesPerCluster);
-      expect(state.boss.alive).toBe(false);
+      expect(state.boss.alive).toBe(true);
     }
   });
 
@@ -52,10 +52,24 @@ describe('random corridor generator', () => {
       for (const e of generateCorridor(seed).edges) {
         if (e.chokepoint) expect(e.width).toBe(p.chokepointWidth);
         else {
-          expect(e.width).toBeGreaterThanOrEqual(p.corridorWidth[0]);
-          expect(e.width).toBeLessThanOrEqual(p.corridorWidth[1]);
+          const narrow = e.width >= p.corridorWidth[0] && e.width <= p.corridorWidth[1];
+          const wide = e.width >= p.wideCorridorWidth[0] && e.width <= p.wideCorridorWidth[1];
+          expect(narrow || wide, 'seed ' + seed + ' width ' + e.width).toBe(true);
         }
       }
     }
+  });
+
+  it('keeps most corridors on the narrow end (DR-268)', () => {
+    let all = 0;
+    let narrow = 0;
+    for (const seed of seeds) {
+      for (const e of generateCorridor(seed).edges) {
+        all++;
+        if (e.width * p.cellSize <= 60) narrow++;
+      }
+    }
+    expect(all).toBeGreaterThan(0);
+    expect(narrow / all).toBeGreaterThanOrEqual(0.7);
   });
 });
