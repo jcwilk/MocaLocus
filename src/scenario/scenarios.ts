@@ -1,3 +1,4 @@
+import { ALLY_BODY, SMALL_ENEMY_BODY, smallEnemyPose } from '../smallEnemyVisual.ts';
 import { ARENA } from '../types.ts';
 import type { SimState } from '../types.ts';
 import { requestCompanionStance } from '../companions.ts';
@@ -1485,3 +1486,67 @@ function formationScenario(name: string, seed: number): ScenarioDefinition {
   };
 }
 SCENARIOS.push(formationScenario('corridors-group-formation', 1), formationScenario('corridors-group-formation-seed2', 2));
+
+// ---- v0.2.42 / DR-270: small enemies use a distinct hunched round body ----
+const silhouetteWatch = { phases: new Set<string>(), error: '' };
+function silhouetteScenario(name: string, corridors: boolean): ScenarioDefinition {
+  return {
+    name,
+    duration: 12,
+    setup(s) {
+      silhouetteWatch.phases.clear();
+      silhouetteWatch.error = '';
+      if (corridors) {
+        loadCorridors(s, 1);
+      } else {
+        ordersArena(s);
+        s.companions.forEach((c) => { c.alive = false; });
+        const imp = s.imps[0]!;
+        imp.alive = true;
+        imp.hp = imp.maxHp = 1000;
+        imp.x = s.hero.x + 110;
+        imp.y = s.hero.y;
+        imp.dormant = false;
+      }
+      s.hero.hp = s.hero.maxHp = 100000;
+      for (const c of s.companions) if (!corridors) c.alive = false;
+      if (corridors) {
+        s.companions.forEach((c) => { c.alive = false; });
+        const g = s.leaderGroups?.[0];
+        if (g) {
+          const leader = s.imps.find((i) => i.id === g.leaderId)!;
+          s.hero.x = leader.x;
+          s.hero.y = leader.y + 70;
+        }
+      }
+    },
+    bots: [
+      (state, input) => {
+        botStandStill(state, input);
+        for (const imp of state.imps) {
+          if (!imp.alive) continue;
+          const pose = smallEnemyPose(imp);
+          silhouetteWatch.phases.add(pose.phase);
+          if (pose.body !== SMALL_ENEMY_BODY || (pose.body as string) === ALLY_BODY)
+            silhouetteWatch.error = imp.id + ' did not use the hunched round body';
+          if (pose.facing !== imp.facing) silhouetteWatch.error = imp.id + ' pose facing differs';
+          const values = [pose.leanDeg, pose.scaleX, pose.scaleY, pose.clawDeg, pose.offClawDeg];
+          if (!values.every(Number.isFinite)) silhouetteWatch.error = imp.id + ' has an invalid pose';
+          if (pose.phase === 'windup' && imp.aiPhase === 'charge' && imp.chargeTotal > 0 && imp.chargeTimer <= imp.chargeTotal * 0.25) {
+            if (pose.leanDeg >= 0 || pose.clawDeg >= 0) silhouetteWatch.error = imp.id + ' did not lean back with claws raised before attacking';
+            silhouetteWatch.phases.add('late-windup');
+          }
+          if (imp.groupRole === 'leader' ? pose.size <= 1 : pose.size !== 1)
+            silhouetteWatch.error = imp.id + ' has the wrong body size';
+        }
+      },
+    ],
+    expect() {
+      const w = silhouetteWatch;
+      if (w.error) return w.error;
+      for (const phase of ['walk', 'windup', 'late-windup', 'strike', 'follow-through'])
+        if (!w.phases.has(phase)) return 'small enemies never showed ' + phase + ' pose (' + [...w.phases].join(',') + ')';
+    },
+  };
+}
+SCENARIOS.push(silhouetteScenario('arena-small-enemy-silhouette', false), silhouetteScenario('corridors-small-enemy-silhouette', true));
