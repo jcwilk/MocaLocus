@@ -50,7 +50,7 @@ import {
   smashStandingObstaclesInSlam,
 } from './obstacleCover.ts';
 import { invalidateActorPathsAfterObstacleChange } from './obstaclePaths.ts';
-import { activeLevel, levelById, setActiveLevel, type LevelId } from './levels.ts';
+import { activeLevel, buildCorridorLevel, levelById, randomSeed, setActiveLevelForState, type LevelId } from './levels.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
 import {
@@ -156,6 +156,8 @@ export interface SimInput {
   startPlay: boolean;
   /** Level chosen on the start screen (splash only). */
   startLevel?: LevelId | null;
+  /** Seed for a corridors start chosen from the URL. */
+  startSeed?: number | null;
   /** Set/clamp hero walk-to-spot target this frame (pointer drag outside hero tap radius). */
   walkSpotSet: Vec2 | null;
   /** Clear walk-to-spot and stop movement (tap hero while moving). */
@@ -408,9 +410,10 @@ function moveBoundsNow() {
   return activeLevel().walkBounds;
 }
 
-export function createInitialState(levelId: LevelId = 'arena'): SimState {
-  const level = levelById(levelId);
-  setActiveLevel(level.id);
+export function createInitialState(levelId: LevelId = 'arena', seed?: number): SimState {
+  const level =
+    levelId === 'corridors' ? buildCorridorLevel(seed ?? randomSeed()) : levelById(levelId);
+  setActiveLevelForState({ levelId: level.id, levelSeed: level.seed });
   const rechargeMax = rechargeDurationFrames(50);
   const hero: Hero = {
     id: 'hero',
@@ -716,6 +719,7 @@ export function createInitialState(levelId: LevelId = 'arena'): SimState {
     particles: [],
     obstacles: level.obstacles.map((o) => ({ ...o })),
     levelId: level.id,
+    levelSeed: level.seed,
     rubble: [],
     statsSeed: 1,
     pendingExecuteQueue: false,
@@ -735,7 +739,13 @@ export function createInitialState(levelId: LevelId = 'arena'): SimState {
 }
 
 function resetCombat(state: SimState): void {
-  Object.assign(state, createInitialState(state.levelId ?? 'arena'));
+  Object.assign(
+    state,
+    createInitialState(
+      state.levelId ?? 'arena',
+      state.levelId === 'corridors' ? randomSeed() : undefined,
+    ),
+  );
 }
 
 export function setPartyCompanionStance(state: SimState, stance: CompanionStance): boolean {
@@ -1209,7 +1219,7 @@ export function stepSimulation(state: SimState, dt: number, input: SimInput): vo
 }
 
 function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void {
-  setActiveLevel(state.levelId ?? 'arena');
+  setActiveLevelForState(state);
   if (input.restart && (state.phase === 'victory' || state.phase === 'defeat')) {
     resetCombat(state);
     state.phase = 'playing';
@@ -1219,7 +1229,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
 
   if (state.phase === 'splash' && input.startPlay) {
     if (input.startLevel && input.startLevel !== (state.levelId ?? 'arena')) {
-      const fresh = createInitialState(input.startLevel);
+      const fresh = createInitialState(input.startLevel, input.startSeed ?? undefined);
       fresh.debugHitboxes = state.debugHitboxes;
       Object.assign(state, fresh);
     }

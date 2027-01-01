@@ -1,0 +1,31 @@
+# Random corridor levels (v0.2.37)
+
+Each play of **Corridors** builds a new layout from a seed (DR-263). The seed is kept in the URL as `&seed=<n>`:
+
+- `?scenario=corridors&seed=7` reproduces the same layout.
+- `?scenario=corridors` without a seed generates one and writes it with `history.replaceState`.
+- Picking **Corridors** on the start screen generates a new seed and adds it with `history.pushState`.
+- Restarting after victory or defeat generates a new seed and updates the URL with `replaceState`.
+
+All tunable numbers are in `src/levelGen/params.ts` (`CORRIDOR_GEN_PARAMS`). Sizes are in 20-unit cells.
+
+| Param | Default | Meaning |
+|---|---|---|
+| `mapCols`, `mapRows` | 64, 48 | Map size in cells (1280 x 960 units), including the outer wall |
+| `cellSize` | 20 | World units per cell |
+| `roomCount` | [7, 9] | Rooms placed |
+| `roomSize` | [6, 11] | Room width; height uses up to 9 |
+| `roomGap` | 2 | Empty cells kept between rooms |
+| `corridorWidth` | [3, 5] | Normal corridor width (60-100 units) |
+| `chokepointWidth` | 2 | Chokepoint width (40 units) |
+| `chokepointCount` | 3 | Minimum chokepoint passages (sometimes one more) |
+| `loopCount` | 2 | Minimum extra connections beyond the spanning tree |
+| `enemyClusters`, `enemiesPerCluster` | 3, 1 | Existing small enemies placed by cluster |
+| `enemyMinRoomSteps` | 2 | Clusters stay at least this many connections from the start room |
+| `treasureCount` | [0, 3] | Treasure spots placed in non-start rooms (data only) |
+| `bossDepthBand` | [0.6, 0.9] | Boss room chosen within this percentile band of walking distance from the start, never the deepest room (data only) |
+| `maxAttempts` | 40 | Retries with derived seeds if a layout misses the loop/chokepoint targets |
+
+The start room is the room nearest the bottom-left corner. Rooms are joined by a minimum spanning tree of L-shaped corridors, then extra short connections add loops.
+
+Debug view: add `&hitboxes` to draw the planned boss room (purple ring) and treasure spots (gold diamonds). Neither affects gameplay yet; winning is still defeating all enemies.

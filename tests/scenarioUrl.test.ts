@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildScenarioUrl, parseScenarioUrl } from '../src/scenarioUrl.ts';
+import { buildScenarioUrl, parseScenarioUrl, parseSeedUrl } from '../src/scenarioUrl.ts';
 
 describe('scenario URL', () => {
   it('parses ?scenario= for both levels', () => {
@@ -37,6 +37,27 @@ describe('scenario URL', () => {
       buildScenarioUrl({ pathname: '/MocaLocus/', search: '?scenario=corridors&x=a%20b', hash: '' }, 'arena'),
     ).toBe('/MocaLocus/?x=a%20b&scenario=arena');
     expect(buildScenarioUrl({ pathname: '/MocaLocus/', search: '', hash: '' }, 'arena')).toBe(
+      '/MocaLocus/?scenario=arena',
+    );
+  });
+
+  it('parses a positive integer seed and rejects invalid seeds', () => {
+    expect(parseSeedUrl('?scenario=corridors&seed=123')).toBe(123);
+    expect(parseSeedUrl('?scenario=corridors')).toBeNull();
+    expect(parseSeedUrl('?seed=0')).toBeNull();
+    expect(parseSeedUrl('?seed=-4')).toBeNull();
+    expect(parseSeedUrl('?seed=abc')).toBeNull();
+    expect(parseSeedUrl('?seed=1.5')).toBeNull();
+  });
+
+  it('adds the seed for corridors only and replaces an old seed', () => {
+    expect(buildScenarioUrl({ pathname: '/MocaLocus/', search: '?hitboxes', hash: '' }, 'corridors', 77)).toBe(
+      '/MocaLocus/?hitboxes&scenario=corridors&seed=77',
+    );
+    expect(
+      buildScenarioUrl({ pathname: '/MocaLocus/', search: '?scenario=corridors&seed=5', hash: '' }, 'corridors', 9),
+    ).toBe('/MocaLocus/?scenario=corridors&seed=9');
+    expect(buildScenarioUrl({ pathname: '/MocaLocus/', search: '?scenario=corridors&seed=5', hash: '' }, 'arena')).toBe(
       '/MocaLocus/?scenario=arena',
     );
   });

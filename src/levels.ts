@@ -4,6 +4,8 @@ import {
   ARENA_OBSTACLE_PILLARS,
   type Rect,
 } from './types.ts';
+import { generateCorridor, mergeCells, type GeneratedCorridor } from './levelGen/generate.ts';
+import { CORRIDOR_GEN_PARAMS } from './levelGen/params.ts';
 
 export type LevelId = 'arena' | 'corridors';
 
@@ -38,6 +40,10 @@ export interface LevelDef {
   companionSpawns: LevelPoint[];
   impSpawns: LevelPoint[];
   bossPresent: boolean;
+  /** Corridor levels: the seed and generated layout (boss room and treasures are data only for now). */
+  seed?: number;
+  generated?: GeneratedCorridor;
+  floorRects?: Rect[];
 }
 
 const ARENA_WALK: LevelBounds = {
@@ -80,129 +86,59 @@ export const ARENA_LEVEL: LevelDef = {
   bossPresent: true,
 };
 
-/** Corridor dungeon, one character per 20-unit cell. '#' = wall, '.' = floor. */
-export const CORRIDOR_CELL = 20;
-export const CORRIDOR_MAP: string[] = [
-  '############################################################',
-  '############################################################',
-  '############################################################',
-  '##............################################............##',
-  '##............################################............##',
-  '##........................................................##',
-  '##........................................................##',
-  '##........................................................##',
-  '##........................................................##',
-  '##........................................................##',
-  '##............##############...###############............##',
-  '##............##############...###############............##',
-  '##............##############...###############............##',
-  '##............##############...###############............##',
-  '##............##############...###############............##',
-  '######..####################...#####################..######',
-  '######..####################...#####################..######',
-  '######..################............################..######',
-  '######..################............################..######',
-  '######..################............################..######',
-  '######..............................################..######',
-  '######........................................######..######',
-  '######........................................######..######',
-  '######..###########...##......................######..######',
-  '######..###########...##............######....######..######',
-  '######..###########...##............######....######..######',
-  '######..###########...##............######....######..######',
-  '######..###########...##............######....######..######',
-  '######..###########...##............######....######..######',
-  '######..##########.....######..###########....######..######',
-  '######..##########.....######..###########....######..######',
-  '######..##########.....######..###########....######..######',
-  '##............####.....######..###########................##',
-  '##............####.....######..###########................##',
-  '##............####.....######..###########................##',
-  '##............####.....######..###########................##',
-  '##............####.....######..###########................##',
-  '##.............................###########................##',
-  '##.............................###########................##',
-  '##.....................###################................##',
-  '##.....................###################................##',
-  '##.....................###################................##',
-  '############################################################',
-  '############################################################'
-];
+/** Corridor dungeon cell size (world units). */
+export const CORRIDOR_CELL = CORRIDOR_GEN_PARAMS.cellSize;
 
 function cellCenter(col: number, row: number): LevelPoint {
   return { x: (col + 0.5) * CORRIDOR_CELL, y: (row + 0.5) * CORRIDOR_CELL };
 }
 
-/** Merge wall cells into as few rectangles as possible (rows, then equal runs vertically). */
-function wallRects(map: string[]): Rect[] {
-  const runs: { x: number; y: number; w: number; h: number }[] = [];
-  const open = new Map<string, { x: number; y: number; w: number; h: number }>();
-  for (let row = 0; row < map.length; row++) {
-    const line = map[row]!;
-    const next = new Map<string, { x: number; y: number; w: number; h: number }>();
-    let col = 0;
-    while (col < line.length) {
-      if (line[col] !== '#') {
-        col++;
-        continue;
-      }
-      const start = col;
-      while (col < line.length && line[col] === '#') col++;
-      const key = start + ':' + col;
-      const prev = open.get(key);
-      if (prev && prev.y + prev.h === row * CORRIDOR_CELL) {
-        prev.h += CORRIDOR_CELL;
-        next.set(key, prev);
-      } else {
-        const rect = { x: start * CORRIDOR_CELL, y: row * CORRIDOR_CELL, w: (col - start) * CORRIDOR_CELL, h: CORRIDOR_CELL };
-        runs.push(rect);
-        next.set(key, rect);
-      }
-    }
-    open.clear();
-    for (const [k, v] of next) open.set(k, v);
-  }
-  return runs;
+const corridorCache = new Map<number, LevelDef>();
+
+export function randomSeed(): number {
+  return Math.floor(Math.random() * 0x7fffffff) + 1;
 }
 
-function buildCorridors(): LevelDef {
-  const cols = CORRIDOR_MAP[0]!.length;
-  const rows = CORRIDOR_MAP.length;
-  const w = cols * CORRIDOR_CELL;
-  const h = rows * CORRIDOR_CELL;
+export function buildCorridorLevel(seed: number): LevelDef {
+  const key = seed >>> 0;
+  const cached = corridorCache.get(key);
+  if (cached) return cached;
+  const gen = generateCorridor(key);
+  const w = gen.cols * CORRIDOR_CELL;
+  const h = gen.rows * CORRIDOR_CELL;
   const walk: LevelBounds = { minX: 0, maxX: w, minY: 0, maxY: h };
-  return {
+  const start = gen.rooms[gen.startRoom]!;
+  const level: LevelDef = {
     id: 'corridors',
     walkBounds: walk,
     floorRect: walk,
     cameraRect: { minX: -20, maxX: w + 20, minY: -20, maxY: h + 20 },
     companionInset: { x: 0, y: 0, maxX: w, maxY: h },
-    obstacles: wallRects(CORRIDOR_MAP),
+    obstacles: mergeCells(gen.map, CORRIDOR_CELL, (ch) => ch === '#'),
     pillars: [],
     floorColor: '#b9a58a',
     wallColor: '#4a4458',
-    // Start room (bottom-left).
-    heroSpawn: cellCenter(7, 36),
-    companionSpawns: [cellCenter(7, 38), cellCenter(5, 36), cellCenter(9, 38)],
-    // Clusters: one small enemy in the center room, one in the top-right room, one in the bottom-right room.
-    impSpawns: [
-      cellCenter(28, 21),
-      cellCenter(50, 7),
-      cellCenter(50, 35),
+    heroSpawn: cellCenter(start.cx, start.cy),
+    companionSpawns: [
+      cellCenter(start.cx, start.cy + 2),
+      cellCenter(start.cx - 2, start.cy),
+      cellCenter(start.cx + 2, start.cy + 2),
     ],
+    impSpawns: gen.enemySpots.map((s) => cellCenter(s.x, s.y)),
     bossPresent: false,
+    seed: key,
+    generated: gen,
+    floorRects: mergeCells(gen.map, CORRIDOR_CELL, (ch) => ch !== '#'),
   };
+  corridorCache.set(key, level);
+  return level;
 }
 
-export const CORRIDORS_LEVEL: LevelDef = buildCorridors();
-
-export const LEVELS: Record<LevelId, LevelDef> = {
-  arena: ARENA_LEVEL,
-  corridors: CORRIDORS_LEVEL,
-};
+/** Default corridor level (fixed seed) used before a play chooses its own seed. */
+export const CORRIDORS_LEVEL: LevelDef = buildCorridorLevel(1);
 
 export function levelById(id: LevelId): LevelDef {
-  return LEVELS[id] ?? ARENA_LEVEL;
+  return id === 'corridors' ? CORRIDORS_LEVEL : ARENA_LEVEL;
 }
 
 export function parseLevelId(raw: string | null | undefined): LevelId | null {
@@ -212,43 +148,20 @@ export function parseLevelId(raw: string | null | undefined): LevelId | null {
 
 let active: LevelDef = ARENA_LEVEL;
 
-/** Movement, companion clamps and camera read the active level; the sim/renderer set it from state.levelId. */
-export function setActiveLevel(id: LevelId): void {
-  active = levelById(id);
+/** Movement, companion clamps and camera read the active level; the sim/renderer set it from state. */
+export function setActiveLevel(id: LevelId, seed?: number): void {
+  active = id === 'corridors' ? buildCorridorLevel(seed ?? CORRIDORS_LEVEL.seed ?? 1) : ARENA_LEVEL;
+}
+
+export function setActiveLevelForState(state: { levelId?: LevelId; levelSeed?: number }): void {
+  setActiveLevel(state.levelId ?? 'arena', state.levelSeed);
 }
 
 export function activeLevel(): LevelDef {
   return active;
 }
 
-/** Floor cells as merged rectangles, for drawing the corridor floor. */
-export function floorRects(map: string[] = CORRIDOR_MAP): Rect[] {
-  const out: Rect[] = [];
-  const open = new Map<string, Rect>();
-  for (let row = 0; row < map.length; row++) {
-    const line = map[row]!;
-    const next = new Map<string, Rect>();
-    let col = 0;
-    while (col < line.length) {
-      if (line[col] === '#') {
-        col++;
-        continue;
-      }
-      const start = col;
-      while (col < line.length && line[col] !== '#') col++;
-      const key = start + ':' + col;
-      const prev = open.get(key);
-      if (prev && prev.y + prev.h === row * CORRIDOR_CELL) {
-        prev.h += CORRIDOR_CELL;
-        next.set(key, prev);
-      } else {
-        const rect = { x: start * CORRIDOR_CELL, y: row * CORRIDOR_CELL, w: (col - start) * CORRIDOR_CELL, h: CORRIDOR_CELL };
-        out.push(rect);
-        next.set(key, rect);
-      }
-    }
-    open.clear();
-    for (const [k, v] of next) open.set(k, v);
-  }
-  return out;
+/** Floor rectangles of the active corridor level. */
+export function floorRects(): Rect[] {
+  return active.floorRects ?? [];
 }
