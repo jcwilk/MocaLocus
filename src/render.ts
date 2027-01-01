@@ -9,6 +9,10 @@ import {
 } from './types.ts';
 import {
   HUMANOID_DRAW,
+  humanoidElbowLocal,
+  humanoidJointLocals,
+  humanoidLocalToWorld,
+  weaponDrawnBehindHead,
   humanoidWeaponChainLocal,
   limbEndFromDeg,
 } from './poseGeometry.ts';
@@ -25,6 +29,7 @@ import {
   calmStandingPose,
   heroChopPose,
   heroIdlePose,
+  orientRestPose,
   heroWalkPose,
   mergeChopWithWalkLegs,
   type MinimalLimbPose,
@@ -108,8 +113,9 @@ function drawOvalShadow(
   wx: number,
   wy: number,
   rx: number,
+  offsetY = 6,
 ): void {
-  const p = worldToScreen(wx, wy + 6, m);
+  const p = worldToScreen(wx, wy + offsetY, m);
   ctx.save();
   ctx.fillStyle = 'rgba(20, 30, 12, 0.35)';
   ctx.beginPath();
@@ -363,11 +369,43 @@ function drawHumanoidPose(
   const bw = s(m, 12);
   const bh = s(m, 16 - (opts.squash ?? 0));
   const headR = s(m, 6);
-  const shoulderY = -bh / 2 + s(m, 3);
   const tint = hurtTintStyle(opts.hurtTintFrames ?? 0);
+
+  const behindHead = weaponDrawnBehindHead(pose, facing);
+  const joints = humanoidJointLocals(pose, facing, opts.offArmAttachY ?? 9);
+  const drawWeaponArm = () => {
+    const elbow = humanoidElbowLocal(joints.weaponShoulder, joints.hand, facing);
+    const armColor = tint ?? accent;
+    ctx.strokeStyle = armColor;
+    ctx.lineWidth = Math.max(2.5, s(m, 3.5));
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(s(m, joints.weaponShoulder.x), s(m, joints.weaponShoulder.y));
+    ctx.lineTo(s(m, elbow.x), s(m, elbow.y));
+    ctx.lineTo(s(m, joints.hand.x), s(m, joints.hand.y));
+    ctx.stroke();
+    ctx.fillStyle = armColor;
+    ctx.beginPath();
+    ctx.arc(s(m, joints.hand.x), s(m, joints.hand.y), Math.max(1.6, s(m, 1.8)), 0, Math.PI * 2);
+    ctx.fill();
+    if (opts.weapon) {
+      const chain = humanoidWeaponChainLocal(pose, facing);
+      const hand = { x: s(m, chain.hand.x), y: s(m, chain.hand.y) };
+      const tip = { x: s(m, chain.tip.x), y: s(m, chain.tip.y) };
+      ctx.strokeStyle = opts.weaponBright ? '#fff6b0' : '#d8c880';
+      ctx.lineWidth = Math.max(2.5, s(m, opts.weaponBright ? 3.6 : 3));
+      ctx.beginPath();
+      ctx.moveTo(hand.x, hand.y);
+      ctx.lineTo(tip.x, tip.y);
+      ctx.stroke();
+      ctx.fillStyle = '#b0b0b8';
+      ctx.fillRect(tip.x - s(m, 1.5), tip.y - s(m, 1.5), s(m, 3), s(m, 3));
+    }
+  };
 
   ctx.fillStyle = tint ?? bodyColor;
   ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
+  if (behindHead) drawWeaponArm();
   ctx.save();
   ctx.translate(0, -bh / 2 - headR + 2);
   ctx.rotate((pose.headTiltDeg * Math.PI) / 180);
@@ -383,50 +421,33 @@ function drawHumanoidPose(
   ctx.fill();
   ctx.restore();
 
-  const hipY = bh / 2 - s(m, HUMANOID_DRAW.hipInset);
+  const hipY = s(m, joints.hipL.y);
   const legLenW =
     HUMANOID_DRAW.feetToTorso - HUMANOID_DRAW.bodyH / 2 + HUMANOID_DRAW.hipInset;
-  drawLimbBar(ctx, m, -bw / 4, hipY, pose.legDegL, legLenW, tint ?? accent);
-  drawLimbBar(ctx, m, bw / 4, hipY, pose.legDegR, legLenW, tint ?? accent);
-  const offArmAttachY = opts.offArmAttachY ?? 9;
+  drawLimbBar(ctx, m, s(m, joints.hipL.x), hipY, pose.legDegL, legLenW, tint ?? accent);
+  drawLimbBar(ctx, m, s(m, joints.hipR.x), hipY, pose.legDegR, legLenW, tint ?? accent);
   const offArmDeg = opts.offArmDeg ?? pose.offArmDeg;
-  const offArmY = -bh / 2 + s(m, offArmAttachY);
-  drawLimbBar(ctx, m, -bw / 2 + s(m, 1), offArmY, offArmDeg, HUMANOID_DRAW.offArmLen, tint ?? accent);
-  const weaponShoulderX = bw / 2 - s(m, 1);
   drawLimbBar(
     ctx,
     m,
-    facing === 'left' ? -(bw / 2 - s(m, 1)) : weaponShoulderX,
-    shoulderY,
-    pose.armDeg,
-    7,
-    tint ?? bodyColor,
+    s(m, joints.offShoulder.x),
+    s(m, joints.offShoulder.y),
+    offArmDeg,
+    HUMANOID_DRAW.offArmLen,
+    tint ?? accent,
   );
-
-  if (opts.weapon) {
-    const chain = humanoidWeaponChainLocal(pose, facing);
-    const hand = { x: s(m, chain.hand.x), y: s(m, chain.hand.y) };
-    const tip = { x: s(m, chain.tip.x), y: s(m, chain.tip.y) };
-    ctx.strokeStyle = opts.weaponBright ? '#fff6b0' : '#d8c880';
-    ctx.lineWidth = Math.max(2.5, s(m, opts.weaponBright ? 3.6 : 3));
-    ctx.beginPath();
-    ctx.moveTo(hand.x, hand.y);
-    ctx.lineTo(tip.x, tip.y);
-    ctx.stroke();
-    ctx.fillStyle = '#b0b0b8';
-    ctx.fillRect(tip.x - s(m, 1.5), tip.y - s(m, 1.5), s(m, 3), s(m, 3));
-  }
+  if (!behindHead) drawWeaponArm();
 }
 
 function drawEntityShadows(ctx: CanvasRenderingContext2D, m: RenderMetrics, state: SimState): void {
-  drawOvalShadow(ctx, m, state.hero.x, state.hero.y, 16);
+  drawOvalShadow(ctx, m, state.hero.x, state.hero.y, 16, 0);
   for (const c of state.companions) {
     if (!c.alive || c.ko) continue;
-    drawOvalShadow(ctx, m, c.x, c.y, 10);
+    drawOvalShadow(ctx, m, c.x, c.y, 10, 0);
   }
   for (const imp of state.imps) {
     if (!impActorLayerVisible(imp)) continue;
-    drawOvalShadow(ctx, m, imp.x, imp.y, 11);
+    drawOvalShadow(ctx, m, imp.x, imp.y, 11, 2);
   }
   if (state.boss.alive || impCorpseDrawActive(state.boss)) {
     drawOvalShadow(ctx, m, state.boss.x, state.boss.y, 28);
@@ -446,7 +467,7 @@ function drawHero(
     ? heroChopPose(h.facing, h.swingFrame, { fullFollowThrough: h.swingChopFull })
     : h.state === 'move'
       ? heroWalkPose(h.facing, h.walkCycleFrame)
-      : heroIdlePose();
+      : orientRestPose(heroIdlePose(), h.facing);
   if (h.swingActive && (h.vx !== 0 || h.vy !== 0)) {
     pose = mergeChopWithWalkLegs(pose, heroWalkPose(h.facing, h.walkCycleFrame));
   }
@@ -462,13 +483,21 @@ function drawHero(
     const windPose = heroChopPose(h.facing, 4, { fullFollowThrough: h.swingChopFull });
     const windChain = humanoidWeaponChainLocal(windPose, h.facing);
     const curChain = humanoidWeaponChainLocal(pose, h.facing);
+    const trailRot = hurtMods.bodyRotDeg ?? 0;
+    const toDraw = (src: MinimalLimbPose, pt: { x: number; y: number }) => {
+      const w = humanoidLocalToWorld(0, 0, 14, src, pt, (src.bodyRotDeg ?? 0) + trailRot);
+      return { x: w.x, y: w.y + 14 };
+    };
+    const windHand = toDraw(windPose, windChain.hand);
+    const windTip = toDraw(windPose, windChain.tip);
+    const curTip = toDraw(pose, curChain.tip);
     ctx.save();
     ctx.strokeStyle = `rgba(255, 230, 140, ${0.5 * fade})`;
     ctx.lineWidth = Math.max(1.5, s(m, 1.8));
     ctx.beginPath();
-    ctx.moveTo(s(m, windChain.hand.x), s(m, windChain.hand.y));
-    ctx.lineTo(s(m, windChain.tip.x), s(m, windChain.tip.y));
-    ctx.lineTo(s(m, curChain.tip.x), s(m, curChain.tip.y));
+    ctx.moveTo(s(m, windHand.x), s(m, windHand.y));
+    ctx.lineTo(s(m, windTip.x), s(m, windTip.y));
+    ctx.lineTo(s(m, curTip.x), s(m, curTip.y));
     ctx.stroke();
     ctx.restore();
   }
@@ -519,10 +548,10 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
   const inChargeWindup = inChargeWindupEarly;
   const chargeTuck = inChargeWindup ? impChargeLimbTuck(imp) : null;
   const lungePose = impCalm
-    ? calmStandingPose(imp.calmBreathPhase)
+    ? orientRestPose(calmStandingPose(imp.calmBreathPhase), imp.facing)
     : inLungeMotion || inChargeWindup
       ? {
-          ...heroIdlePose(),
+          ...orientRestPose(heroIdlePose(), imp.facing),
           torsoOy: inChargeWindup
             ? impChargePoseLean(imp)
             : imp.animFrame < 5
@@ -542,16 +571,13 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
           weaponDeg: chargeTuck ? chargeTuck.weaponDeg : imp.animFrame < 5 ? -35 : 50,
         }
       : heroWalkPose(imp.facing, Math.floor(imp.hopPhase * 10));
-  const impVisualPose =
-    imp.facing === 'up' || imp.facing === 'down'
-      ? { ...lungePose, armDeg: imp.facing === 'up' ? 12 : -12 }
-      : lungePose;
+  const impVisualPose = lungePose;
   const drawPose = applyVictimDrawToPose(impVisualPose, vMods);
   ctx.translate(p.x, p.y + hop);
   drawHumanoidPose(ctx, m, imp.facing, '#7a4a9a', '#5a3080', drawPose, {
     weapon: false,
     hurtTintFrames: imp.hurtTintFrames,
-    offArmAttachY: 13,
+    offArmAttachY: 9,
     offArmDeg: 198,
     scaleX: vMods.scaleX,
     scaleY: vMods.scaleY,
@@ -851,7 +877,7 @@ function drawCompanion(
   if (c.ko) {
     ctx.save();
     ctx.globalAlpha = 0.55;
-    drawOvalShadow(ctx, m, c.x, c.y, 8);
+    drawOvalShadow(ctx, m, c.x, c.y, 8, 0);
     ctx.fillStyle = '#3a3a3a';
     ctx.fillRect(p.x - s(m, 11), p.y - s(m, 4), s(m, 22), s(m, 10));
     ctx.fillStyle = '#888';
@@ -874,9 +900,9 @@ function drawCompanion(
   const pose0 = c.swingActive
     ? heroChopPose(c.facing, c.swingFrame, { fullFollowThrough: c.swingChopFull })
     : calm
-      ? calmStandingPose(c.calmBreathPhase)
+      ? orientRestPose(calmStandingPose(c.calmBreathPhase), c.facing)
       : c.animPhase < 0.01
-        ? heroIdlePose()
+        ? orientRestPose(heroIdlePose(), c.facing)
         : heroWalkPose(c.facing, Math.floor(c.animPhase * 20));
   const cMods = victimDrawMods(c);
   const pose = applyVictimDrawToPose(pose0, cMods);
@@ -885,7 +911,7 @@ function drawCompanion(
     hurtTintFrames: c.hurtTintFrames,
     scaleX: cMods.scaleX,
     scaleY: cMods.scaleY,
-    bodyRotDeg: cMods.bodyRotDeg,
+    bodyRotDeg: (pose.bodyRotDeg ?? 0) + (cMods.bodyRotDeg ?? 0),
     feetAnchorLift: 14,
     alpha: cMods.alpha,
   });
