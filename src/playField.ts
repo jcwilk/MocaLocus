@@ -1,4 +1,5 @@
 import { ARENA } from './types.ts';
+import { activeLevel } from './levels.ts';
 
 /** Walkable world rectangle (matches `moveBounds` in sim). */
 export const PLAY_FIELD_WALK_BOUNDS = {
@@ -36,9 +37,6 @@ export function cameraWorldRect(): {
   w: number;
   h: number;
 } {
-  const minX = PLAY_FIELD_WALK_BOUNDS.minX - CAMERA_PLAY_MARGIN.side;
-  const maxX = PLAY_FIELD_WALK_BOUNDS.maxX + CAMERA_PLAY_MARGIN.side;
-  const minY = PLAY_FIELD_WALK_BOUNDS.minY - CAMERA_PLAY_MARGIN.top;
-  const maxY = PLAY_FIELD_GREEN_RECT.maxY + CAMERA_PLAY_MARGIN.bottom;
-  return { minX, maxX, minY, maxY, w: maxX - minX, h: maxY - minY };
+  const b = activeLevel().cameraRect;
+  return { minX: b.minX, maxX: b.maxX, minY: b.minY, maxY: b.maxY, w: b.maxX - b.minX, h: b.maxY - b.minY };
 }

@@ -7,10 +7,11 @@ import {
   type EnemyRef,
 } from './companions.ts';
 import { facingFromAxes } from './combat.ts';
+import { activeLevel } from './levels.ts';
+import { impWalkSpec, pathLookahead, planArenaPath } from './arenaPath.ts';
 import { armPostChopSlow, companionPostChopSlowEnabled } from './heroPostChopSlow.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
 import {
-  ARENA,
   type Companion,
   type CompanionStance,
   type Facing4,
@@ -26,11 +27,20 @@ const SPREAD_SLOT_DEG = [0, 100, -100] as const;
 const SPREAD_PREF_HERO_DIST = 40;
 export const PARTY_SOFT_MIN_DIST = 20;
 
+/** Companion clamp rectangle of the active level (arena values for scenario 1). */
 export const ARENA_INSET = {
-  x: ARENA.pad + 8,
-  y: ARENA.pad + 60,
-  maxX: ARENA.w - ARENA.pad - 8,
-  maxY: ARENA.groundY,
+  get x() {
+    return activeLevel().companionInset.x;
+  },
+  get y() {
+    return activeLevel().companionInset.y;
+  },
+  get maxX() {
+    return activeLevel().companionInset.maxX;
+  },
+  get maxY() {
+    return activeLevel().companionInset.maxY;
+  },
 };
 
 export interface CompanionMeleeStep {
@@ -120,6 +130,24 @@ function routeCompanionToStand(state: SimState, comp: Companion, gx: number, gy:
 } {
   if (!segmentBlockedByObstacles(state.obstacles, comp.x, comp.y, gx, gy, comp.bodyR)) {
     return { x: gx, y: gy };
+  }
+  if (activeLevel().id !== 'arena') {
+    // Corridor levels: long walls defeat the one-corner detour, so follow the shared A* grid path.
+    const path = planArenaPath(
+      comp.x,
+      comp.y,
+      gx,
+      gy,
+      state.obstacles,
+      impWalkSpec(comp.bodyR + 2, activeLevel().walkBounds),
+    );
+    if (path.length > 0) {
+      const i = pathLookahead(comp.x, comp.y, path, 0, comp.bodyR, state.obstacles);
+      const wp = path[Math.max(0, i)]!;
+      if (dist(comp.x, comp.y, wp.x, wp.y) > 1 || path.length === 1) return { x: wp.x, y: wp.y };
+      const nx = path[Math.min(path.length - 1, i + 1)]!;
+      return { x: nx.x, y: nx.y };
+    }
   }
   let best: { x: number; y: number; score: number } | null = null;
   for (const o of state.obstacles) {
@@ -585,6 +613,15 @@ export function planCompanionMelee(
 
   if (!target) {
     comp.meleePhase = 'wait';
+    if (activeLevel().id !== 'arena') {
+      // No enemies left to chase: stay with the hero.
+      if (dist(comp.x, comp.y, state.hero.x, state.hero.y) > 44) {
+        const g = routeCompanionToStand(state, comp, state.hero.x, state.hero.y);
+        const m = moveToward(comp, g.x, g.y, SEEK_SPEED * 0.9);
+        return { ...m, facing: m.dx || m.dy ? facingFromAxes(m.dx, m.dy, comp.facing) : null, startSwing: false };
+      }
+      return noop;
+    }
     if (stance === 'spread') {
       comp.spreadSlot = -1;
       const wait = spreadIdleWaitPoint(state, comp);
@@ -611,6 +648,18 @@ export function planCompanionMelee(
       return { dx: softened.dx, dy: softened.dy, facing: f, startSwing: false };
     }
     return noop;
+  }
+
+  if (
+    activeLevel().id !== 'arena' &&
+    dist(comp.x, comp.y, state.hero.x, state.hero.y) > 64 &&
+    dist(target.x, target.y, state.hero.x, state.hero.y) > 120
+  ) {
+    // Corridor levels: regroup with the hero instead of chasing a distant enemy alone.
+    comp.meleePhase = 'seek';
+    const g = routeCompanionToStand(state, comp, state.hero.x, state.hero.y);
+    const m = moveToward(comp, g.x, g.y, SEEK_SPEED);
+    return { ...m, facing: m.dx || m.dy ? facingFromAxes(m.dx, m.dy, comp.facing) : null, startSwing: false };
   }
 
   if (stance === 'aggressive') {

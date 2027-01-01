@@ -33,6 +33,7 @@ export interface HudLayout {
   pausedCompanionSelect: Rect[];
   arena: Rect;
   splashPlay: Rect | null;
+  splashCorridors: Rect | null;
   summaryPlayAgain: Rect | null;
   allInteractive: Rect[];
   showPausedActions: boolean;
@@ -229,12 +230,17 @@ export function computeHudLayout(
     }
   }
 
-  const splashPlay = r(
-    'splash-play',
-    width * 0.2,
-    isPortrait ? height * 0.5 : height * 0.44,
-    width * 0.6,
-    Math.max(50, height * 0.075),
+  const splashY = isPortrait ? height * 0.5 : height * 0.44;
+  const splashH = Math.max(50, height * 0.075);
+  const splashGap = Math.max(12, width * 0.03);
+  const splashBtnW = (width * 0.84 - splashGap) / 2;
+  const splashPlay = r('splash-play', width * 0.08, splashY, splashBtnW, splashH);
+  const splashCorridors = r(
+    'splash-corridors',
+    width * 0.08 + splashBtnW + splashGap,
+    splashY,
+    splashBtnW,
+    splashH,
   );
   const summaryPlayAgain = r(
     'play-again',
@@ -257,6 +263,7 @@ export function computeHudLayout(
     ...pausedStances,
     ...pausedCompanionSelect,
     splashPlay,
+    splashCorridors,
     summaryPlayAgain,
     ...(touchControls.visible ? [touchControls.attackBtn] : []),
   ];
@@ -280,6 +287,7 @@ export function computeHudLayout(
     pausedCompanionSelect,
     arena: fieldArena,
     splashPlay,
+    splashCorridors,
     summaryPlayAgain,
     allInteractive,
     showPausedActions,

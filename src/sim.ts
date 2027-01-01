@@ -50,7 +50,7 @@ import {
   smashStandingObstaclesInSlam,
 } from './obstacleCover.ts';
 import { invalidateActorPathsAfterObstacleChange } from './obstaclePaths.ts';
-import { PLAY_FIELD_WALK_BOUNDS } from './playField.ts';
+import { activeLevel, levelById, setActiveLevel, type LevelId } from './levels.ts';
 import { clampBossFeetForVisual } from './bossVisual.ts';
 import { bladeHitsDrawnBody } from './poseGeometry.ts';
 import {
@@ -81,7 +81,7 @@ import {
 } from './victimHitVisual.ts';
 import {
   ARENA,
-  ARENA_OBSTACLES,
+
   BOSS_ENCOUNTER,
   COMBAT,
   MAGMA_SLAM_RADIUS,
@@ -154,6 +154,8 @@ export interface SimInput {
   togglePause: boolean;
   restart: boolean;
   startPlay: boolean;
+  /** Level chosen on the start screen (splash only). */
+  startLevel?: LevelId | null;
   /** Set/clamp hero walk-to-spot target this frame (pointer drag outside hero tap radius). */
   walkSpotSet: Vec2 | null;
   /** Clear walk-to-spot and stop movement (tap hero while moving). */
@@ -174,6 +176,7 @@ export const emptyInput = (): SimInput => ({
   togglePause: false,
   restart: false,
   startPlay: false,
+  startLevel: null,
   walkSpotSet: null,
   clearWalkSpot: false,
   setCompanionStance: null,
@@ -350,7 +353,7 @@ function pushKnockbackClipped(
     power,
     state.obstacles,
     actorsBlockingMover(state, target.id),
-    moveBounds,
+    moveBoundsNow(),
   );
 }
 
@@ -401,9 +404,13 @@ function actorsBlockingMover(state: SimState, selfId: string): ActorBody[] {
   return out;
 }
 
-const moveBounds = PLAY_FIELD_WALK_BOUNDS;
+function moveBoundsNow() {
+  return activeLevel().walkBounds;
+}
 
-export function createInitialState(): SimState {
+export function createInitialState(levelId: LevelId = 'arena'): SimState {
+  const level = levelById(levelId);
+  setActiveLevel(level.id);
   const rechargeMax = rechargeDurationFrames(50);
   const hero: Hero = {
     id: 'hero',
@@ -583,7 +590,8 @@ export function createInitialState(): SimState {
     clubComboSweepAnglePrev: 80,
   };
 
-  const imps: Imp[] = IMP_IDS.map((id, i) => {
+  const impIds: string[] = level.id === 'arena' ? [...IMP_IDS] : level.impSpawns.map((_, i) => 'imp' + i);
+  const imps: Imp[] = impIds.map((id, i) => {
     const spawnX = ARENA.w * 0.28 + (i % 2) * ARENA.w * 0.44;
     const spawnY = ARENA.groundY - 70 - Math.floor(i / 2) * 36;
     const imp: Imp = {
@@ -654,6 +662,30 @@ export function createInitialState(): SimState {
     return imp;
   });
 
+  if (level.id !== 'arena') {
+    hero.x = level.heroSpawn.x;
+    hero.y = level.heroSpawn.y;
+    hero.moveGoalPrevX = hero.x;
+    hero.moveGoalPrevY = hero.y;
+    companions.forEach((c, i) => {
+      const sp = level.companionSpawns[i];
+      if (!sp) return;
+      c.x = sp.x;
+      c.y = sp.y;
+      c.holdAnchorX = sp.x;
+      c.holdAnchorY = sp.y;
+    });
+    imps.forEach((imp, i) => {
+      const sp = level.impSpawns[i];
+      if (!sp) return;
+      imp.x = sp.x;
+      imp.y = sp.y;
+      imp.moveGoalPrevX = sp.x;
+      imp.moveGoalPrevY = sp.y;
+    });
+    boss.alive = level.bossPresent;
+  }
+
   return {
     phase: 'splash',
     paused: false,
@@ -682,7 +714,8 @@ export function createInitialState(): SimState {
       closeClubPartyHits: 0,
     },
     particles: [],
-    obstacles: [...ARENA_OBSTACLES],
+    obstacles: level.obstacles.map((o) => ({ ...o })),
+    levelId: level.id,
     rubble: [],
     statsSeed: 1,
     pendingExecuteQueue: false,
@@ -702,7 +735,7 @@ export function createInitialState(): SimState {
 }
 
 function resetCombat(state: SimState): void {
-  Object.assign(state, createInitialState());
+  Object.assign(state, createInitialState(state.levelId ?? 'arena'));
 }
 
 export function setPartyCompanionStance(state: SimState, stance: CompanionStance): boolean {
@@ -1129,7 +1162,7 @@ function executeQueued(state: SimState): void {
         hero.bodyR,
         state.obstacles,
         bodies,
-        moveBounds,
+        moveBoundsNow(),
         hero.id,
       );
       hero.x = moved.x;
@@ -1176,6 +1209,7 @@ export function stepSimulation(state: SimState, dt: number, input: SimInput): vo
 }
 
 function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void {
+  setActiveLevel(state.levelId ?? 'arena');
   if (input.restart && (state.phase === 'victory' || state.phase === 'defeat')) {
     resetCombat(state);
     state.phase = 'playing';
@@ -1184,6 +1218,11 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   }
 
   if (state.phase === 'splash' && input.startPlay) {
+    if (input.startLevel && input.startLevel !== (state.levelId ?? 'arena')) {
+      const fresh = createInitialState(input.startLevel);
+      fresh.debugHitboxes = state.debugHitboxes;
+      Object.assign(state, fresh);
+    }
     state.phase = 'intro';
     state.introTimer = TIMING.introBanner;
     return;
@@ -1325,7 +1364,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         if (hero.lastMoveDist > 0.08 || stepVx !== 0 || stepVy !== 0) {
           hero.walkCycleFrame += 1;
         }
-        const moved = applyHeroContactMove(state, hero, stepVx, stepVy, moveBounds);
+        const moved = applyHeroContactMove(state, hero, stepVx, stepVy, moveBoundsNow());
         if (moved.moved < 0.01 && (stepVx !== 0 || stepVy !== 0)) {
           hero.walkSpotTarget = null;
           hero.vx = 0;
@@ -1399,7 +1438,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
             scaled.dy,
             lat.dx,
             lat.dy,
-            moveBounds,
+            moveBoundsNow(),
           );
           noteSpreadSweepDodgeMove(comp, comp.x, comp.y, prevX, prevY);
         }
@@ -1421,10 +1460,10 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     const prevY = comp.y;
     if (comp.sweepDodgePhase === 'moving' && dodgeStep) {
       const lat = spreadSweepDodgeLateralNudge(comp);
-      applyCompanionDodgeContactMove(state, comp, step.dx, step.dy, lat.dx, lat.dy, moveBounds);
+      applyCompanionDodgeContactMove(state, comp, step.dx, step.dy, lat.dx, lat.dy, moveBoundsNow());
       noteSpreadSweepDodgeMove(comp, comp.x, comp.y, prevX, prevY);
     } else {
-      applyCompanionContactMove(state, comp, step.dx, step.dy, moveBounds);
+      applyCompanionContactMove(state, comp, step.dx, step.dy, moveBoundsNow());
     }
     clampCompanionFeet(comp);
     comp.animPhase = comp.lastMoveDist > 0.08 ? comp.animPhase + dt * 3 : comp.animPhase * 0.85;
@@ -1444,7 +1483,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
     state,
     obstacles: state.obstacles,
     bodiesFor: (id) => actorsBlockingImp(state, id),
-    bounds: moveBounds,
+    bounds: moveBoundsNow(),
   };
   for (let impIndex = 0; impIndex < state.imps.length; impIndex++) {
     const imp = state.imps[impIndex]!;
@@ -1458,7 +1497,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       imp.alive = false;
     }
   }
-  enforceImpSoftSeparation(state, moveBounds);
+  enforceImpSoftSeparation(state, moveBoundsNow());
 
   const boss = state.boss;
   if (boss.alive) {
@@ -1495,7 +1534,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
         chaseGoal.y,
         hero,
         state.obstacles,
-        moveBounds,
+        moveBoundsNow(),
         state.elapsed,
         bossChaseActors,
       );
@@ -1539,7 +1578,7 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       }
     }
     if (feetOverlapObstacle(boss.x, boss.y, boss.bodyR, state.obstacles)) {
-      nudgeFeetOutOfObstaclesGradual(boss, state.obstacles, moveBounds);
+      nudgeFeetOutOfObstaclesGradual(boss, state.obstacles, moveBoundsNow());
     }
     if (boss.hp <= 0) {
       boss.hp = 0;
@@ -1600,8 +1639,8 @@ export function simTickToDetonation(state: SimState): void {
 
 export function clampWalkSpotToArena(p: Vec2): Vec2 {
   return {
-    x: Math.min(moveBounds.maxX, Math.max(moveBounds.minX, p.x)),
-    y: Math.min(moveBounds.maxY, Math.max(moveBounds.minY, p.y)),
+    x: Math.min(moveBoundsNow().maxX, Math.max(moveBoundsNow().minX, p.x)),
+    y: Math.min(moveBoundsNow().maxY, Math.max(moveBoundsNow().minY, p.y)),
   };
 }
 
@@ -1619,7 +1658,7 @@ export function simTryHeroMove(
     state.hero.bodyR,
     state.obstacles,
     actorsBlockingMover(state, state.hero.id),
-    moveBounds,
+    moveBoundsNow(),
     state.hero.id,
   );
 }

@@ -1,3 +1,4 @@
+import { activeLevel } from './levels.ts';
 import { IMP_LUNGE } from './animation.ts';
 import {
   armPostChopSlow,
@@ -1054,7 +1055,11 @@ export function stepImpAi(
         }
         maybeSwitchUnreachableTarget(state, imp, target, dTarget);
       }
-      if (dTarget > 150 && imp.approachStuckFrames < 3) {
+      if (
+        dTarget > 150 &&
+        imp.approachStuckFrames < 3 &&
+        (activeLevel().id === 'arena' || !blockToGoal)
+      ) {
         moveImp(imp, toTarget.x, toTarget.y, WALK_SPEED * 0.92, deps);
         break;
       }
