@@ -54,6 +54,17 @@ function spotFree(state: SimState, x: number, y: number, r: number): boolean {
 
 /** Recompute hold spots for all holders: side by side across the hero's facing, ahead of the hero. */
 export function assignHoldSpots(state: SimState): void {
+  // v0.2.50 / DR-287: a holding ranged ally stays exactly where it was when ordered.
+  for (const c of live(state)) {
+    if (!isHolding(c) || c.holdLocked) continue;
+    c.holdAnchorX = c.x;
+    c.holdAnchorY = c.y;
+    c.holdFacing = state.hero.facing;
+    c.holdLocked = true;
+  }
+  for (const c of state.companions) if (!isHolding(c)) c.holdLocked = false;
+  return;
+
   const holders = live(state)
     .filter((c) => isHolding(c))
     .sort((a, b) => stampOf(state, a) - stampOf(state, b));

@@ -13,6 +13,7 @@ import {
 import { onCompanionSwingEnded as onSwingEndedMelee } from '../src/companionMelee.ts';
 import type { CompanionStance } from '../src/types.ts';
 import { createInitialState, emptyInput, stepSimulation } from '../src/sim.ts';
+import { allyLog } from '../src/rangedAllies.ts';
 
 afterEach(() => {
   __testSetCompanionPostChopSlowOverride(null);
@@ -67,8 +68,12 @@ describe('companion post-chop walk slowdown', () => {
       }
       const comp = s.companions[0]!;
       stepSimulation(s, 1 / 60, emptyInput());
+      // v0.2.50: allies no longer chop, so no post-chop slowdown is armed; they attack with bolts.
       expect(comp.swingActive).toBe(false);
-      expect(comp.postChopSlowTimeLeft).toBeGreaterThan(0.45);
+      expect(comp.postChopSlowTimeLeft).toBe(0);
+      const logStart = allyLog.length;
+      for (let k = 0; k < 240; k++) stepSimulation(s, 1 / 60, emptyInput());
+      expect(allyLog.slice(logStart).some((e) => e.kind === 'shot')).toBe(true);
       const x0 = comp.x;
       for (let i = 0; i < 8; i++) stepSimulation(s, 1 / 60, emptyInput());
       const slowStep = (comp.x - x0) / 8;

@@ -5,10 +5,10 @@ function countCompanionSwingStarts(state: ReturnType<typeof createInitialState>,
   let swings = 0;
   const steps = Math.floor(seconds * 60);
   for (let i = 0; i < steps; i++) {
-    const before = state.companions.map((c) => c.swingActive);
+    const before = state.companions.map((c) => c.allyCast === 'cast');
     stepSimulation(state, 1 / 60, emptyInput());
     for (let j = 0; j < state.companions.length; j++) {
-      if (!before[j] && state.companions[j]!.swingActive) swings++;
+      if (!before[j] && state.companions[j]!.allyCast === 'cast') swings++;
     }
   }
   return swings;
@@ -41,11 +41,11 @@ describe('spread companion attack rate', () => {
     setPartyCompanionStance(s, 'spread');
     const perComp = new Map<string, number>();
     for (let i = 0; i < 10 * 60; i++) {
-      const before = s.companions.map((c) => ({ id: c.id, swing: c.swingActive }));
+      const before = s.companions.map((c) => ({ id: c.id, swing: c.allyCast === 'cast' }));
       stepSimulation(s, 1 / 60, emptyInput());
       for (const row of before) {
         const c = s.companions.find((x) => x.id === row.id)!;
-        if (!row.swing && c.swingActive) {
+        if (!row.swing && c.allyCast === 'cast') {
           perComp.set(c.id, (perComp.get(c.id) ?? 0) + 1);
         }
       }
@@ -80,9 +80,9 @@ describe('default stance back companion', () => {
   const back = s.companions.find((c) => c.role === 'back')!;
     let backSwings = 0;
     for (let i = 0; i < 8 * 60; i++) {
-      const was = back.swingActive;
+      const was = back.allyCast === 'cast';
       stepSimulation(s, 1 / 60, emptyInput());
-      if (!was && back.swingActive) backSwings++;
+      if (!was && back.allyCast === 'cast') backSwings++;
     }
     expect(backSwings).toBeGreaterThanOrEqual(1);
   });

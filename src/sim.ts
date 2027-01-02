@@ -151,6 +151,7 @@ import { finishPauseStance, notePauseStance, orderFollow, orderHold } from './co
 import { separateCorridorSpawns } from './spawnSpacing.ts';
 import { groupControlsImp, spawnLeaderGroups, stepLeaderGroups } from './leaderGroup.ts';
 import { stepLivingWands, stepWandProjectiles } from './livingWand.ts';
+import { stepAllyBolts, stepRangedAllies } from './rangedAllies.ts';
 
 const IMP_IDS = ['imp0', 'imp1', 'imp2'] as const;
 
@@ -1469,7 +1470,15 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   }
 
   recordHeroTrail(state);
+  // v0.2.50 / DR-279: allies are ranged; the melee loop below is kept but not run.
   for (const comp of state.companions) {
+    tickDamageNumbers(comp);
+    tryApplyQueuedStance(comp);
+    if (comp.hp <= 0) koCompanion(comp);
+  }
+  stepRangedAllies(state, dt, moveBoundsNow());
+  stepAllyBolts(state, dt);
+  for (const comp of [] as typeof state.companions) {
     tickDamageNumbers(comp);
     tryApplyQueuedStance(comp);
     comp.actionBusy = isCompanionActionBusy(comp);

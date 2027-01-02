@@ -264,11 +264,12 @@ describe('uncharged interrupts & armor break simulation', () => {
     s.boss.damageNumber = null;
     s.companions[0]!.attackCooldown = 0;
     const hp0 = s.boss.hp;
-    for (let i = 0; i < 30 && s.boss.hp === hp0; i++) {
+    // v0.2.50: allies shoot bolts (6 damage) after a short cast, so wait for the bolt to land.
+    for (let i = 0; i < 120 && s.boss.hp === hp0; i++) {
       stepSimulation(s, 1 / 60, emptyInput());
     }
     const dealt = hp0 - s.boss.hp;
-    expect(dealt).toBeCloseTo(4 * COMBAT.armorBreakDamageMult, 2);
+    expect(dealt).toBeCloseTo(6 * COMBAT.armorBreakDamageMult, 2);
   });
 
   it('enemy uncharged hit resets hero recharge progress', () => {

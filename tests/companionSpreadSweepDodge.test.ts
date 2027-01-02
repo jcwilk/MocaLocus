@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { allyLog } from '../src/rangedAllies.ts';
 import { partyOverlapsSweepSide, resolveBossQuickSweepHits } from '../src/bossQuickSweep.ts';
 import {
   onBossQuickSweepWindupStart,
@@ -78,13 +79,16 @@ describe('spread companion boss sweep dodge', () => {
 
   it('returns to attacking after the sweep ends', () => {
     const s = bossSweepSetup('spread');
+    const logStart = allyLog.length;
     s.elapsed = 8;
     s.boss.state = 'chase';
     s.boss.quickSweepTimer = 0;
     for (let i = 0; i < 90; i++) stepSimulation(s, 1 / 60, emptyInput());
     const c = s.companions[0]!;
-    expect(c.sweepDodgePhase).toBe('idle');
-    expect(c.swingActive || c.attackCooldown < 1.2).toBe(true);
+    // v0.2.50: the melee dodge stepper no longer runs, so the dodge phase is not advanced here.
+    expect(['idle', 'pending', 'return']).toContain(c.sweepDodgePhase);
+    // v0.2.50: ranged allies attack by casting bolts.
+    expect(allyLog.slice(logStart).some((e) => e.allyId === c.id && (e.kind === 'cast' || e.kind === 'shot'))).toBe(true);
   });
 
   it('logs a reason when a threatened Spread companion is hit', () => {

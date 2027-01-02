@@ -126,7 +126,7 @@ function obstacleWaypointsAround(rect: Rect, bodyR: number): { x: number; y: num
   ];
 }
 
-function routeCompanionToStand(state: SimState, comp: Companion, gx: number, gy: number): {
+export function routeCompanionToStand(state: SimState, comp: Companion, gx: number, gy: number): {
   x: number;
   y: number;
 } {
@@ -566,7 +566,7 @@ export function recordHeroTrail(state: SimState): void {
 }
 
 /** Corridor follow slots: points spaced back along the hero's recent path, one per ally. */
-function corridorFollowSlot(state: SimState, comp: Companion): { x: number; y: number } {
+export function corridorFollowSlot(state: SimState, comp: Companion): { x: number; y: number } {
   const i = Math.max(0, state.companions.indexOf(comp));
   let trail = heroTrails.get(state);
   if ((heroStillFrames.get(state) ?? 0) >= 30) {
