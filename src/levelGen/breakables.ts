@@ -57,7 +57,8 @@ export function generateCorridorBreakables(gen: GeneratedCorridor): Rect[] {
   const floor = (x: number, y: number) => gen.map[y]?.[x] === '.';
   const wall = (x: number, y: number) => gen.map[y]?.[x] === '#';
   const roomAt = (x: number, y: number) =>
-    gen.rooms.findIndex((r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h);
+    gen.rooms.findIndex((r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h &&
+      (!r.cavern || r.cavern[y - r.y]?.[x - r.x] === '.'));
 
   // Thin interior walls with open floor on both sides become breakable shortcut dividers.
   const candidates: DividerCandidate[] = [];
@@ -175,6 +176,14 @@ export function generateCorridorBreakables(gen: GeneratedCorridor): Rect[] {
       const cellsW = Math.ceil(w / C);
       const cellsH = Math.ceil(h / C);
       let ok = true;
+      // Irregular cavern bounding boxes include wall cells; only place objects on actual cavern floor.
+      if (room.cavern) {
+        for (let y = Math.floor(r.y / C); y < Math.ceil((r.y + r.h) / C); y++) {
+          for (let x = Math.floor(r.x / C); x < Math.ceil((r.x + r.w) / C); x++) {
+            if (room.cavern[y - room.y]?.[x - room.x] !== '.') ok = false;
+          }
+        }
+      }
       // Both outer sides must be solid cavern wall, including one extra cell beyond the object.
       for (let k = 0; k <= cellsW; k++) {
         const x = right ? room.x + room.w - 1 - k : room.x + k;
