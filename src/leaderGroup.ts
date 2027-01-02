@@ -1,6 +1,6 @@
 
 import { impWalkSpec, planArenaPath } from './arenaPath.ts';
-import { circleRectOverlap, WALK_SPEED, type MoveBounds } from './combat.ts';
+import { circleRectOverlap, seededUnit, WALK_SPEED, type MoveBounds } from './combat.ts';
 import { activeLevel, CORRIDOR_CELL } from './levels.ts';
 import { CORRIDOR_GEN_PARAMS } from './levelGen/params.ts';
 import { partyNotices } from './notice.ts';
@@ -112,6 +112,28 @@ export function spawnLeaderGroups(state: SimState, makeImp: (id: string, x: numb
     charger.chargerPhase = 'idle';
     charger.chargerTimer = 0.5;
     state.imps.push(charger);
+    // v0.2.52 / DR-291: each pack randomly gets one of three ranged setups (seeded by map seed and pack).
+    // 0: 1 bow archer + 1 wand, 1: 2 wands, 2: 1 bow archer + 2 wands.
+    const setup = Math.min(2, Math.floor(seededUnit((state.levelSeed ?? 1) * 31 + gi * 7 + 11) * 3));
+    const makeWand = (id: string, x: number, y: number) => {
+      const w = makeImp(id, x, y);
+      w.groupRole = 'wand';
+      w.groupId = gi;
+      w.dormant = false;
+      w.wandPhase = 'idle';
+      w.wandTimer = 0.8;
+      state.imps.push(w);
+    };
+    if (setup !== 0) makeWand('wand' + gi + 'b', home.x - 26, home.y - 44);
+    if (setup !== 1) {
+      const archer = makeImp('archer' + gi, home.x + 26, home.y - 44);
+      archer.groupRole = 'archer';
+      archer.groupId = gi;
+      archer.dormant = false;
+      archer.archerPhase = 'idle';
+      archer.archerTimer = 0.7;
+      state.imps.push(archer);
+    }
     state.leaderGroups!.push({
       id: gi,
       leaderId,
@@ -323,7 +345,7 @@ export function stepLeaderGroups(state: SimState, dt: number, bounds: MoveBounds
 
     if (leader && leader.alive && group.leaderAlive) {
       const members = [leader, ...followers.filter((f) => f.alive),
-        ...state.imps.filter((m) => m.alive && m.groupRole === 'wand' && m.groupId === group.id)];
+        ...state.imps.filter((m) => m.alive && (m.groupRole === 'wand' || m.groupRole === 'archer') && m.groupId === group.id)];
       const noticed = members.some((m) => partyNotices(m.x, m.y, state));
       const hp = groupHp(leader, followers);
       const quiet = packQuiet.get(group);
@@ -542,7 +564,7 @@ function groupControlledPhase(state: SimState, imp: Imp): boolean {
 
 export function groupControlsImp(state: SimState, imp: Imp): boolean {
   if (!imp.groupRole) return false;
-  if (imp.groupRole === 'leader' || imp.groupRole === 'wand' || imp.groupRole === 'charger') return true;
+  if (imp.groupRole === 'leader' || imp.groupRole === 'wand' || imp.groupRole === 'charger' || imp.groupRole === 'archer') return true;
   const group = state.leaderGroups?.find((g) => g.id === imp.groupId);
   if (!group) return false;
   if (group.leaderAlive && !group.awake) return true;

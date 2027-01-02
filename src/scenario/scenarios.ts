@@ -1,4 +1,5 @@
 import type { Rect } from '../types.ts';
+import { archerLog } from '../archer.ts';
 import { allyLog } from '../rangedAllies.ts';
 import { MAGMA_SLAM_RADIUS } from '../types.ts';
 import { BREAKABLE_FILL, BREAKABLE_RUBBLE_FILL } from '../render.ts';
@@ -23,7 +24,7 @@ import { computeHudLayout } from '../ui.ts';
 import { createArenaCamera } from '../viewport.ts';
 import { ALLY_BODY, SMALL_ENEMY_BODY, smallEnemyPose } from '../smallEnemyVisual.ts';
 import { ARENA } from '../types.ts';
-import type { SimState } from '../types.ts';
+import type { Imp, SimState } from '../types.ts';
 import { requestCompanionStance } from '../companions.ts';
 import { DEED_STRIKES, WALK_SPEED } from '../combat.ts';
 import { heroChopConnectsToImp } from '../heroCloseMelee.ts';
@@ -2958,7 +2959,11 @@ SCENARIOS.push({
       const wands = run.state.imps.filter((i) => i.groupRole === 'wand');
       if (!wands.length) return prefix + 'no living wand spawned';
       const groups = run.state.leaderGroups ?? [];
-      if (wands.length !== groups.length) return prefix + 'expected one wand per leader pack';
+      // v0.2.52 / DR-291: packs randomly get 1 or 2 wands, so check per pack instead of one per pack.
+      for (const g of groups) {
+        const n = wands.filter((w) => w.groupId === g.id).length;
+        if (n < 1 || n > 2) return prefix + 'pack ' + g.id + ' has ' + n + ' wands';
+      }
       const completed = run.windups.filter((w) => w.end !== undefined);
       if (completed.length < 3) return prefix + 'only ' + completed.length + ' completed wind-ups';
       for (const w of completed) {
@@ -3764,6 +3769,219 @@ SCENARIOS.push({
 
 SCENARIOS.push({
   name: 'corridors-charger-full-fights',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    const arena = scenarioByName('full-fight-bot');
+    if (!arena) return 'missing full-fight-bot';
+    const a = runScenario(arena);
+    if (!a.pass) return 'arena fight failed: ' + a.message;
+    const fight = scenarioByName('corridors-clear');
+    if (!fight) return 'missing corridors-clear';
+    const r = runScenario(fight);
+    setActiveLevelForState(state);
+    if (!r.pass) return 'corridors fight failed: ' + r.message;
+    if (r.state.phase !== 'victory') return 'corridors fight ended in ' + r.state.phase;
+  },
+});
+
+function archerSetupSeed(seed: number): { s: SimState; a: Imp } | null {
+  const s = createInitialState('corridors', seed);
+  setActiveLevelForState(s);
+  s.phase = 'playing';
+  s.paused = false;
+  s.introTimer = 0;
+  s.elapsed = 0;
+  const a = s.imps.find((i) => i.groupRole === 'archer');
+  if (!a) return null;
+  for (const i of s.imps) if (i !== a) i.alive = false;
+  for (const g of s.leaderGroups ?? []) g.awake = true;
+  for (const k of s.companions) k.alive = false;
+  s.boss.x = -5000;
+  s.boss.y = -5000;
+  s.hero.hp = s.hero.maxHp = 100000;
+  return { s, a };
+}
+
+function placeHeroNear(s: SimState, a: Imp, dists: number[]): boolean {
+  for (const dist of dists) for (let k = 0; k < 32; k++) {
+    const ang = (k * Math.PI) / 16;
+    const x = a.x + Math.cos(ang) * dist;
+    const y = a.y + Math.sin(ang) * dist;
+    if (feetOverlapObstacle(x, y, s.hero.bodyR + 2, s.obstacles)) continue;
+    if (attackLineBlockedByObstacles(a.x, a.y - 16, x, y - 6, s.obstacles)) continue;
+    s.hero.x = x;
+    s.hero.y = y;
+    return true;
+  }
+  return false;
+}
+
+SCENARIOS.push({
+  name: 'corridors-archer-setup-distribution',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    const counts = [0, 0, 0];
+    let packs = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const s = createInitialState('corridors', seed);
+      for (const g of s.leaderGroups ?? []) {
+        packs++;
+        const w = s.imps.filter((i) => i.groupRole === 'wand' && i.groupId === g.id).length;
+        const a = s.imps.filter((i) => i.groupRole === 'archer' && i.groupId === g.id).length;
+        const k = a === 1 && w === 1 ? 0 : a === 0 && w === 2 ? 1 : a === 1 && w === 2 ? 2 : -1;
+        if (k < 0) return 'seed ' + seed + ' pack ' + g.id + ' has an unexpected ranged setup (' + w + ' wands, ' + a + ' archers)';
+        counts[k]!++;
+        if (s.imps.filter((i) => i.groupRole === 'charger' && i.groupId === g.id).length !== 1) return 'seed ' + seed + ': charger count changed';
+      }
+      // Deterministic: the same seed gives the same setups.
+      const again = createInitialState('corridors', seed);
+      const sig = (st: SimState) => st.imps.filter((i) => i.groupRole === 'wand' || i.groupRole === 'archer').map((i) => i.id).join(',');
+      if (sig(s) !== sig(again)) return 'seed ' + seed + ': ranged setup is not deterministic';
+    }
+    const arena = createInitialState('arena');
+    setActiveLevelForState(state);
+    if (arena.imps.some((i) => i.groupRole === 'archer')) return 'arena gained archers';
+    if (packs < 30) return 'too few packs checked';
+    for (let k = 0; k < 3; k++) if (counts[k]! < packs * 0.2) return 'setup ' + k + ' is rare: ' + counts.join('/');
+  },
+});
+
+SCENARIOS.push({
+  name: 'corridors-archer-draw-and-arrows',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    let shots = 0;
+    let heroHits = 0;
+    let allyHits = 0;
+    let used = 0;
+    for (const seed of [2, 3, 4, 5, 6, 9, 12]) {
+      const setup = archerSetupSeed(seed);
+      if (!setup) continue;
+      used++;
+      const { s, a } = setup;
+      for (const k of s.companions) {
+        k.alive = true;
+        k.stance = 'hold';
+        k.hp = k.maxHp = 100000;
+      }
+      if (!placeHeroNear(s, a, [190, 170, 210, 150])) continue;
+      for (const [i, k] of s.companions.entries()) {
+        k.x = s.hero.x + (i - 1) * 12;
+        k.y = s.hero.y + 16;
+      }
+      archerLog.length = 0;
+      stepN(s, 60 * 12, (st) => {
+        st.hero.hp = st.hero.maxHp;
+        for (const k of st.companions) k.hp = k.maxHp;
+        a.hp = a.maxHp;
+      });
+      const log = archerLog.filter((e) => e.archerId === a.id);
+      for (const shot of log.filter((e) => e.kind === 'shot')) {
+        shots++;
+        const draw = log.find((e) => e.kind === 'draw' && e.t <= shot.t && shot.t - e.t > 0.34 && shot.t - e.t < 0.46);
+        if (!draw) return 'seed ' + seed + ': shot at ' + shot.t.toFixed(2) + 's had no ~0.4 s draw before it';
+      }
+      heroHits += log.filter((e) => e.kind === 'hit' && e.target === 'hero').length;
+      allyHits += log.filter((e) => e.kind === 'hit' && e.target?.startsWith('comp-')).length;
+    }
+    setActiveLevelForState(state);
+    if (used < 2) return 'too few archer seeds';
+    if (shots < 3) return 'too few archer shots (' + shots + ')';
+    if (!heroHits) return 'arrows never damaged the hero';
+    if (!allyHits) return 'arrows never damaged an ally';
+  },
+});
+
+SCENARIOS.push({
+  name: 'corridors-archer-walls-and-distance',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    let blockedCases = 0;
+    let leaked = 0;
+    let retreats = 0;
+    let retreatTries = 0;
+    for (const seed of [2, 3, 4, 5, 6, 9, 12, 13, 15]) {
+      // Walls block arrows: fire straight at a hero standing behind a wall.
+      const setup = archerSetupSeed(seed);
+      if (setup) {
+        const { s, a } = setup;
+        let spot: { x: number; y: number } | null = null;
+        for (let k = 0; k < 32 && !spot; k++) for (const d of [110, 150, 190]) {
+          const x = a.x + Math.cos((k * Math.PI) / 16) * d;
+          const y = a.y + Math.sin((k * Math.PI) / 16) * d;
+          if (feetOverlapObstacle(x, y, s.hero.bodyR, s.obstacles)) continue;
+          if (!attackLineBlockedByObstacles(a.x, a.y - 16, x, y - 6, s.obstacles)) continue;
+          spot = { x, y };
+          break;
+        }
+        if (spot) {
+          const dx = spot.x - a.x;
+          const dy = spot.y - 6 - (a.y - 16);
+          const d = Math.hypot(dx, dy) || 1;
+          s.archerArrows = [{ id: 999, ownerId: a.id, x: a.x, y: a.y - 16, px: a.x, py: a.y - 16, vx: (dx / d) * 420, vy: (dy / d) * 420, life: 1.4 }];
+          archerLog.length = 0;
+          const hp0 = s.hero.hp;
+          for (let f = 0; f < 60 * 3 && (s.archerArrows?.length ?? 0) > 0; f++) {
+            s.hero.x = spot.x;
+            s.hero.y = spot.y;
+            stepSimulation(s, 1 / 60, emptyInput());
+          }
+          blockedCases++;
+          if (archerLog.some((e) => e.kind === 'hit' && e.target === 'hero') || s.hero.hp < hp0) leaked++;
+          else if (!archerLog.some((e) => e.kind === 'blocked')) leaked++;
+        }
+      }
+      // Keeps distance: hero stands close; the archer should end farther away.
+      const probe = createInitialState('corridors', seed);
+      setActiveLevelForState(probe);
+      const archer = probe.imps.find((i) => i.groupRole === 'archer');
+      if (!archer) continue;
+      const s = createInitialState('corridors', seed);
+      setActiveLevelForState(s);
+      s.phase = 'playing';
+      s.paused = false;
+      s.introTimer = 0;
+      s.elapsed = 0;
+      const a = s.imps.find((i) => i.id === archer.id)!;
+      for (const i of s.imps) if (i !== a && i.groupId !== a.groupId) i.alive = false;
+      for (const g of s.leaderGroups ?? []) g.awake = true;
+      for (const k of s.companions) k.alive = false;
+      s.boss.x = -5000;
+      s.boss.y = -5000;
+      s.hero.hp = s.hero.maxHp = 100000;
+      if (!placeHeroNear(s, a, [80, 70, 90])) continue;
+      const startD = Math.hypot(s.hero.x - a.x, s.hero.y - a.y);
+      stepN(s, 60 * 5, (st) => {
+        st.hero.hp = st.hero.maxHp;
+        a.hp = a.maxHp;
+        for (const i of st.imps) if (i.groupId === a.groupId && i !== a) i.hp = i.maxHp;
+      });
+      retreatTries++;
+      const endD = Math.hypot(s.hero.x - a.x, s.hero.y - a.y);
+      if (endD >= startD + 20) retreats++;
+    }
+    setActiveLevelForState(state);
+    if (blockedCases < 3) return 'too few wall placements (' + blockedCases + ')';
+    if (leaked) return leaked + ' of ' + blockedCases + ' arrows were not stopped by the wall';
+    if (retreatTries < 2) return 'too few retreat tries';
+    if (retreats < Math.ceil(retreatTries / 2)) return 'archer kept its distance in only ' + retreats + '/' + retreatTries;
+  },
+});
+
+SCENARIOS.push({
+  name: 'corridors-archer-full-fights',
   duration: 0.1,
   setup(s) {
     loadCorridors(s, 1);

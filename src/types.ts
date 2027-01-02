@@ -205,7 +205,7 @@ export interface Imp extends EntityBase {
   /** Corridor clusters wait in their rooms until the party is noticed. */
   dormant?: boolean;
   /** Roaming support-leader group membership (Corridors). */
-  groupRole?: 'leader' | 'follower' | 'wand' | 'charger';
+  groupRole?: 'leader' | 'follower' | 'wand' | 'charger' | 'archer';
   /** Living wand (DR-280/281): shot state. */
   wandPhase?: 'idle' | 'windup' | 'recover';
   wandTimer?: number;
@@ -217,6 +217,11 @@ export interface Imp extends EntityBase {
   chargerAngle?: number;
   chargerSlashDone?: number;
   chargerSlashHits?: string[];
+  /** Bow archer (v0.2.52 / DR-291). */
+  archerPhase?: 'idle' | 'draw' | 'recover';
+  archerTimer?: number;
+  archerFollow?: number;
+  archerTargetId?: string;
   wandTargetId?: string;
   wandWindupStart?: number;
   groupId?: number;
@@ -396,6 +401,8 @@ export interface SimState {
   wandProjectiles?: import('./livingWand.ts').WandProjectile[];
   /** Charger slash arcs (v0.2.51). */
   chargerSlashes?: import('./charger.ts').ChargerSlash[];
+  /** Archer arrows (v0.2.52). */
+  archerArrows?: import('./archer.ts').ArcherArrow[];
   /** Ally magic bolts (v0.2.50). */
   allyBolts?: import('./rangedAllies.ts').AllyBolt[];
   treasurePoints?: number;
@@ -432,7 +439,7 @@ export interface SimState {
   scenarioTick: number;
 }
 
-export const VERSION = 'v0.2.51';
+export const VERSION = 'v0.2.52';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {
