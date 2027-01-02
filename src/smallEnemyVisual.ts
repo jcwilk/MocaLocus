@@ -1,4 +1,5 @@
 import type { Facing4, Imp } from './types.ts';
+import { enemyLook } from './enemyLooks.ts';
 import type { VictimDrawMods } from './victimHitVisual.ts';
 
 /** DR-270: visual only. Hit detection keeps its existing geometry. */
@@ -135,14 +136,17 @@ export function drawSmallEnemy(
   tint: string | null,
   v: VictimDrawMods,
 ): void {
-  const body = tint ?? '#7a4a9a';
-  const dark = tint ?? '#5a3080';
+  const look = enemyLook(imp);
+  const body = tint ?? look.body;
+  const dark = tint ?? look.dark;
   const leader = imp.groupRole === 'leader';
-  const headColor = tint ?? (leader ? '#e8d8ff' : '#9160b3');
+  const headColor = tint ?? (leader ? '#e8d8ff' : look.head);
+  const blob = look.shape === 'blob';
+  const beast = look.shape === 'beast';
   const clawColor = tint ?? '#eadcf2';
   ctx.save();
   if (v.alpha < 1) ctx.globalAlpha *= v.alpha;
-  ctx.scale(unit * p.size, unit * p.size);
+  ctx.scale(unit * p.size * look.wide, unit * p.size * look.tall);
   ctx.rotate((v.bodyRotDeg * Math.PI) / 180);
   ctx.scale(v.scaleX, v.scaleY);
   ctx.translate(v.torsoOx, v.torsoOy);
@@ -187,10 +191,41 @@ export function drawSmallEnemy(
     arm(4, -12, far.x, far.y, 8, -14 + p.headLag * 0.3);
 
     // Back hump is high; the rounded body slopes down toward the front.
-    oval(ctx, -2, -11.5, 12.2, 9.3, body, tilt);
+    if (beast) {
+      // Tail and a spiky back.
+      ctx.strokeStyle = dark;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-12, -10);
+      ctx.quadraticCurveTo(-19, -12, -18, -19 - look.feature);
+      ctx.stroke();
+    }
+    if (blob) oval(ctx, -1, -11, 11.5, 10.6, body, tilt * 0.5);
+    else oval(ctx, -2, -11.5, 12.2, 9.3, body, tilt);
+    if (beast) {
+      ctx.fillStyle = dark;
+      for (let k = 0; k < 3; k++) {
+        const sx = -8 + k * 5;
+        ctx.beginPath();
+        ctx.moveTo(sx - 2, -18);
+        ctx.lineTo(sx, -24 - look.feature);
+        ctx.lineTo(sx + 2, -18);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
     const hx = 10.5 + (p.leanDeg - 18) * 0.055 + p.headLag;
     const hy = -8.5 + (p.leanDeg - 18) * 0.06;
-    oval(ctx, hx, hy, 4.6, 4.1, headColor);
+    oval(ctx, hx, hy, 4.6 * look.headScale, 4.1 * look.headScale, headColor);
+    if (beast || look.feature === 1) {
+      ctx.fillStyle = dark;
+      ctx.beginPath();
+      ctx.moveTo(hx - 2, hy - 3);
+      ctx.lineTo(hx - 1, hy - 8);
+      ctx.lineTo(hx + 1.5, hy - 3.5);
+      ctx.closePath();
+      ctx.fill();
+    }
     oval(ctx, hx + 2, hy - 0.8, 1.35, 1.35, '#f5edcf');
 
     const near = clawEnd(p.clawDeg, 2, -10, 11);
@@ -220,7 +255,19 @@ export function drawSmallEnemy(
       drawArms();
       oval(ctx, 0, headY, 4.6, 4.1, headColor);
     }
-    oval(ctx, 0, -11.5 + (down ? lean * 0.04 : -lean * 0.04), 12.2, 9.6 * sy, body);
+    if (blob) oval(ctx, 0, -11 + (down ? lean * 0.04 : -lean * 0.04), 11.5, 10.8 * sy, body);
+    else oval(ctx, 0, -11.5 + (down ? lean * 0.04 : -lean * 0.04), 12.2, 9.6 * sy, body);
+    if (beast) {
+      ctx.fillStyle = dark;
+      for (let k = -1; k <= 1; k++) {
+        ctx.beginPath();
+        ctx.moveTo(k * 5 - 2, -19);
+        ctx.lineTo(k * 5, -25 - look.feature);
+        ctx.lineTo(k * 5 + 2, -19);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
     if (down) {
       oval(ctx, 0, headY, 5, 4.1, headColor);
       oval(ctx, -1.8, headY - 0.3, 1.2, 1.2, '#f5edcf');

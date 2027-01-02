@@ -2,6 +2,7 @@ import type { Imp } from './types.ts';
 import type { VictimDrawMods } from './victimHitVisual.ts';
 import type { ArcherArrow } from './archer.ts';
 import { ARCHER_DRAW, ARCHER_FOLLOW_THROUGH } from './archer.ts';
+import { enemyLook } from './enemyLooks.ts';
 
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
 const smooth = (v: number) => {
@@ -53,12 +54,14 @@ export function drawArcher(
   tint: string | null,
   v: VictimDrawMods,
 ): void {
-  const body = tint ?? '#b9a24a';
-  const dark = tint ?? '#7a6826';
-  const head = tint ?? '#d8c47a';
+  const look = enemyLook(imp);
+  const body = tint ?? look.body;
+  const dark = tint ?? look.dark;
+  const head = tint ?? look.head;
+  const bowR = look.weapon === 'shortbow' ? 7 : look.weapon === 'recurve' ? 10 : 9;
   ctx.save();
   if (v.alpha < 1) ctx.globalAlpha *= v.alpha;
-  ctx.scale(unit, unit);
+  ctx.scale(unit * look.wide, unit * look.tall);
   ctx.rotate((v.bodyRotDeg * Math.PI) / 180);
   ctx.scale(v.scaleX, v.scaleY);
   const flip = imp.facing === 'left' ? -1 : 1;
@@ -94,16 +97,24 @@ export function drawArcher(
   ctx.strokeStyle = '#6b4a2a';
   ctx.lineWidth = 1.8;
   ctx.beginPath();
-  ctx.arc(bx, by, 9, flip > 0 ? -Math.PI / 2 : Math.PI / 2, flip > 0 ? Math.PI / 2 : (3 * Math.PI) / 2);
+  ctx.arc(bx, by, bowR, flip > 0 ? -Math.PI / 2 : Math.PI / 2, flip > 0 ? Math.PI / 2 : (3 * Math.PI) / 2);
+  if (look.weapon === 'recurve') {
+    ctx.beginPath();
+    ctx.moveTo(bx, by - bowR);
+    ctx.lineTo(bx - flip * 3, by - bowR - 2);
+    ctx.moveTo(bx, by + bowR);
+    ctx.lineTo(bx - flip * 3, by + bowR + 2);
+    ctx.stroke();
+  }
   ctx.stroke();
   // String: pulled back toward the body while drawing.
   const pullX = bx - flip * (1 + p.pull * 7);
   ctx.strokeStyle = '#efe6cf';
   ctx.lineWidth = 0.9;
   ctx.beginPath();
-  ctx.moveTo(bx, by - 9);
+  ctx.moveTo(bx, by - bowR);
   ctx.lineTo(pullX, by);
-  ctx.lineTo(bx, by + 9);
+  ctx.lineTo(bx, by + bowR);
   ctx.stroke();
   // Draw arm.
   ctx.strokeStyle = dark;
@@ -121,7 +132,14 @@ export function drawArcher(
     ctx.stroke();
   }
 
-  oval(ctx, flip * 0.5, -27, 4.4, 4.4, head);
+  oval(ctx, flip * 0.5, -27, 4.4 * look.headScale, 4.4 * look.headScale, head);
+  if (look.feature === 2) {
+    // Hood.
+    ctx.fillStyle = dark;
+    ctx.beginPath();
+    ctx.arc(flip * 0.5 - flip * 0.8, -27.4, 5.2 * look.headScale, Math.PI * 0.8, Math.PI * 2.1);
+    ctx.fill();
+  }
   ctx.restore();
 }
 

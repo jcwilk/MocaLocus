@@ -2,6 +2,7 @@ import type { Imp } from './types.ts';
 import type { VictimDrawMods } from './victimHitVisual.ts';
 import type { WandProjectile } from './livingWand.ts';
 import { WAND_WINDUP, WAND_FOLLOW_THROUGH } from './livingWand.ts';
+import { enemyLook } from './enemyLooks.ts';
 
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
 const smooth = (v: number) => {
@@ -65,12 +66,13 @@ export function drawLivingWand(
   tint: string | null,
   v: VictimDrawMods,
 ): void {
-  const body = tint ?? '#3f8f78';
-  const dark = tint ?? '#2b6656';
-  const head = tint ?? '#6fc2a6';
+  const look = enemyLook(imp);
+  const body = tint ?? look.body;
+  const dark = tint ?? look.dark;
+  const head = tint ?? look.head;
   ctx.save();
   if (v.alpha < 1) ctx.globalAlpha *= v.alpha;
-  ctx.scale(unit, unit);
+  ctx.scale(unit * look.wide, unit * look.tall);
   ctx.rotate((v.bodyRotDeg * Math.PI) / 180);
   ctx.scale(v.scaleX, v.scaleY);
   const flip = imp.facing === 'left' ? -1 : 1;
