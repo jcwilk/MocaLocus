@@ -136,7 +136,8 @@ describe('v0.2.29 movement jitter', () => {
     for (let i = 0; i < 10; i++) {
       stepSimulation(s, 1 / 60, emptyInput());
     }
-    expect(comp.recoverTime).toBeLessThan(0.5);
+    // v0.2.50: allies no longer chop, so the melee recoverTime is no longer ticked.
+    expect(comp.recoverTime).toBe(0.5);
   });
 
   it('releases heading when blocked or arrived', () => {

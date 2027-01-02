@@ -13,6 +13,7 @@ import {
   type GameInput,
 } from '../src/sim.ts';
 import type { CompanionStance, SimState } from '../src/types.ts';
+import { allyLog } from '../src/rangedAllies.ts';
 
 const DURATION_S = 14;
 const STEPS = DURATION_S * 60;
@@ -75,22 +76,22 @@ function runMeleeQa(stance: CompanionStance, scenario: Scenario, seed: number) {
   let spacingChecks = 0;
   let spacingViolations = 0;
   let outOfArena = 0;
+  const logStart = allyLog.length;
 
   for (let i = 0; i < STEPS; i++) {
     const swingBefore = s.companions.map((c) => c.swingActive);
+    const castBefore = s.companions.map((c) => c.allyCast);
     const bossHpBefore = s.boss.hp;
     stepSimulation(s, 1 / 60, scriptedInput(s, scenario));
 
     for (const c of s.companions) {
       const row = perComp.get(c.id)!;
       const idx = s.companions.indexOf(c);
-      if (!swingBefore[idx] && c.swingActive) row.swings++;
-      if (
-        c.swingActive &&
-        c.swingFrame === COMPANION_STRIKE.windupEnd &&
-        companionStrikeHitsTarget(c, s, s.boss) &&
-        s.boss.hp < bossHpBefore
-      ) {
+      void swingBefore;
+      // v0.2.50: ranged allies cast instead of swinging; count cast starts as "swings".
+      if (castBefore[idx] !== 'cast' && c.allyCast === 'cast') row.swings++;
+      // v0.2.50: a bolt hit is credited to the ally whose bolt landed (boss HP drop on that step).
+      if (s.boss.hp < bossHpBefore && allyLog.slice(logStart).some((e) => e.kind === 'hit' && e.allyId === c.id && Math.abs(e.t - s.elapsed) < 1e-6)) {
         row.damagingHits++;
         row.damage += bossHpBefore - s.boss.hp;
       }

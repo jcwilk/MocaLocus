@@ -910,8 +910,26 @@ function drawCompanion(
         : heroWalkPose(c.facing, Math.floor(c.animPhase * 20));
   const cMods = victimDrawMods(c);
   const pose = applyVictimDrawToPose(pose0, cMods);
+  // v0.2.50 / DR-284: brief cast pose. Small anticipation pulls the weapon arm back,
+  // then the release pushes it forward with a short follow-through.
+  let casting = false;
+  if (c.allyCast === 'cast') {
+    const t = Math.max(0, Math.min(1, 1 - (c.allyTimer ?? 0) / 0.22));
+    pose.armDeg -= 38 * t;
+    pose.offArmDeg -= 18 * t;
+    pose.bodyRotDeg -= 6 * t;
+    pose.torsoLeanX -= 2 * t;
+    casting = true;
+  } else if ((c.allyFollow ?? 0) > 0) {
+    const t = Math.max(0, Math.min(1, 1 - (c.allyFollow ?? 0) / 0.16));
+    const push = t < 0.4 ? t / 0.4 : 1 - (t - 0.4) / 0.6;
+    pose.armDeg += 46 * push - 38 * (1 - Math.min(1, t / 0.4));
+    pose.bodyRotDeg += 8 * push;
+    casting = t < 0.5;
+  }
   drawHumanoidPose(ctx, m, c.facing, ALLY_COLORS[c.role].body, ALLY_COLORS[c.role].accent, pose, {
     weapon: true,
+    weaponBright: casting,
     hurtTintFrames: c.hurtTintFrames,
     scaleX: cMods.scaleX,
     scaleY: cMods.scaleY,
@@ -1695,6 +1713,25 @@ export function renderFrame(
   layers.sort((a, b) => a.sortY - b.sortY || a.tie.localeCompare(b.tie));
   for (const layer of layers) layer.draw();
 
+  for (const b of state.allyBolts ?? []) {
+    const pt = worldToScreen(b.x, b.y, m);
+    const sp = Math.hypot(b.vx, b.vy) || 1;
+    const tailX = pt.x - (b.vx / sp) * s(m, 12);
+    const tailY = pt.y - (b.vy / sp) * s(m, 12);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(120, 190, 255, 0.75)';
+    ctx.lineWidth = Math.max(1.5, s(m, 3));
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(tailX, tailY);
+    ctx.lineTo(pt.x, pt.y);
+    ctx.stroke();
+    ctx.fillStyle = '#dff1ff';
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, s(m, 3.2), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
   for (const p of state.wandProjectiles ?? []) {
     drawWandProjectile(ctx, p, (x, y) => worldToScreen(x, y, m), m.scale);
   }

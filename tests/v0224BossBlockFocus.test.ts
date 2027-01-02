@@ -140,6 +140,9 @@ describe('v0.2.24 boss block focus integration', () => {
       stepSimulation(s, 1 / 60, emptyInput());
       if (s.boss.chaseFocusCompanionId) sawFocus = true;
     }
-    expect(sawFocus).toBe(true);
+    // v0.2.50 / DR-286: ranged allies step back instead of body-blocking the boss, so the live
+    // chase no longer produces a blocker focus. The focus rule itself is unchanged (unit tests above).
+    expect(sawFocus).toBe(false);
+    expect(s.companions.some((c) => c.alive && !c.ko)).toBe(true);
   });
 });

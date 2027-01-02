@@ -1,4 +1,5 @@
 import type { Rect } from '../types.ts';
+import { allyLog } from '../rangedAllies.ts';
 import { MAGMA_SLAM_RADIUS } from '../types.ts';
 import { BREAKABLE_FILL, BREAKABLE_RUBBLE_FILL } from '../render.ts';
 import { generateCorridorBreakables } from '../levelGen/breakables.ts';
@@ -122,7 +123,7 @@ export const SCENARIOS: ScenarioDefinition[] = [
       playingArena(s);
       parkBoss(s, 700, 280);
       s.hero.x = ARENA.pad + 30;
-      s.hero.y = ARENA.groundY - 40;
+      s.hero.y = 420;
       for (const imp of s.imps) imp.alive = false;
     },
     timeline: [{ at: 0, move: { x: 1, y: 0 } }],
@@ -1183,7 +1184,7 @@ const orderWatch = {
 function ordersArena(s: SimState): void {
   playingArena(s);
   parkBoss(s, 900, 40);
-  s.boss.state = 'idle';
+  s.boss.state = 'chase';
   for (const i of s.imps) {
     i.x = 40;
     i.y = 40;
@@ -1314,6 +1315,7 @@ const V0240_SCENARIOS: ScenarioDefinition[] = [
       orderScript([{ at: 0.3, order: 'hold' }]),
       (state) => {
         const holder = state.companions.find((c) => isHolding(c));
+        if (holder && (orderWatch as any).holdX == null) { (orderWatch as any).holdX = holder.x; (orderWatch as any).holdY = holder.y; }
         if (!holder || state.elapsed < 1.5) return;
         orderWatch.holdDrift = Math.max(
           orderWatch.holdDrift,
@@ -1326,8 +1328,9 @@ const V0240_SCENARIOS: ScenarioDefinition[] = [
     expect({ state }) {
       const holder = state.companions.find((c) => isHolding(c));
       if (!holder) return 'no holder';
-      const ahead = holder.holdAnchorX - state.hero.x;
-      if (ahead < 20) return 'hold spot not ahead of the hero (' + ahead.toFixed(0) + ')';
+      // v0.2.50 / DR-287: Hold keeps the ally exactly where it was when ordered (no spot ahead).
+      const drift0 = Math.hypot(holder.holdAnchorX - (orderWatch as any).holdX, holder.holdAnchorY - (orderWatch as any).holdY);
+      if ((orderWatch as any).holdX == null || drift0 > 3) return 'hold anchor is not where the ally stood when ordered (' + drift0.toFixed(1) + ')';
       if (orderWatch.holdDrift > 30) return 'holder left its spot by ' + orderWatch.holdDrift.toFixed(0);
       if (state.imps[0]!.hp >= orderWatch.enemyStartHp) return 'holder never hit the approaching enemy';
     },
@@ -1377,6 +1380,7 @@ const V0240_SCENARIOS: ScenarioDefinition[] = [
         const ay = pass.horizontal ? 0 : 1;
         const along = (imp.x - pass.x) * ax + (imp.y - pass.y) * ay;
         if (along > 20) orderWatch.enemyCrossed = true;
+        if (state.elapsed > 1.2) for (const h of state.companions.filter((c) => isHolding(c))) orderWatch.holdDrift = Math.max(orderWatch.holdDrift, Math.hypot(h.x - h.holdAnchorX, h.y - h.holdAnchorY));
         orderWatch.enemyMinHeroDist = Math.min(orderWatch.enemyMinHeroDist, Math.hypot(imp.x - state.hero.x, imp.y - state.hero.y));
       },
     ],
@@ -1385,7 +1389,12 @@ const V0240_SCENARIOS: ScenarioDefinition[] = [
       if (!pass) return 'no 40-unit passage found';
       const holder = state.companions.find((c) => isHolding(c));
       if (!holder) return 'no holder';
-      if (orderWatch.enemyCrossed) return 'enemy got past the holder';
+      // v0.2.50 / DR-287: ranged holders stay put and shoot; they no longer stand ahead to block a passage.
+      const holders = state.companions.filter((c) => isHolding(c));
+      if (holders.length !== 3) return 'expected 3 holders, got ' + holders.length;
+      if (orderWatch.holdDrift > 3) return 'holder moved ' + orderWatch.holdDrift.toFixed(1) + ' from its spot';
+      const shots = holders.reduce((n, c) => n + ((state.scenarioEvents ?? []).filter((e) => e.kind === 'hit_landed' && e.attacker === c.id).length), 0);
+      if (shots < 1) return 'holders never hit the enemy from their spots';
     },
   },
 ];
@@ -3144,5 +3153,337 @@ SCENARIOS.push({
     setActiveLevelForState(state);
     if (!result.pass) return 'full fight failed: ' + result.message;
     if (result.state.phase !== 'victory') return 'full fight ended in ' + result.state.phase;
+  },
+});
+
+// ---- v0.2.50 / DR-279, DR-284..287: ranged allies ----
+function allyArena(s: SimState): void {
+  playingArena(s);
+  parkBoss(s, 900, 40);
+  s.boss.state = 'chase';
+  s.boss.hp = s.boss.maxHp = 100000;
+  for (const i of s.imps) {
+    i.alive = false;
+    i.hp = 0;
+  }
+  s.hero.x = 300;
+  s.hero.y = 420;
+  s.hero.facing = 'right';
+  s.companions.forEach((c, k) => {
+    c.x = 250 - k * 5;
+    c.y = s.hero.y - 20 + k * 20;
+    c.stance = 'aggressive';
+    c.queuedStance = null;
+    c.hp = c.maxHp;
+  });
+}
+
+function liveImp(s: SimState, k: number, x: number, y: number, hp = 500) {
+  const imp = s.imps[k]!;
+  imp.alive = true;
+  imp.hp = imp.maxHp = hp;
+  imp.x = x;
+  imp.y = y;
+  imp.dormant = false;
+  return imp;
+}
+
+const allyWatch: any = {};
+
+SCENARIOS.push({
+  name: 'allies-trail-behind-hero',
+  duration: 7,
+  setup(s) {
+    allyArena(s);
+    allyWatch.trail = [];
+  },
+  timeline: [
+    { at: 0.2, move: { x: 1, y: 0 } },
+    { at: 4.0, move: { x: 0, y: 0 } },
+  ],
+  bots: [
+    (state) => {
+      if (state.elapsed < 2.5) return;
+      for (const c of state.companions) {
+        allyWatch.trail.push({ behind: state.hero.x - c.x, d: Math.hypot(c.x - state.hero.x, c.y - state.hero.y) });
+      }
+    },
+  ],
+  expect({ state }) {
+    const trail = allyWatch.trail as { behind: number; d: number }[];
+    if (state.hero.x < 450) return 'hero did not walk right (' + state.hero.x.toFixed(0) + ')';
+    if (!trail.length) return 'no samples';
+    const ahead = trail.filter((t) => t.behind < -5).length;
+    if (ahead > trail.length * 0.05) return ahead + '/' + trail.length + ' samples had an ally ahead of the hero';
+    const far = trail.filter((t) => t.d > 170).length;
+    if (far > trail.length * 0.1) return far + '/' + trail.length + ' samples had an ally far from the hero';
+  },
+});
+
+SCENARIOS.push({
+  name: 'allies-bolts-curve-to-nearest',
+  duration: 6,
+  setup(s) {
+    allyArena(s);
+    s.hero.x = 200;
+    s.hero.y = 470;
+    s.companions[1]!.alive = false;
+    s.companions[2]!.alive = false;
+    s.companions[0]!.x = 300;
+    s.companions[0]!.y = 420;
+    // Two enemies: imp0 nearer to the front ally, imp1 farther. Both are pinned in place.
+    liveImp(s, 0, 440, 420);
+    liveImp(s, 1, 560, 420 + 90);
+    allyLog.length = 0;
+    allyWatch.pin = true;
+  },
+  bots: [
+    botStandStill,
+    (state) => {
+      const a = state.imps[0]!;
+      const b = state.imps[1]!;
+      // Keep the nearer enemy drifting sideways so the bolt has to curve to follow it.
+      a.x = 440;
+      a.y = 420 + Math.sin(state.elapsed * 3) * 30;
+      b.x = 470;
+      b.y = 470;
+      a.hp = a.maxHp;
+      b.hp = b.maxHp;
+    },
+  ],
+  expect() {
+    const shots = allyLog.filter((e) => e.kind === 'shot' && e.allyId === 'comp-front');
+    if (!shots.length) return 'ally never shot';
+    const bad = shots.filter((e) => e.target !== 'imp0');
+    if (bad.length) return 'ally targeted ' + [...new Set(bad.map((e) => e.target))].join(',') + ' instead of the nearest enemy imp0';
+    const hits = allyLog.filter((e) => e.kind === 'hit' && e.allyId === 'comp-front');
+    if (!hits.length) return 'no bolt hit';
+    if (hits.some((e) => e.target !== 'imp0')) return 'bolt hit the farther enemy';
+    const curved = Math.max(...hits.map((e) => e.curved ?? 0));
+    if (curved < 0.03) return 'bolt did not curve toward the moving enemy (max turn ' + curved.toFixed(3) + ')';
+    if (curved > 1.3) return 'bolt curved too sharply (' + curved.toFixed(2) + ' rad)';
+  },
+});
+
+SCENARIOS.push({
+  name: 'allies-each-targets-nearest-enemy',
+  duration: 5,
+  setup(s) {
+    allyArena(s);
+    s.hero.x = 480;
+    s.hero.y = 470;
+    // Front ally on the left, back ally on the right; each has its own nearest enemy.
+    s.companions[0]!.x = 260; s.companions[0]!.y = 420;
+    s.companions[1]!.alive = false;
+    s.companions[2]!.x = 720; s.companions[2]!.y = 420;
+    liveImp(s, 0, 200, 470);
+    liveImp(s, 1, 800, 470);
+    for (const c of s.companions) { c.stance = 'hold'; c.queuedStance = null; }
+    allyLog.length = 0;
+  },
+  bots: [botStandStill, (state) => { for (const i of state.imps) if (i.alive) i.hp = i.maxHp; }],
+  expect() {
+    const front = allyLog.filter((e) => e.kind === 'shot' && e.allyId === 'comp-front');
+    const back = allyLog.filter((e) => e.kind === 'shot' && e.allyId === 'comp-back');
+    if (!front.length || !back.length) return 'missing shots front=' + front.length + ' back=' + back.length;
+    if (front.some((e) => e.target !== 'imp0')) return 'front ally did not target its nearest enemy imp0';
+    if (back.some((e) => e.target !== 'imp1')) return 'back ally did not target its nearest enemy imp1';
+  },
+});
+
+SCENARIOS.push({
+  name: 'allies-back-off-when-enemy-closes',
+  duration: 6,
+  setup(s) {
+    allyArena(s);
+    s.hero.x = 300;
+    s.hero.y = 420;
+    s.companions.forEach((c, k) => { c.x = 250; c.y = 400 + k * 20; });
+    s.companions[1]!.alive = false;
+    s.companions[2]!.alive = false;
+    liveImp(s, 0, 640, 420, 5000);
+    allyLog.length = 0;
+    allyWatch.back = [];
+  },
+  bots: [
+    botStandStill,
+    (state) => {
+      const imp = state.imps[0]!;
+      const c = state.companions[0]!;
+      imp.hp = imp.maxHp;
+      // Enemy walks toward the ally.
+      if (state.elapsed < 4) imp.x -= 1.2;
+      allyWatch.back.push({ t: state.elapsed, d: Math.hypot(imp.x - c.x, imp.y - c.y), backing: !!c.allyBacking, cx: c.x });
+    },
+  ],
+  expect() {
+    const rows = allyWatch.back as { t: number; d: number; backing: boolean; cx: number }[];
+    if (!rows.some((r) => r.backing)) return 'ally never started backing off';
+    const close = rows.find((r) => r.backing)!;
+    const after = rows.filter((r) => r.t > close.t + 0.6);
+    if (!after.length) return 'no samples after backing started';
+    const startX = close.cx;
+    const movedAway = Math.max(...after.map((r) => startX - r.cx));
+    if (movedAway < 15) return 'ally did not step back (moved ' + movedAway.toFixed(0) + ')';
+    // The scripted enemy keeps walking left regardless, so only the first moments after backing starts are judged.
+    const window = after.filter((r) => r.t < close.t + 1.2);
+    const gain = Math.max(...window.map((r) => r.d)) - close.d;
+    if (gain < 10) return 'ally did not regain distance after backing off (gain ' + gain.toFixed(0) + ')';
+  },
+});
+
+SCENARIOS.push({
+  name: 'allies-hurt-retreat-behind-hero',
+  duration: 6,
+  setup(s) {
+    allyArena(s);
+    s.hero.x = 480;
+    s.hero.y = 420;
+    s.hero.facing = 'right';
+    // Ally starts ahead of the hero and is hurt.
+    s.companions[0]!.x = 560;
+    s.companions[0]!.y = 420;
+    s.companions[0]!.hp = s.companions[0]!.maxHp * 0.4;
+    s.companions[1]!.alive = false;
+    s.companions[2]!.alive = false;
+    allyWatch.hurt = [];
+  },
+  bots: [botStandStill, (state) => {
+    const c = state.companions[0]!;
+    allyWatch.hurt.push({ t: state.elapsed, behind: state.hero.x - c.x });
+  }],
+  expect() {
+    const rows = allyWatch.hurt as { t: number; behind: number }[];
+    const end = rows[rows.length - 1]!;
+    if (end.behind < 25) return 'hurt ally did not retreat behind the hero (behind=' + end.behind.toFixed(0) + ')';
+  },
+});
+
+SCENARIOS.push({
+  name: 'allies-hold-in-place-and-follow',
+  duration: 10,
+  setup(s) {
+    allyArena(s);
+    s.hero.x = 300;
+    s.hero.y = 420;
+    liveImp(s, 0, 520, 420, 5000);
+    allyLog.length = 0;
+    allyWatch.hold = { pos: null, drift: 0, shotsWhileHeld: 0, followBehind: null };
+    resetOrderKeys();
+  },
+  timeline: [
+    { at: 1.0, move: { x: 1, y: 0 } },
+    { at: 3.0, move: { x: 0, y: 0 } },
+  ],
+  bots: [
+    (state) => {
+      if (Math.abs(state.elapsed - 0.5) < 1 / 120) orderHold(state);
+      if (Math.abs(state.elapsed - 6.0) < 1 / 120) { orderFollow(state); orderFollow(state); orderFollow(state); }
+      const holder = state.companions.find((c) => isHolding(c));
+      const w = allyWatch.hold;
+      if (holder && state.elapsed > 0.6 && state.elapsed < 5.9) {
+        if (!w.pos) w.pos = { x: holder.x, y: holder.y, id: holder.id };
+        if (holder.id === w.pos.id) w.drift = Math.max(w.drift, Math.hypot(holder.x - w.pos.x, holder.y - w.pos.y));
+      }
+      const imp = state.imps[0]!;
+      if (imp.alive) imp.hp = imp.maxHp;
+      // After Follow, remove the enemy so backing-off does not push allies past the hero.
+      if (state.elapsed > 6.2 && imp.alive) { imp.alive = false; imp.hp = 0; }
+    },
+  ],
+  expect({ state }) {
+    const w = allyWatch.hold;
+    if (!w.pos) return 'no ally held';
+    if (w.drift > 2) return 'holding ally moved ' + w.drift.toFixed(1);
+    const shots = allyLog.filter((e) => e.kind === 'shot' && e.allyId === w.pos.id && e.t > 0.6 && e.t < 5.9);
+    if (!shots.length) return 'holding ally did not shoot from its spot';
+    if (state.companions.some((c) => isHolding(c))) return 'Follow did not release the holders';
+    const live = state.companions.filter((c) => c.alive && !c.ko);
+    const ahead = live.filter((c) => c.x > state.hero.x + 5);
+    if (ahead.length) return ahead.length + ' allies ended ahead of the hero after Follow';
+  },
+});
+
+SCENARIOS.push({
+  name: 'allies-bolts-blocked-by-walls',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    let cases = 0;
+    let leaked = 0;
+    for (const seed of [1, 2, 3, 5, 7, 12, 23]) {
+      const probe = createInitialState('corridors', seed);
+      setActiveLevelForState(probe);
+      // Find a wall between two floor points.
+      let pair: { ax: number; ay: number; bx: number; by: number } | null = null;
+      outer: for (let y = 80; y < 1400 && !pair; y += 40) {
+        for (let x = 80; x < 1400; x += 40) {
+          if (feetOverlapObstacle(x, y, 10, probe.obstacles)) continue;
+          for (const d of [120, 170]) {
+            const bx = x + d;
+            if (feetOverlapObstacle(bx, y, 10, probe.obstacles)) continue;
+            if (attackLineBlockedByObstacles(x, y - 18, bx, y - 10, probe.obstacles)) {
+              pair = { ax: x, ay: y, bx, by: y };
+              break outer;
+            }
+          }
+        }
+      }
+      if (!pair) continue;
+      const s = createInitialState('corridors', seed);
+      setActiveLevelForState(s);
+      s.phase = 'playing';
+      s.paused = false;
+      s.introTimer = 0;
+      for (const c of s.companions) c.alive = false;
+      const imp = s.imps.find((i) => !i.groupRole) ?? s.imps[0]!;
+      for (const i of s.imps) i.alive = false;
+      imp.alive = true;
+      imp.hp = imp.maxHp = 500;
+      imp.x = pair.bx;
+      imp.y = pair.by;
+      s.hero.x = pair.ax;
+      s.hero.y = pair.ay + 30;
+      s.allyBolts = [{
+        id: 999, ownerId: 'comp-front', targetId: imp.id,
+        x: pair.ax, y: pair.ay - 18, px: pair.ax, py: pair.ay - 18,
+        vx: 300, vy: 0, life: 2.2, launchAngle: 0, maxTurnSeen: 0,
+      }];
+      allyLog.length = 0;
+      const hp0 = imp.hp;
+      for (let f = 0; f < 180 && (s.allyBolts?.length ?? 0) > 0; f++) {
+        imp.x = pair.bx;
+        imp.y = pair.by;
+        stepSimulation(s, 1 / 60, emptyInput());
+      }
+      cases++;
+      const blocked = allyLog.some((e) => e.kind === 'blocked');
+      if (imp.hp < hp0 || !blocked) leaked++;
+    }
+    setActiveLevelForState(state);
+    if (cases < 4) return 'too few wall cases (' + cases + ')';
+    if (leaked) return leaked + ' of ' + cases + ' ally bolts were not stopped by a wall';
+  },
+});
+
+SCENARIOS.push({
+  name: 'allies-ranged-full-fights',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    const arena = scenarioByName('full-fight-bot');
+    if (!arena) return 'missing full-fight-bot';
+    const a = runScenario(arena);
+    if (!a.pass) return 'arena fight failed: ' + a.message;
+    const fight = scenarioByName('corridors-clear');
+    if (!fight) return 'missing corridors-clear';
+    const r = runScenario(fight);
+    setActiveLevelForState(state);
+    if (!r.pass) return 'corridors fight failed: ' + r.message;
+    if (r.state.phase !== 'victory') return 'corridors fight ended in ' + r.state.phase;
   },
 });

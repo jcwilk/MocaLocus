@@ -149,6 +149,15 @@ export interface Companion extends EntityBase {
   /** v0.2.40: hero facing when the hold spot was assigned. */
   holdFacing?: Facing4;
   holdAnchorY: number;
+  /** v0.2.50: hold anchor captured at the Hold order. */
+  holdLocked?: boolean;
+  /** v0.2.50 ranged ally cast state. */
+  allyCast?: 'idle' | 'cast';
+  allyTimer?: number;
+  allyFollow?: number;
+  allyTargetId?: string;
+  allyBacking?: boolean;
+  allySeekLos?: boolean;
   /** Aggressive / spread melee state machine. */
   meleePhase: 'seek' | 'recover' | 'wait';
   standX: number;
@@ -379,6 +388,8 @@ export interface SimState {
   leaderGroups?: LeaderGroup[];
   /** Living wand projectiles (v0.2.49). */
   wandProjectiles?: import('./livingWand.ts').WandProjectile[];
+  /** Ally magic bolts (v0.2.50). */
+  allyBolts?: import('./rangedAllies.ts').AllyBolt[];
   treasurePoints?: number;
   phase: GamePhase;
   paused: boolean;
@@ -413,7 +424,7 @@ export interface SimState {
   scenarioTick: number;
 }
 
-export const VERSION = 'v0.2.49';
+export const VERSION = 'v0.2.50';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {
