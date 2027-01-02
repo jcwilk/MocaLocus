@@ -15,6 +15,10 @@ All tunable numbers are in `src/levelGen/params.ts` (`CORRIDOR_GEN_PARAMS`). Siz
 | `cellSize` | 20 | World units per cell |
 | `roomCount` | [7, 9] | Rooms placed |
 | `roomSize` | [6, 11] | Room width; height uses up to 9 |
+| `cavernCount` | [1, 2] | Large irregular open caverns per Corridors map; included in `roomCount` (DR-275/276) |
+| `cavernAreaRatio` | [3.5, 4.5] | Cavern floor area relative to the average normal room on that map; also more than twice the largest normal room |
+| `cavernExtraGap` | 2 | Additional empty cells between a cavern's bounding box and other rooms |
+| `bossRouteMinWidth` | 3 | Minimum corridor width on one route from the start to the boss (60 units fits the boss) |
 | `roomGap` | 2 | Empty cells kept between rooms |
 | `corridorWidth` | [2, 3] | Normal corridor width (40-60 units); most corridors use this (DR-268) |
 | `wideCorridorChance` | 1/6 | Chance a normal corridor is wide instead |
@@ -37,7 +41,11 @@ All tunable numbers are in `src/levelGen/params.ts` (`CORRIDOR_GEN_PARAMS`). Siz
 | `breakableDividerMinSaving` | 6 | Minimum walking distance a divider shortcut must save |
 | `maxAttempts` | 40 | Retries with derived seeds if a layout misses the loop/chokepoint targets |
 
-The start room is the room nearest the bottom-left corner. Rooms are joined by a minimum spanning tree of L-shaped corridors, then extra short connections add loops.
+Since v0.2.48 (DR-275/276), each Corridors seed places one or two large caverns before the smaller normal rooms. Each cavern grows outward from its center into an irregular, connected shape, with a clear central 7x7 area. Corridors connect the caverns to the rest of the map, mostly at the existing narrow widths, retaining loops and chokepoints. Leader packs can patrol through caverns. The Arena is unchanged.
+
+After the boss room is selected, one route from the start is widened where necessary to at least `bossRouteMinWidth`. If this removes chokepoints below the minimum, replacement chokepoints are placed on other corridors. A layout is retried if widening would move the boss outside its depth band.
+
+The start room is the normal room nearest the bottom-left corner. Rooms are joined by a minimum spanning tree of L-shaped corridors, then extra short connections add loops.
 
 Since v0.2.47 (DR-273), each seed deterministically places light, cracked breakable objects: only the boss magma burst turns them into walkable rubble, removing their collision in the same step; all other cavern walls remain solid, and every room can be reached without breaking anything.
 

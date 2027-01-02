@@ -8,6 +8,14 @@ export interface CorridorGenParams {
   roomCount: [number, number];
   /** Room width/height in cells (inclusive range). */
   roomSize: [number, number];
+  /** Large irregular open caverns per map (DR-275/276); they count toward roomCount. */
+  cavernCount: [number, number];
+  /** Target cavern floor area relative to the average normal room area. */
+  cavernAreaRatio: [number, number];
+  /** Extra separation between caverns and other rooms, in addition to roomGap. */
+  cavernExtraGap: number;
+  /** Minimum width of one route from the start to the boss; 3 cells fits the boss. */
+  bossRouteMinWidth: number;
   /** Empty cells kept between rooms. */
   roomGap: number;
   /** Corridor width in cells for normal passages (2 = 40 units, 3 = 60). */
@@ -58,6 +66,10 @@ export const CORRIDOR_GEN_PARAMS: CorridorGenParams = {
   cellSize: 20,
   roomCount: [7, 9],
   roomSize: [6, 11],
+  cavernCount: [1, 2],
+  cavernAreaRatio: [3.5, 4.5],
+  cavernExtraGap: 2,
+  bossRouteMinWidth: 3,
   roomGap: 2,
   corridorWidth: [2, 3],
   wideCorridorChance: 1 / 6,

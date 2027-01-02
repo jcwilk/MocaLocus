@@ -8,6 +8,8 @@ export interface GenRoom {
   h: number;
   cx: number;
   cy: number;
+  /** Large irregular cavern: floor cells relative to this room's bounding box. */
+  cavern?: string[];
 }
 
 export interface GenEdge {
@@ -66,20 +68,134 @@ function shuffle<T>(rng: () => number, arr: T[]): T[] {
   return arr;
 }
 
+function randRange(rng: () => number, lo: number, hi: number): number {
+  return lo + rng() * (hi - lo);
+}
+
+/** Grow an irregular, connected, open cave from its center. */
+function cavernShape(rng: () => number, target: number): { w: number; h: number; rows: string[] } {
+  const aspect = randRange(rng, 1.05, 1.55);
+  const horizontal = rng() < 0.75;
+  const phase = rng() * Math.PI * 2;
+  const phase2 = rng() * Math.PI * 2;
+  // Build a generous candidate and select the cells closest in deformed ellipse distance.
+  const rx = Math.ceil(Math.sqrt(target * aspect / Math.PI) * 1.45) + 2;
+  const ry = Math.ceil(Math.sqrt(target / aspect / Math.PI) * 1.45) + 2;
+  const W = horizontal ? rx : ry;
+  const H = horizontal ? ry : rx;
+  const cells: { x: number; y: number; d: number }[] = [];
+  for (let y = -H; y <= H; y++) {
+    for (let x = -W; x <= W; x++) {
+      const nx = x / W;
+      const ny = y / H;
+      const angle = Math.atan2(ny, nx);
+      const wobble = 1 + 0.13 * Math.sin(3 * angle + phase) + 0.09 * Math.cos(2 * angle + phase2);
+      let d = Math.hypot(nx, ny) / wobble;
+      // Keep the middle clear for the boss and leader packs.
+      if (Math.abs(x) <= 3 && Math.abs(y) <= 3) d = 0;
+      cells.push({ x, y, d });
+    }
+  }
+  cells.sort((a, b) => a.d - b.d || a.y - b.y || a.x - b.x);
+  // Grow outward from the center so the cavern is always one connected area.
+  const key = (x: number, y: number) => (y + H) * (W * 2 + 1) + (x + W);
+  const score = new Map<number, number>();
+  for (const c of cells) score.set(key(c.x, c.y), c.d);
+  const chosen = new Set<number>([key(0, 0)]);
+  const frontier = new Map<number, { x: number; y: number; d: number }>();
+  const add = (x: number, y: number) => {
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (Math.abs(nx) > W || Math.abs(ny) > H) continue;
+      const k = key(nx, ny);
+      if (!chosen.has(k) && !frontier.has(k)) frontier.set(k, { x: nx, y: ny, d: score.get(k)! });
+    }
+  };
+  add(0, 0);
+  while (chosen.size < target && frontier.size > 0) {
+    let bestK = -1;
+    let best = Infinity;
+    for (const [k, c] of frontier) {
+      if (c.d < best) {
+        best = c.d;
+        bestK = k;
+      }
+    }
+    const c = frontier.get(bestK)!;
+    frontier.delete(bestK);
+    chosen.add(bestK);
+    add(c.x, c.y);
+  }
+  let minX = 0, maxX = 0, minY = 0, maxY = 0;
+  for (const c of cells) {
+    if (!chosen.has(key(c.x, c.y))) continue;
+    minX = Math.min(minX, c.x);
+    maxX = Math.max(maxX, c.x);
+    minY = Math.min(minY, c.y);
+    maxY = Math.max(maxY, c.y);
+  }
+  const rows: string[] = [];
+  for (let y = minY; y <= maxY; y++) {
+    let row = '';
+    for (let x = minX; x <= maxX; x++) row += chosen.has(key(x, y)) ? '.' : '#';
+    rows.push(row);
+  }
+  cavernCenters.set(rows, { x: -minX, y: -minY });
+  return { w: maxX - minX + 1, h: maxY - minY + 1, rows };
+}
+
+const cavernCenters = new WeakMap<string[], { x: number; y: number }>();
+
 function placeRooms(rng: () => number, p: CorridorGenParams): GenRoom[] {
+
   const target = randInt(rng, p.roomCount[0], p.roomCount[1]);
   const rooms: GenRoom[] = [];
-  for (let tries = 0; tries < 400 && rooms.length < target; tries++) {
+  const cavernN = Math.min(target - 1, randInt(rng, p.cavernCount[0], p.cavernCount[1]));
+  const normalSizes: { w: number; h: number }[] = [];
+  for (let i = 0; i < target - cavernN; i++) {
     const w = randInt(rng, p.roomSize[0], p.roomSize[1]);
     const h = randInt(rng, p.roomSize[0], Math.max(p.roomSize[0], p.roomSize[1] - 2));
+    normalSizes.push({ w, h });
+  }
+  const average = normalSizes.reduce((sum, r) => sum + r.w * r.h, 0) / normalSizes.length;
+  const largest = Math.max(...normalSizes.map((r) => r.w * r.h));
+  for (let i = 0; i < cavernN; i++) {
+    const ratio = randRange(rng, p.cavernAreaRatio[0], p.cavernAreaRatio[1]);
+    const area = Math.max(Math.round(average * ratio), largest * 2 + 1);
+    const shape = cavernShape(rng, area);
+    const center = cavernCenters.get(shape.rows)!;
+    for (let tries = 0; tries < 120; tries++) {
+      const x = randInt(rng, 2, p.mapCols - shape.w - 2);
+      const y = randInt(rng, 2, p.mapRows - shape.h - 2);
+      const g = p.roomGap + p.cavernExtraGap;
+      const overlaps = rooms.some((r) =>
+        x < r.x + r.w + g && x + shape.w + g > r.x &&
+        y < r.y + r.h + g && y + shape.h + g > r.y,
+      );
+      if (overlaps) continue;
+      rooms.push({
+        x, y, w: shape.w, h: shape.h,
+        cx: x + center.x, cy: y + center.y,
+        cavern: shape.rows,
+      });
+      break;
+    }
+  }
+  for (let tries = 0; tries < 400 && rooms.length < target; tries++) {
+    const placedCaverns = rooms.filter((r) => r.cavern).length;
+    const normalIndex = rooms.length - placedCaverns;
+    const size = normalSizes[Math.min(normalIndex, normalSizes.length - 1)]!;
+    const w = size.w;
+    const h = size.h;
     const x = randInt(rng, 2, p.mapCols - w - 2);
     const y = randInt(rng, 2, p.mapRows - h - 2);
-    const g = p.roomGap;
-    const overlaps = rooms.some(
-      (r) => x < r.x + r.w + g && x + w + g > r.x && y < r.y + r.h + g && y + h + g > r.y,
-    );
-    if (overlaps) continue;
-    rooms.push({ x, y, w, h, cx: x + Math.floor(w / 2), cy: y + Math.floor(h / 2) });
+    const overlaps = rooms.some((r) => {
+      const g = p.roomGap + (r.cavern ? p.cavernExtraGap : 0);
+      return x < r.x + r.w + g && x + w + g > r.x &&
+        y < r.y + r.h + g && y + h + g > r.y;
+    });
+    if (!overlaps) rooms.push({ x, y, w, h, cx: x + Math.floor(w / 2), cy: y + Math.floor(h / 2) });
   }
   return rooms;
 }
@@ -87,7 +203,9 @@ function placeRooms(rng: () => number, p: CorridorGenParams): GenRoom[] {
 type Grid = string[][];
 
 function carveRoom(g: Grid, r: GenRoom): void {
-  for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) g[y]![x] = '.';
+  for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+    if (!r.cavern || r.cavern[y - r.y]?.[x - r.x] === '.') g[y]![x] = '.';
+  }
 }
 
 function carveH(g: Grid, x0: number, x1: number, y: number, width: number, rows: number): void {
@@ -176,13 +294,15 @@ function generateOnce(seed: number, p: CorridorGenParams): GeneratedCorridor | n
   const rooms = placeRooms(rng, p);
   if (rooms.length < p.roomCount[0]) return null;
   const n = rooms.length;
+  const cavernTotal = rooms.filter((r) => r.cavern).length;
+  if (cavernTotal < p.cavernCount[0] || cavernTotal > p.cavernCount[1]) return null;
 
   // Start room: the one nearest the bottom-left corner.
   let startRoom = 0;
   let bestScore = Infinity;
   rooms.forEach((r, i) => {
     const score = r.cx + (p.mapRows - r.cy);
-    if (score < bestScore) {
+    if (!r.cavern && score < bestScore) {
       bestScore = score;
       startRoom = i;
     }
@@ -240,12 +360,13 @@ function generateOnce(seed: number, p: CorridorGenParams): GeneratedCorridor | n
 
   const g: Grid = Array.from({ length: p.mapRows }, () => new Array<string>(p.mapCols).fill('#'));
   for (const r of rooms) carveRoom(g, r);
-  for (const e of edges) carveCorridor(g, rooms[e.a]!, rooms[e.b]!, e.width, rng() < 0.5, p);
-  const map = g.map((row) => row.join(''));
-  if (!floorConnected(map)) return null;
+  const directions = edges.map(() => rng() < 0.5);
+  edges.forEach((e, i) => carveCorridor(g, rooms[e.a]!, rooms[e.b]!, e.width, directions[i]!, p));
+  const initialMap = g.map((row) => row.join(''));
+  if (!floorConnected(initialMap)) return null;
 
   const steps = roomGraphSteps(n, edges, startRoom);
-  const dist = floorDistances(map, rooms[startRoom]!.cx, rooms[startRoom]!.cy);
+  const dist = floorDistances(initialMap, rooms[startRoom]!.cx, rooms[startRoom]!.cy);
   const walk = rooms.map((r) => dist[r.cy]![r.cx]!);
   const others = rooms.map((_, i) => i).filter((i) => i !== startRoom && walk[i]! >= 0);
   const sorted = [...others].sort((a, b) => walk[a]! - walk[b]! || a - b);
@@ -259,6 +380,87 @@ function generateOnce(seed: number, p: CorridorGenParams): GeneratedCorridor | n
   if (band.length === 0) band = sorted;
   const bossRoom = band[Math.floor(rng() * band.length)]!;
 
+  // Give the boss one route that fits its body, using 60-unit corridors where needed.
+  // Other corridors keep their DR-268 widths. Apply only if the boss depth rules still hold.
+  const bossRoute: number[] = [];
+  {
+    const prev = new Array<number>(n).fill(-1);
+    const cost = new Array<number>(n).fill(Infinity);
+    cost[startRoom] = 0;
+    const done = new Set<number>();
+    while (!done.has(bossRoom)) {
+      let u = -1;
+      for (let i = 0; i < n; i++) if (!done.has(i) && (u < 0 || cost[i]! < cost[u]!)) u = i;
+      if (u < 0 || !Number.isFinite(cost[u]!)) break;
+      done.add(u);
+      if (u === bossRoom) break;
+      edges.forEach((e, i) => {
+        const v = e.a === u ? e.b : e.b === u ? e.a : -1;
+        if (v < 0) return;
+        const stepCost = 1 + (e.chokepoint ? 100 : e.width < p.bossRouteMinWidth ? 3 : 0);
+        if (cost[u]! + stepCost < cost[v]!) {
+          cost[v] = cost[u]! + stepCost;
+          prev[v] = i;
+        }
+      });
+    }
+    let cur = bossRoom;
+    while (cur !== startRoom && prev[cur]! >= 0 && bossRoute.length <= n) {
+      const i = prev[cur]!;
+      bossRoute.push(i);
+      const e = edges[i]!;
+      cur = e.a === cur ? e.b : e.a;
+    }
+  }
+  let map = g.map((row) => row.join(''));
+  let finalBossPercentile = pct(bossRoom);
+  {
+    const trialEdges = edges.map((e) => ({ ...e }));
+    const changed = bossRoute.filter((i) => edges[i]!.width < p.bossRouteMinWidth);
+    for (const i of changed) {
+      trialEdges[i]!.width = p.bossRouteMinWidth;
+      trialEdges[i]!.chokepoint = false;
+    }
+    // Move any lost chokepoints to corridors outside the boss route.
+    const replacements = trialEdges.map((_, i) => i)
+      .filter((i) => !bossRoute.includes(i) && !trialEdges[i]!.chokepoint)
+      .sort((i, j) => trialEdges[i]!.width - trialEdges[j]!.width || i - j);
+    let relocated = false;
+    while (trialEdges.filter((e) => e.chokepoint).length < Math.min(p.chokepointCount, edges.filter((e) => e.chokepoint).length)) {
+      const i = replacements.shift();
+      if (i === undefined) return null;
+      trialEdges[i]!.width = p.chokepointWidth;
+      trialEdges[i]!.chokepoint = true;
+      relocated = true;
+    }
+    if (changed.length) {
+      let trial: Grid;
+      if (relocated) {
+        trial = Array.from({ length: p.mapRows }, () => new Array<string>(p.mapCols).fill('#'));
+        for (const r of rooms) carveRoom(trial, r);
+        trialEdges.forEach((e, i) => carveCorridor(trial!, rooms[e.a]!, rooms[e.b]!, e.width, directions[i]!, p));
+      } else {
+        trial = g.map((row) => row.slice());
+        for (const i of changed) {
+          const e = trialEdges[i]!;
+          carveCorridor(trial, rooms[e.a]!, rooms[e.b]!, e.width, directions[i]!, p);
+        }
+      }
+      const trialMap = trial.map((row) => row.join(''));
+      const st = rooms[startRoom]!;
+      const td = floorDistances(trialMap, st.cx, st.cy);
+      const tw = rooms.map((r) => td[r.cy]![r.cx]!);
+      const ts = [...others].sort((a, b) => tw[a]! - tw[b]! || a - b);
+      const ti = ts.indexOf(bossRoom);
+      const tp = ts.length <= 1 ? 1 : ti / (ts.length - 1);
+      const deepestTrial = Math.max(...others.map((i) => tw[i]!));
+      if (tp < p.bossDepthBand[0] - 1e-9 || tp > p.bossDepthBand[1] + 1e-9 || tw[bossRoom]! >= deepestTrial) return null;
+      trialEdges.forEach((e, i) => Object.assign(edges[i]!, e));
+      map = trialMap;
+      finalBossPercentile = tp;
+    }
+  }
+
   // Treasures: random rooms other than the start.
   const tCount = randInt(rng, p.treasureCount[0], p.treasureCount[1]);
   const treasureRooms = shuffle(rng, [...others]).slice(0, Math.min(tCount, others.length));
@@ -266,7 +468,11 @@ function generateOnce(seed: number, p: CorridorGenParams): GeneratedCorridor | n
     const r = rooms[i]!;
     const ox = randInt(rng, -Math.floor(r.w / 3), Math.floor(r.w / 3));
     const oy = randInt(rng, -Math.floor(r.h / 3), Math.floor(r.h / 3));
-    return { x: r.cx + ox, y: r.cy + oy };
+    const x = r.cx + ox;
+    const y = r.cy + oy;
+    // Keep treasures off the wall cells inside an irregular cavern's bounding box.
+    if (r.cavern && r.cavern[y - r.y]?.[x - r.x] !== '.') return { x: r.cx, y: r.cy + Math.sign(oy) * 2 };
+    return { x, y };
   });
 
   // Enemy clusters: rooms at least enemyMinRoomSteps connections from the start.
@@ -316,7 +522,7 @@ function generateOnce(seed: number, p: CorridorGenParams): GeneratedCorridor | n
     startRoom,
     bossRoom,
     roomSteps: steps,
-    bossDepthPercentile: pct(bossRoom),
+    bossDepthPercentile: finalBossPercentile,
     treasureRooms,
     treasureSpots,
     enemyRooms,

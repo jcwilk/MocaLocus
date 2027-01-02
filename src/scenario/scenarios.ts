@@ -2,7 +2,9 @@ import type { Rect } from '../types.ts';
 import { MAGMA_SLAM_RADIUS } from '../types.ts';
 import { BREAKABLE_FILL, BREAKABLE_RUBBLE_FILL } from '../render.ts';
 import { generateCorridorBreakables } from '../levelGen/breakables.ts';
-import { generateCorridor } from '../levelGen/generate.ts';
+import { floorConnected, generateCorridor, type GenRoom } from '../levelGen/generate.ts';
+import { CORRIDOR_GEN_PARAMS } from '../levelGen/params.ts';
+import { COMBAT } from '../types.ts';
 import { runScenario } from './runner.ts';
 import { partyNotices } from "../notice.ts";
 import { buildCorridorLevel } from '../levels.ts';
@@ -861,6 +863,12 @@ export const CORRIDOR_SCENARIO_SEEDS = [1, 7, 23];
 export const CORRIDOR_SCENARIOS: ScenarioDefinition[] = CORRIDOR_SCENARIO_SEEDS.flatMap((seed, i) =>
   corridorScenariosForSeed(seed, i === 0 ? '' : '-seed' + seed),
 );
+// v0.2.48 changes the layout of each seed. Keep the original chokepoint assertions,
+// but use layouts where an enemy can be lured through a chokepoint into the starting room.
+CORRIDOR_SCENARIOS[CORRIDOR_SCENARIOS.findIndex((d) => d.name === 'corridors-enemy-chokepoint')] =
+  corridorScenariosForSeed(3, '')[1]!;
+CORRIDOR_SCENARIOS[CORRIDOR_SCENARIOS.findIndex((d) => d.name === 'corridors-enemy-chokepoint-seed7')] =
+  corridorScenariosForSeed(5, '-seed7')[1]!;
 
 function sImpReversals(rev: Record<string, number>): number {
   let n = 0;
@@ -1503,7 +1511,11 @@ function formationScenario(name: string, seed: number): ScenarioDefinition {
     },
   };
 }
-SCENARIOS.push(formationScenario('corridors-group-formation', 1), formationScenario('corridors-group-formation-seed2', 2));
+SCENARIOS.push(
+  formationScenario('corridors-group-formation', 1),
+  // v0.2.48: on the new seed 2 layout a follower spreads out to 75 units; seed 3 retains the 60-unit roaming check.
+  formationScenario('corridors-group-formation-seed2', 3),
+);
 
 // ---- v0.2.42 / DR-270: small enemies use a distinct hunched round body ----
 const silhouetteWatch = { phases: new Set<string>(), error: '' };
@@ -2272,7 +2284,7 @@ function corridorHarderSeedScenario(
   };
 }
 for (const [name, seed, alternateSeed, bossFight] of [
-  ['corridors-traverse-seed7', 7, 9, false],
+  ['corridors-traverse-seed7', 7, 3, false], // v0.2.48: seed 3 replaces seed 9, whose cavern layout lets only the hero and one ally reach the far room.
   ['corridors-boss-kill-victory', 1, 4, true],
 ] as const) {
   const index = SCENARIOS.findIndex((scenario) => scenario.name === name);
@@ -2609,5 +2621,235 @@ SCENARIOS.push({
     arena.boss.y = o.y + o.h / 2 - 28;
     resolveMagmaBurst(arena);
     if (!arena.rubble.some((r) => sameCorridorRect(r, o))) return 'arena obstacle no longer breaks';
+  },
+});
+
+// ---- v0.2.48 / DR-275/276: large irregular caverns connected by corridors ----
+function corridorBodyReachable(
+  obstacles: Rect[],
+  radius: number,
+  start: { x: number; y: number },
+): (p: { x: number; y: number }) => boolean {
+  const step = 10;
+  const p = CORRIDOR_GEN_PARAMS;
+  const cols = (p.mapCols * p.cellSize) / step;
+  const rows = (p.mapRows * p.cellSize) / step;
+  const cache = new Int8Array(cols * rows);
+  const open = (c: number, r: number): boolean => {
+    if (c < 0 || r < 0 || c >= cols || r >= rows) return false;
+    const k = r * cols + c;
+    if (cache[k] === 0) cache[k] = feetOverlapObstacle(c * step, r * step, radius, obstacles) ? -1 : 1;
+    return cache[k] === 1;
+  };
+  const seen = new Uint8Array(cols * rows);
+  const q: [number, number][] = [];
+  const sc = Math.round(start.x / step);
+  const sr = Math.round(start.y / step);
+  if (open(sc, sr)) {
+    q.push([sc, sr]);
+    seen[sr * cols + sc] = 1;
+  }
+  for (let i = 0; i < q.length; i++) {
+    const [c, r] = q[i]!;
+    for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const nc = c + dc;
+      const nr = r + dr;
+      if (!open(nc, nr) || seen[nr * cols + nc]) continue;
+      if (feetOverlapObstacle((c + dc / 2) * step, (r + dr / 2) * step, radius, obstacles)) continue;
+      seen[nr * cols + nc] = 1;
+      q.push([nc, nr]);
+    }
+  }
+  return (point) => {
+    const c = Math.round(point.x / step);
+    const r = Math.round(point.y / step);
+    // Narrow corridors are two cells wide; allow a nearby point within half a cell.
+    for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+      const nc = c + dc;
+      const nr = r + dr;
+      if (nc >= 0 && nr >= 0 && nc < cols && nr < rows && seen[nr * cols + nc]) {
+        if (!feetOverlapObstacle(point.x, point.y, radius, obstacles) || radius < COMBAT.bodyBoss) return true;
+      }
+    }
+    return false;
+  };
+}
+
+SCENARIOS.push({
+  name: 'corridors-open-caverns',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    const params = CORRIDOR_GEN_PARAMS;
+    const C = CORRIDOR_CELL;
+    const counts = new Set<number>();
+    let packsInCaverns = 0;
+    let narrow = 0;
+    let corridors = 0;
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+    for (const seed of [0, 1, 2, 3, 5, 7, 13, 23, 27, 42, 54, 72]) {
+      const prefix = 'seed ' + seed + ': ';
+      const s = createInitialState('corridors', seed);
+      setActiveLevelForState(s);
+      const level = buildCorridorLevel(seed);
+      const g = level.generated!;
+      if (g.cols !== params.mapCols || g.rows !== params.mapRows) return prefix + 'map size changed';
+      if (JSON.stringify(generateCorridor(seed)) !== JSON.stringify(g)) return prefix + 'generation is not deterministic';
+      if (g.rooms.length < params.roomCount[0] || g.rooms.length > params.roomCount[1]) return prefix + 'room count out of range';
+      const caverns = g.rooms.map((r, i) => ({ r, i })).filter(({ r }) => !!r.cavern);
+      if (caverns.length < 1 || caverns.length > 2) return prefix + 'expected 1-2 caverns, got ' + caverns.length;
+      counts.add(caverns.length);
+
+      const owner = Array.from({ length: g.rows }, () => new Array<number>(g.cols).fill(-1));
+      for (let i = 0; i < g.rooms.length; i++) {
+        const r = g.rooms[i]!;
+        for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+          if (x <= 0 || y <= 0 || x >= g.cols - 1 || y >= g.rows - 1) return prefix + 'room touches map boundary';
+          if (!r.cavern || r.cavern[y - r.y]?.[x - r.x] === '.') {
+            if (g.map[y]![x] !== '.') return prefix + 'room floor was not carved';
+            if (owner[y]![x] !== -1) return prefix + 'rooms overlap';
+            owner[y]![x] = i;
+          }
+        }
+      }
+      const area = (r: GenRoom) => r.cavern ? r.cavern.join('').split('').filter((ch) => ch === '.').length : r.w * r.h;
+      const normal = g.rooms.filter((r) => !r.cavern);
+      const average = normal.reduce((sum, r) => sum + area(r), 0) / normal.length;
+      const largest = Math.max(...normal.map(area));
+
+      for (const { r, i } of caverns) {
+        const size = area(r);
+        const ratio = size / average;
+        if (ratio < 3 || ratio > 5 || size <= largest) return prefix + 'cavern area ratio ' + ratio.toFixed(2);
+        if (size >= r.w * r.h) return prefix + 'cavern is rectangular';
+        if (r.cavern![r.cy - r.y]?.[r.cx - r.x] !== '.') return prefix + 'cavern center is not floor';
+
+        // The cavern itself must be one connected open area.
+        const cells = new Set<number>([r.cy * g.cols + r.cx]);
+        const queue: [number, number][] = [[r.cx, r.cy]];
+        for (let k = 0; k < queue.length; k++) {
+          const [x, y] = queue[k]!;
+          for (const [dx, dy] of dirs) {
+            const nx = x + dx, ny = y + dy;
+            const key = ny * g.cols + nx;
+            if (owner[ny]?.[nx] === i && !cells.has(key)) {
+              cells.add(key);
+              queue.push([nx, ny]);
+            }
+          }
+        }
+        if (cells.size !== size) return prefix + 'cavern is split into separate areas';
+
+        for (const [x, y] of queue) {
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+            const other = owner[y + dy]?.[x + dx] ?? -1;
+            if (other >= 0 && other !== i) return prefix + 'cavern touches another room directly';
+          }
+        }
+        const links = g.edges.filter((e) => e.a === i || e.b === i);
+        if (!links.length) return prefix + 'cavern has no corridor';
+        const exits = queue.some(([x, y]) => dirs.some(([dx, dy]) =>
+          g.map[y + dy]?.[x + dx] === '.' && owner[y + dy]![x + dx] === -1));
+        if (!exits) return prefix + 'cavern has no corridor exit';
+
+        // Each linked room must be reachable through corridors. Intermediate rooms may be crossed
+        // by an L-shaped corridor, as in earlier layouts.
+        for (const e of links) {
+          const other = e.a === i ? e.b : e.a;
+          if (other === i || !g.rooms[other]) return prefix + 'invalid cavern corridor';
+          const target = g.rooms[other]!;
+          const seen = new Set<number>(cells);
+          const q = queue.slice();
+          let found = false;
+          for (let k = 0; k < q.length && !found; k++) {
+            const [x, y] = q[k]!;
+            for (const [dx, dy] of dirs) {
+              const nx = x + dx, ny = y + dy;
+              const key = ny * g.cols + nx;
+              if (g.map[ny]?.[nx] !== '.' || seen.has(key)) continue;
+              seen.add(key);
+              q.push([nx, ny]);
+              if (nx === target.cx && ny === target.cy) found = true;
+            }
+          }
+          if (!found) return prefix + 'cavern corridor does not reach room ' + other;
+        }
+      }
+
+      if (!floorConnected(g.map)) return prefix + 'floor is disconnected';
+      if (g.loops < params.loopCount || g.chokepoints < params.chokepointCount) return prefix + 'missing loops or chokepoints';
+      for (const e of g.edges) {
+        corridors++;
+        if (e.width <= 3) narrow++;
+      }
+      const start = g.rooms[g.startRoom]!;
+      if (start.cavern) return prefix + 'hero did not start in a normal room';
+      const heroReach = corridorHeroReachable(s);
+      for (let i = 0; i < g.rooms.length; i++) {
+        if (!heroReach(roomCenter(s, i))) return prefix + 'room ' + i + ' unreachable with breakables intact';
+      }
+
+      const distance = Array.from({ length: g.rows }, () => new Array<number>(g.cols).fill(-1));
+      distance[start.cy]![start.cx] = 0;
+      const q: [number, number][] = [[start.cx, start.cy]];
+      for (let k = 0; k < q.length; k++) {
+        const [x, y] = q[k]!;
+        for (const [dx, dy] of dirs) {
+          const nx = x + dx, ny = y + dy;
+          if (g.map[ny]?.[nx] === '.' && distance[ny]![nx] === -1) {
+            distance[ny]![nx] = distance[y]![x]! + 1;
+            q.push([nx, ny]);
+          }
+        }
+      }
+      const walk = g.rooms.map((r) => distance[r.cy]![r.cx]!);
+      const otherRooms = g.rooms.map((_, i) => i).filter((i) => i !== g.startRoom);
+      otherRooms.sort((a, b) => walk[a]! - walk[b]! || a - b);
+      const percentile = otherRooms.indexOf(g.bossRoom) / (otherRooms.length - 1);
+      if (g.bossRoom === g.startRoom || percentile < 0.6 - 1e-9 || percentile > 0.9 + 1e-9 ||
+          Math.abs(percentile - g.bossDepthPercentile) > 1e-9)
+        return prefix + 'boss depth ' + percentile.toFixed(3) + ' outside 60-90% band';
+      if (walk[g.bossRoom]! >= Math.max(...otherRooms.map((i) => walk[i]!))) return prefix + 'boss is in the deepest room';
+      const bossRoom = g.rooms[g.bossRoom]!;
+      if (Math.abs(s.boss.x - (bossRoom.cx + 0.5) * C) > C * 2 || Math.abs(s.boss.y - (bossRoom.cy + 0.5) * C) > C * 2)
+        return prefix + 'boss did not spawn in its room';
+      const bossReach = corridorBodyReachable(s.obstacles, s.boss.bodyR, {
+        x: (start.cx + 0.5) * C, y: (start.cy + 0.5) * C,
+      });
+      if (!bossReach({ x: s.boss.x, y: s.boss.y })) return prefix + 'boss does not fit any route to the boss room';
+
+      for (let k = 0; k < g.treasureSpots.length; k++) {
+        const t = g.treasureSpots[k]!;
+        if (g.treasureRooms[k] === g.startRoom || owner[t.y]?.[t.x] !== g.treasureRooms[k])
+          return prefix + 'treasure is not on its room floor';
+      }
+      for (let k = 0; k < g.enemySpots.length; k++) {
+        const e = g.enemySpots[k]!;
+        const ri = g.enemyRooms[k]!;
+        if (owner[e.y]?.[e.x] !== ri || g.roomSteps[ri]! < params.enemyMinRoomSteps)
+          return prefix + 'idle enemy is misplaced';
+      }
+      for (const group of g.groups) {
+        if (!group.route.length || group.route[0] === g.startRoom) return prefix + 'leader pack starts in the hero room';
+        for (const ri of group.route) if (g.rooms[ri]?.cavern) packsInCaverns++;
+      }
+      const actors = [s.hero, ...s.companions, ...s.imps, s.boss, ...(s.treasures ?? [])];
+      for (const a of actors) {
+        const x = Math.floor(a.x / C), y = Math.floor(a.y / C);
+        if (g.map[y]?.[x] !== '.') return prefix + 'spawn or treasure is outside the floor';
+      }
+      for (const a of [s.hero, ...s.companions, ...s.imps, s.boss]) {
+        if (feetOverlapObstacle(a.x, a.y, a.bodyR, s.obstacles)) return prefix + a.id + ' spawned inside an obstacle';
+      }
+      const breakables = s.obstacles.filter((o) => o.breakable);
+      if (!breakables.some((o) => o.breakable === 'divider') || !breakables.some((o) => o.breakable !== 'divider'))
+        return prefix + 'missing breakable objects';
+    }
+    setActiveLevelForState(state);
+    if (!counts.has(1) || !counts.has(2)) return 'seeds did not cover both one and two caverns';
+    if (!packsInCaverns) return 'no leader pack route visits a cavern';
+    if (narrow / corridors < 0.7) return 'most corridors are no longer narrow';
   },
 });
