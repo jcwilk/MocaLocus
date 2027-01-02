@@ -1,6 +1,7 @@
 import { allyLabelAlpha } from './allyLabels.ts';
 import { ALLY_COLORS } from './allyColors.ts';
 import { drawSmallEnemy, smallEnemyPose } from './smallEnemyVisual.ts';
+import { drawSoldier } from './soldierVisual.ts';
 import { drawLivingWand, drawWandProjectile, livingWandPose } from './livingWandVisual.ts';
 import { chargerPose, drawCharger, drawChargerSlash } from './chargerVisual.ts';
 import { archerPose, drawArcher, drawArcherArrow } from './archerVisual.ts';
@@ -595,6 +596,9 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
     drawCharger(ctx, m.scale, imp, chargerPose(imp), hurtTintStyle(imp.hurtTintFrames), victimDrawMods(imp));
   } else if (imp.groupRole === 'wand') {
     drawLivingWand(ctx, m.scale, imp, livingWandPose(imp), hurtTintStyle(imp.hurtTintFrames), victimDrawMods(imp));
+  } else if (imp.groupRole === 'leader' || imp.groupRole === 'follower') {
+    // DR-292: pack leaders and followers are humanoid soldiers.
+    drawSoldier(ctx, m.scale, imp, smallEnemyPose(imp), hurtTintStyle(imp.hurtTintFrames), victimDrawMods(imp));
   } else {
     drawSmallEnemy(ctx, m.scale, imp, smallEnemyPose(imp), hurtTintStyle(imp.hurtTintFrames), victimDrawMods(imp));
   }

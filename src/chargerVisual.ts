@@ -1,6 +1,7 @@
 import type { Imp } from './types.ts';
 import type { VictimDrawMods } from './victimHitVisual.ts';
 import { CHARGER_CUE, CHARGER_SLASH_VISIBLE, type ChargerSlash } from './charger.ts';
+import { enemyLook } from './enemyLooks.ts';
 
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
 
@@ -53,13 +54,14 @@ export function drawCharger(
   tint: string | null,
   v: VictimDrawMods,
 ): void {
-  const body = tint ?? '#c4622d';
-  const dark = tint ?? '#7e3a18';
-  const head = tint ?? '#e08a4a';
+  const look = enemyLook(imp);
+  const body = tint ?? look.body;
+  const dark = tint ?? look.dark;
+  const head = tint ?? look.head;
   const blade = tint ?? '#f1e6d0';
   ctx.save();
   if (v.alpha < 1) ctx.globalAlpha *= v.alpha;
-  ctx.scale(unit, unit);
+  ctx.scale(unit * look.wide, unit * look.tall);
   ctx.rotate((v.bodyRotDeg * Math.PI) / 180);
   ctx.scale(v.scaleX, v.scaleY);
   const flip = imp.facing === 'left' ? -1 : 1;

@@ -1,3 +1,5 @@
+import { enemyLook, enemyLookKind, isAllyBlueHue, allEnemyPaletteColors } from '../enemyLooks.ts';
+import { SMALL_ENEMY_SHADES } from '../enemyLooks.ts';
 import type { Rect } from '../types.ts';
 import { archerLog } from '../archer.ts';
 import { allyLog } from '../rangedAllies.ts';
@@ -1665,7 +1667,9 @@ function checkAllyColors(state: SimState): string | undefined {
         base.hero.iFrames = 0;
         const background = recordedFrameColors(base, paused, width, height);
         if (!background.has(HERO_BLUE)) return 'hero blue was not drawn';
-        if (!background.has(SMALL_ENEMY_PURPLE)) return 'enemy purple was not drawn';
+        // v0.2.53 / DR-292: small enemies vary their purple shade, so accept any small-enemy purple.
+        if (!background.has(SMALL_ENEMY_PURPLE) && !SMALL_ENEMY_SHADES.some((c) => background.has(c)))
+          return 'enemy purple was not drawn';
         const hero = colorInfo(HERO_BLUE);
         const enemy = colorInfo(SMALL_ENEMY_PURPLE);
         const bodies: string[] = [];
@@ -3997,5 +4001,77 @@ SCENARIOS.push({
     setActiveLevelForState(state);
     if (!r.pass) return 'corridors fight failed: ' + r.message;
     if (r.state.phase !== 'victory') return 'corridors fight ended in ' + r.state.phase;
+  },
+});
+
+SCENARIOS.push({
+  name: 'enemy-looks-variety-deterministic-and-not-blue',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    const kinds = new Set<string>();
+    const keysByKind = new Map<string, Set<string>>();
+    const shapesByKind = new Map<string, Set<string>>();
+    for (const seed of [1, 2, 3, 5, 7, 12, 23]) {
+      const a = createInitialState('corridors', seed);
+      const b = createInitialState('corridors', seed);
+      setActiveLevelForState(a);
+      const ka = a.imps.map((i) => enemyLook(i, seed).key);
+      setActiveLevelForState(b);
+      const kb = b.imps.map((i) => enemyLook(i, seed).key);
+      if (ka.join('|') !== kb.join('|')) return 'seed ' + seed + ': looks differ between two loads of the same seed';
+      a.imps.forEach((imp, idx) => {
+        const look = enemyLook(imp, seed);
+        if (look.kind !== enemyLookKind(imp)) return;
+        kinds.add(look.kind);
+        if (!keysByKind.has(look.kind)) keysByKind.set(look.kind, new Set());
+        if (!shapesByKind.has(look.kind)) shapesByKind.set(look.kind, new Set());
+        keysByKind.get(look.kind)!.add(look.key);
+        shapesByKind.get(look.kind)!.add(look.shape);
+        void idx;
+      });
+    }
+    const arena = createInitialState('arena');
+    for (const imp of arena.imps) kinds.add(enemyLookKind(imp));
+    setActiveLevelForState(state);
+    for (const k of ['small', 'soldier', 'wand', 'charger', 'archer']) {
+      if (!kinds.has(k)) return 'enemy type never seen: ' + k;
+      if ((keysByKind.get(k)?.size ?? 0) < 2) return 'type ' + k + ' shows no variation across enemies';
+    }
+    if ((shapesByKind.get('small')?.size ?? 0) < 2) return 'small enemies did not mix shapes';
+    if (!shapesByKind.get('small')?.has('hunched')) return 'hunched small enemy silhouette missing';
+    for (const c of allEnemyPaletteColors()) if (isAllyBlueHue(c)) return 'enemy colour in the ally blue range: ' + c;
+    for (const c of ['#72b0ed', '#278bbd', '#3049a6', '#3d6bb5']) if (!isAllyBlueHue(c)) return 'blue check missed ally colour ' + c;
+  },
+});
+
+SCENARIOS.push({
+  name: 'enemy-looks-cosmetic-fights-unchanged',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    // Looks never touch gameplay fields: body radius, HP and roles are the v0.2.52 values.
+    for (const seed of [1, 7, 23]) {
+      const s = createInitialState('corridors', seed);
+      for (const imp of s.imps) {
+        const want = imp.groupRole === 'leader' ? 80 : imp.groupRole === 'charger' ? 70 : 55;
+        if (imp.maxHp !== want) return 'seed ' + seed + ' ' + imp.id + ' HP ' + imp.maxHp + ' != ' + want;
+        const r = imp.groupRole === 'charger' ? 13 : 9;
+        if (imp.bodyR !== r) return 'seed ' + seed + ' ' + imp.id + ' bodyR ' + imp.bodyR + ' != ' + r;
+      }
+    }
+    const fight = scenarioByName('corridors-clear');
+    if (!fight) return 'missing corridors-clear';
+    const r = runScenario(fight);
+    if (!r.pass || r.state.phase !== 'victory') return 'corridors fight failed: ' + r.message;
+    const arena = scenarioByName('full-fight-bot');
+    if (!arena) return 'missing full-fight-bot';
+    const a = runScenario(arena);
+    setActiveLevelForState(state);
+    if (!a.pass) return 'arena fight failed: ' + a.message;
   },
 });
