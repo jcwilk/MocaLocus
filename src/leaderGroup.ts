@@ -102,6 +102,16 @@ export function spawnLeaderGroups(state: SimState, makeImp: (id: string, x: numb
     wand.wandPhase = 'idle';
     wand.wandTimer = 0.8;
     state.imps.push(wand);
+    // v0.2.51 / DR-288: one Charger in each pack, on the leader's flank.
+    const charger = makeImp('charger' + gi, home.x + 40, home.y + 6);
+    charger.groupRole = 'charger';
+    charger.groupId = gi;
+    charger.dormant = false;
+    charger.hp = charger.maxHp = 70;
+    charger.bodyR = 13;
+    charger.chargerPhase = 'idle';
+    charger.chargerTimer = 0.5;
+    state.imps.push(charger);
     state.leaderGroups!.push({
       id: gi,
       leaderId,
@@ -532,7 +542,7 @@ function groupControlledPhase(state: SimState, imp: Imp): boolean {
 
 export function groupControlsImp(state: SimState, imp: Imp): boolean {
   if (!imp.groupRole) return false;
-  if (imp.groupRole === 'leader' || imp.groupRole === 'wand') return true;
+  if (imp.groupRole === 'leader' || imp.groupRole === 'wand' || imp.groupRole === 'charger') return true;
   const group = state.leaderGroups?.find((g) => g.id === imp.groupId);
   if (!group) return false;
   if (group.leaderAlive && !group.awake) return true;

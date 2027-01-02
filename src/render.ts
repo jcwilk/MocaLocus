@@ -2,6 +2,7 @@ import { allyLabelAlpha } from './allyLabels.ts';
 import { ALLY_COLORS } from './allyColors.ts';
 import { drawSmallEnemy, smallEnemyPose } from './smallEnemyVisual.ts';
 import { drawLivingWand, drawWandProjectile, livingWandPose } from './livingWandVisual.ts';
+import { chargerPose, drawCharger, drawChargerSlash } from './chargerVisual.ts';
 import { followButtonVisible, holdButtonVisible, isHolding } from './companionOrders.ts';
 import {
   isArenaObstaclePillar,
@@ -587,7 +588,9 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
     ctx.stroke();
   }
   ctx.translate(feet.x, feet.y);
-  if (imp.groupRole === 'wand') {
+  if (imp.groupRole === 'charger') {
+    drawCharger(ctx, m.scale, imp, chargerPose(imp), hurtTintStyle(imp.hurtTintFrames), victimDrawMods(imp));
+  } else if (imp.groupRole === 'wand') {
     drawLivingWand(ctx, m.scale, imp, livingWandPose(imp), hurtTintStyle(imp.hurtTintFrames), victimDrawMods(imp));
   } else {
     drawSmallEnemy(ctx, m.scale, imp, smallEnemyPose(imp), hurtTintStyle(imp.hurtTintFrames), victimDrawMods(imp));
@@ -1731,6 +1734,9 @@ export function renderFrame(
     ctx.arc(pt.x, pt.y, s(m, 3.2), 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+  }
+  for (const sl of state.chargerSlashes ?? []) {
+    drawChargerSlash(ctx, sl, (x, y) => worldToScreen(x, y, m), m.scale);
   }
   for (const p of state.wandProjectiles ?? []) {
     drawWandProjectile(ctx, p, (x, y) => worldToScreen(x, y, m), m.scale);

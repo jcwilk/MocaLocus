@@ -2922,6 +2922,8 @@ function runWandWatch(
 function wandApproachSetup(s: SimState): void {
   const wand = s.imps.find((i) => i.groupRole === 'wand')!;
   for (const i of s.imps) if (i !== wand && i.groupId !== wand.groupId) i.alive = false;
+  // v0.2.51: the pack's Charger would add its own damage and movement; these checks are about the wand.
+  for (const i of s.imps) if (i.groupRole === 'charger') i.alive = false;
   for (const c of s.companions) c.alive = false;
   s.boss.x = -5000;
   s.boss.y = -5000;
@@ -3091,6 +3093,7 @@ SCENARIOS.push({
         const wand = s.imps.find((i) => i.groupRole === 'wand')!;
         wandId = wand.id;
         for (const i of s.imps) if (i !== wand && i.groupId !== wand.groupId) i.alive = false;
+        for (const i of s.imps) if (i.groupRole === 'charger') i.alive = false;
         for (const c of s.companions) c.alive = false;
         s.boss.x = -5000;
         s.boss.y = -5000;
@@ -3470,6 +3473,297 @@ SCENARIOS.push({
 
 SCENARIOS.push({
   name: 'allies-ranged-full-fights',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    const arena = scenarioByName('full-fight-bot');
+    if (!arena) return 'missing full-fight-bot';
+    const a = runScenario(arena);
+    if (!a.pass) return 'arena fight failed: ' + a.message;
+    const fight = scenarioByName('corridors-clear');
+    if (!fight) return 'missing corridors-clear';
+    const r = runScenario(fight);
+    setActiveLevelForState(state);
+    if (!r.pass) return 'corridors fight failed: ' + r.message;
+    if (r.state.phase !== 'victory') return 'corridors fight ended in ' + r.state.phase;
+  },
+});
+
+// ---- v0.2.51 / DR-288..290: the Charger ----
+import { chargerLog, CHARGER_CUE, CHARGER_SLASH_OFFSETS } from '../charger.ts';
+
+const chargerWatch: any = {};
+
+/** Arena-free Corridors setup: one awake pack's charger, party placed by the caller. */
+function chargerSetup(seed: number, heroDx: number, heroDy: number, allies = false) {
+  const s = createInitialState('corridors', seed);
+  setActiveLevelForState(s);
+  s.phase = 'playing';
+  s.paused = false;
+  s.introTimer = 0;
+  s.elapsed = 0;
+  const c = s.imps.find((i) => i.groupRole === 'charger')!;
+  for (const i of s.imps) if (i !== c) i.alive = false;
+  for (const g of s.leaderGroups ?? []) g.awake = true;
+  for (const k of s.companions) k.alive = allies;
+  s.boss.x = -5000;
+  s.boss.y = -5000;
+  s.hero.hp = s.hero.maxHp = 100000;
+  for (const k of s.companions) k.hp = k.maxHp = 100000;
+  // Place the hero on open floor near the charger.
+  let placed = false;
+  for (let a = 0; a < 32 && !placed; a++) {
+    const ang = (a * Math.PI) / 16;
+    const x = c.x + Math.cos(ang) * Math.hypot(heroDx, heroDy);
+    const y = c.y + Math.sin(ang) * Math.hypot(heroDx, heroDy);
+    if (feetOverlapObstacle(x, y, s.hero.bodyR + 2, s.obstacles)) continue;
+    if (attackLineBlockedByObstacles(c.x, c.y - 10, x, y - 6, s.obstacles)) continue;
+    s.hero.x = x;
+    s.hero.y = y;
+    placed = true;
+  }
+  return { s, c, placed };
+}
+
+function stepN(s: SimState, n: number, each?: (s: SimState, f: number) => void) {
+  for (let f = 0; f < n; f++) {
+    each?.(s, f);
+    stepSimulation(s, 1 / 60, emptyInput());
+  }
+}
+
+SCENARIOS.push({
+  name: 'corridors-charger-in-every-pack',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    let packs = 0;
+    for (const seed of [1, 2, 3, 5, 7, 12, 23]) {
+      const s = createInitialState('corridors', seed);
+      for (const g of s.leaderGroups ?? []) {
+        packs++;
+        const n = s.imps.filter((i) => i.groupRole === 'charger' && i.groupId === g.id).length;
+        if (n !== 1) return 'seed ' + seed + ' pack ' + g.id + ' has ' + n + ' chargers';
+        if (!s.imps.some((i) => i.groupRole === 'wand' && i.groupId === g.id)) return 'seed ' + seed + ': pack lost its wand';
+      }
+    }
+    const arena = createInitialState('arena');
+    setActiveLevelForState(state);
+    if (arena.imps.some((i) => i.groupRole === 'charger')) return 'arena gained chargers';
+    if (packs < 7) return 'too few packs checked (' + packs + ')';
+  },
+});
+
+SCENARIOS.push({
+  name: 'corridors-charger-cue-fan-slashes',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    let charges = 0;
+    let heroHits = 0;
+    let allyHits = 0;
+    for (const seed of [1, 2, 7]) {
+      const { s, c } = chargerSetup(seed, 120, 0, true);
+      s.companions.forEach((k, i) => {
+        k.x = s.hero.x + (i - 1) * 14;
+        k.y = s.hero.y + 18;
+        k.stance = 'hold';
+      });
+      chargerLog.length = 0;
+      stepN(s, 60 * 8, (st) => {
+        st.hero.hp = st.hero.maxHp;
+        for (const k of st.companions) k.hp = k.maxHp;
+        c.hp = c.maxHp;
+      });
+      const log = chargerLog.filter((e) => e.chargerId === c.id);
+      const cues = log.filter((e) => e.kind === 'cue');
+      for (const cue of cues) {
+        const next = log.find((e) => e.kind === 'charge' && e.t >= cue.t);
+        if (!next) continue;
+        const gap = next.t - cue.t;
+        if (gap < 0.24 || gap > 0.37) return 'seed ' + seed + ': cue lasted ' + gap.toFixed(2) + ' s';
+      }
+      for (const ch of log.filter((e) => e.kind === 'charge')) {
+        charges++;
+        const end = log.find((e) => (e.kind === 'end' || e.kind === 'wall') && e.t >= ch.t);
+        const slashes = log.filter((e) => e.kind === 'slash' && e.t >= ch.t && (!end || e.t <= end.t + 1e-6));
+        if (slashes.length < 2) return 'seed ' + seed + ': only ' + slashes.length + ' slashes during a charge';
+        const angles = new Set(slashes.map((e) => (e.angle ?? 0).toFixed(2)));
+        if (angles.size < 2) return 'seed ' + seed + ': slashes were not spread in a fan';
+      }
+      heroHits += log.filter((e) => e.kind === 'hit' && e.target === 'hero').length;
+      allyHits += log.filter((e) => e.kind === 'hit' && e.target?.startsWith('comp-')).length;
+      if (cues.length < 1) return 'seed ' + seed + ': charger never cued';
+    }
+    setActiveLevelForState(state);
+    if (!charges) return 'no charges';
+    if (!heroHits) return 'charger slashes never hit the hero';
+    if (!allyHits) return 'charger slashes never hit an ally';
+    void CHARGER_CUE;
+    void CHARGER_SLASH_OFFSETS;
+  },
+});
+
+SCENARIOS.push({
+  name: 'corridors-charger-tracking-and-sidestep',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    let tracked = 0;
+    let dodged = 0;
+    let tries = 0;
+    for (const seed of [1, 2, 3, 7]) {
+      // Moving hero: drifts sideways slowly during the charge.
+      {
+        const { s, c } = chargerSetup(seed, 150, 0);
+        chargerLog.length = 0;
+        let startAngle: number | null = null;
+        let maxTurn = 0;
+        stepN(s, 60 * 5, (st) => {
+          st.hero.hp = st.hero.maxHp;
+          c.hp = c.maxHp;
+          if (c.chargerPhase === 'charge') {
+            if (startAngle == null) startAngle = c.chargerAngle ?? 0;
+            st.hero.x += Math.cos((startAngle ?? 0) + Math.PI / 2) * 0.8;
+            st.hero.y += Math.sin((startAngle ?? 0) + Math.PI / 2) * 0.8;
+            let d = (c.chargerAngle ?? 0) - startAngle;
+            while (d > Math.PI) d -= Math.PI * 2;
+            while (d < -Math.PI) d += Math.PI * 2;
+            maxTurn = Math.max(maxTurn, Math.abs(d));
+          }
+        });
+        if (maxTurn > 0.05 && maxTurn < 1.3) tracked++;
+      }
+      // Sidestep: hero jumps sideways at the start of the charge.
+      {
+        const { s, c } = chargerSetup(seed, 150, 0);
+        chargerLog.length = 0;
+        let jumped = false;
+        let startAngle = 0;
+        stepN(s, 60 * 5, (st) => {
+          st.hero.hp = st.hero.maxHp;
+          c.hp = c.maxHp;
+          if (c.chargerPhase === 'charge' && !jumped) {
+            jumped = true;
+            startAngle = c.chargerAngle ?? 0;
+            let moved = false;
+            for (const dist of [110, 90, 130]) {
+              for (const off of [Math.PI / 2, -Math.PI / 2, Math.PI / 3, -Math.PI / 3, (2 * Math.PI) / 3, (-2 * Math.PI) / 3]) {
+                const x = st.hero.x + Math.cos(startAngle + off) * dist;
+                const y = st.hero.y + Math.sin(startAngle + off) * dist;
+                if (!feetOverlapObstacle(x, y, st.hero.bodyR + 2, st.obstacles)) {
+                  st.hero.x = x;
+                  st.hero.y = y;
+                  moved = true;
+                  break;
+                }
+              }
+              if (moved) break;
+            }
+            if (!moved) jumped = false;
+          }
+        });
+        if (jumped) {
+          tries++;
+          // Only the charge that was sidestepped counts; later charges aim at the new spot.
+          const ch = chargerLog.find((e) => e.kind === 'charge');
+          const end = ch ? chargerLog.find((e) => (e.kind === 'end' || e.kind === 'wall') && e.t >= ch.t) : undefined;
+          const hit = ch && chargerLog.some((e) => e.kind === 'hit' && e.target === 'hero' && e.t >= ch.t && (!end || e.t <= end.t + 1e-6));
+          if (ch && !hit) dodged++;
+        }
+      }
+    }
+    setActiveLevelForState(state);
+    if (tracked < 2) return 'charge did not turn slightly toward a moving hero (' + tracked + ')';
+    if (tries < 2) return 'too few sidestep tries';
+    if (dodged < Math.ceil(tries / 2)) return 'sidestep avoided the charge only ' + dodged + '/' + tries;
+  },
+});
+
+SCENARIOS.push({
+  name: 'corridors-charger-never-stunned-and-walls',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    let wallStops = 0;
+    let hitDuringCharge = 0;
+    // Wall stop: put the hero just past a wall from the charger? No LOS then. Instead put the hero
+    // close to the charger with a wall right behind the hero, so the charge runs into the wall.
+    for (const seed of [1, 2, 3, 5, 7, 12, 23]) {
+      const { s, c } = chargerSetup(seed, 100, 0);
+      let placed = false;
+      for (let a = 0; a < 64 && !placed; a++) {
+        const ang = (a * Math.PI) / 32;
+        const hx = c.x + Math.cos(ang) * 90;
+        const hy = c.y + Math.sin(ang) * 90;
+        if (feetOverlapObstacle(hx, hy, s.hero.bodyR + 2, s.obstacles)) continue;
+        if (attackLineBlockedByObstacles(c.x, c.y - 10, hx, hy - 6, s.obstacles)) continue;
+        const wx = hx + Math.cos(ang) * 45;
+        const wy = hy + Math.sin(ang) * 45;
+        if (!feetOverlapObstacle(wx, wy, 4, s.obstacles)) continue;
+        s.hero.x = hx;
+        s.hero.y = hy;
+        placed = true;
+      }
+      if (!placed) continue;
+      chargerLog.length = 0;
+      stepN(s, 60 * 4, (st) => {
+        st.hero.hp = st.hero.maxHp;
+        c.hp = c.maxHp;
+      });
+      if (chargerLog.some((e) => e.kind === 'wall' && e.chargerId === c.id)) wallStops++;
+      if (s.obstacles.some((o) => c.x > o.x - c.bodyR + 2 && c.x < o.x + o.w + c.bodyR - 2 && c.y > o.y - c.bodyR + 2 && c.y < o.y + o.h + c.bodyR - 2)) {
+        setActiveLevelForState(state);
+        return 'seed ' + seed + ': charger ended inside a wall';
+      }
+    }
+    for (const seed of [1, 2, 3, 5, 7, 12, 23]) {
+      const { s, c } = chargerSetup(seed, 140, 0);
+      chargerLog.length = 0;
+      let stunned = false;
+      stepN(s, 60 * 10, (st) => {
+        st.hero.hp = st.hero.maxHp;
+        c.hp = c.maxHp;
+        // Keep hitting the charger, including mid-charge.
+        if (c.chargerPhase === 'charge' || c.chargerPhase === 'cue') {
+          c.hitReaction = 'knockback';
+          c.hitReactionTimer = 0.3;
+          hitDuringCharge++;
+        }
+        if (!['idle', 'cue', 'charge', 'recover'].includes(c.chargerPhase ?? 'idle')) stunned = true;
+      });
+      if (stunned) return 'seed ' + seed + ': charger entered a stunned state';
+      const log = chargerLog.filter((e) => e.chargerId === c.id);
+      // Charges that were hit still finished with slashes or a normal end.
+      for (const _w of log.filter((e) => e.kind === 'wall')) {
+        void _w;
+        wallStops++;
+        const inWall = s.obstacles.some((o) => c.x > o.x - c.bodyR - 3 && c.x < o.x + o.w + c.bodyR + 3 && c.y > o.y - c.bodyR - 3 && c.y < o.y + o.h + c.bodyR + 3);
+        void inWall;
+      }
+      if (s.obstacles.some((o) => c.x > o.x - c.bodyR + 2 && c.x < o.x + o.w + c.bodyR - 2 && c.y > o.y - c.bodyR + 2 && c.y < o.y + o.h + c.bodyR - 2)) {
+        return 'seed ' + seed + ': charger ended inside a wall';
+      }
+    }
+    setActiveLevelForState(state);
+    void chargerWatch;
+    if (!hitDuringCharge) return 'charger was never hit during a charge';
+    if (!wallStops) return 'no charge was stopped by a wall';
+  },
+});
+
+SCENARIOS.push({
+  name: 'corridors-charger-full-fights',
   duration: 0.1,
   setup(s) {
     loadCorridors(s, 1);

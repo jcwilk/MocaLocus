@@ -151,6 +151,7 @@ import { finishPauseStance, notePauseStance, orderFollow, orderHold } from './co
 import { separateCorridorSpawns } from './spawnSpacing.ts';
 import { groupControlsImp, spawnLeaderGroups, stepLeaderGroups } from './leaderGroup.ts';
 import { stepLivingWands, stepWandProjectiles } from './livingWand.ts';
+import { stepChargers, stepChargerSlashes } from './charger.ts';
 import { stepAllyBolts, stepRangedAllies } from './rangedAllies.ts';
 
 const IMP_IDS = ['imp0', 'imp1', 'imp2'] as const;
@@ -1582,6 +1583,12 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
   }
   stepLivingWands(state, dt, moveBoundsNow());
   stepWandProjectiles(state, dt);
+  stepChargers(state, dt, moveBoundsNow());
+  stepChargerSlashes(state, dt);
+  // v0.2.51: enemies can squeeze an ally into a wall; ease overlapping allies back out.
+  if (state.imps.some((i) => i.groupRole === 'charger')) for (const comp of state.companions) {
+    if (comp.alive && !comp.ko) nudgeFeetOutOfObstaclesGradual(comp, state.obstacles, moveBoundsNow());
+  }
   separateCorridorFollowersFromHero(state);
   separateCorridorFollowersFromEachOther(state);
   separateCorridorFollowersFromHero(state);
