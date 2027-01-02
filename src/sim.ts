@@ -150,6 +150,7 @@ import { pushScenarioEvent } from './scenarioEvents.ts';
 import { finishPauseStance, notePauseStance, orderFollow, orderHold } from './companionOrders.ts';
 import { separateCorridorSpawns } from './spawnSpacing.ts';
 import { groupControlsImp, spawnLeaderGroups, stepLeaderGroups } from './leaderGroup.ts';
+import { stepLivingWands, stepWandProjectiles } from './livingWand.ts';
 
 const IMP_IDS = ['imp0', 'imp1', 'imp2'] as const;
 
@@ -1570,6 +1571,8 @@ function stepSimulationFrame(state: SimState, dt: number, input: SimInput): void
       imp.alive = false;
     }
   }
+  stepLivingWands(state, dt, moveBoundsNow());
+  stepWandProjectiles(state, dt);
   separateCorridorFollowersFromHero(state);
   separateCorridorFollowersFromEachOther(state);
   separateCorridorFollowersFromHero(state);

@@ -1,6 +1,7 @@
 import { allyLabelAlpha } from './allyLabels.ts';
 import { ALLY_COLORS } from './allyColors.ts';
 import { drawSmallEnemy, smallEnemyPose } from './smallEnemyVisual.ts';
+import { drawLivingWand, drawWandProjectile, livingWandPose } from './livingWandVisual.ts';
 import { followButtonVisible, holdButtonVisible, isHolding } from './companionOrders.ts';
 import {
   isArenaObstaclePillar,
@@ -586,7 +587,11 @@ function drawImp(ctx: CanvasRenderingContext2D, m: RenderMetrics, imp: SimState[
     ctx.stroke();
   }
   ctx.translate(feet.x, feet.y);
-  drawSmallEnemy(ctx, m.scale, imp, smallEnemyPose(imp), hurtTintStyle(imp.hurtTintFrames), victimDrawMods(imp));
+  if (imp.groupRole === 'wand') {
+    drawLivingWand(ctx, m.scale, imp, livingWandPose(imp), hurtTintStyle(imp.hurtTintFrames), victimDrawMods(imp));
+  } else {
+    drawSmallEnemy(ctx, m.scale, imp, smallEnemyPose(imp), hurtTintStyle(imp.hurtTintFrames), victimDrawMods(imp));
+  }
   ctx.restore();
 }
 
@@ -1689,6 +1694,10 @@ export function renderFrame(
   }
   layers.sort((a, b) => a.sortY - b.sortY || a.tie.localeCompare(b.tie));
   for (const layer of layers) layer.draw();
+
+  for (const p of state.wandProjectiles ?? []) {
+    drawWandProjectile(ctx, p, (x, y) => worldToScreen(x, y, m), m.scale);
+  }
 
   for (const p of state.particles) {
     const pt = worldToScreen(p.x, p.y, m);

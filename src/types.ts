@@ -196,7 +196,14 @@ export interface Imp extends EntityBase {
   /** Corridor clusters wait in their rooms until the party is noticed. */
   dormant?: boolean;
   /** Roaming support-leader group membership (Corridors). */
-  groupRole?: 'leader' | 'follower';
+  groupRole?: 'leader' | 'follower' | 'wand';
+  /** Living wand (DR-280/281): shot state. */
+  wandPhase?: 'idle' | 'windup' | 'recover';
+  wandTimer?: number;
+  wandAmmo?: 'rock' | 'spit' | 'orb';
+  wandFollow?: number;
+  wandTargetId?: string;
+  wandWindupStart?: number;
   groupId?: number;
   /** Follower is inside its living leader's aura. */
   auraBuffed?: boolean;
@@ -370,6 +377,8 @@ export interface SimState {
   treasuresFound?: number;
   /** Roaming support-leader groups (Corridors only). */
   leaderGroups?: LeaderGroup[];
+  /** Living wand projectiles (v0.2.49). */
+  wandProjectiles?: import('./livingWand.ts').WandProjectile[];
   treasurePoints?: number;
   phase: GamePhase;
   paused: boolean;
@@ -404,7 +413,7 @@ export interface SimState {
   scenarioTick: number;
 }
 
-export const VERSION = 'v0.2.48';
+export const VERSION = 'v0.2.49';
 
 /** Feet-anchor hurtbox: size and center offset above (x, y). */
 export interface BodyHurtbox {

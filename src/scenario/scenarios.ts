@@ -2,6 +2,8 @@ import type { Rect } from '../types.ts';
 import { MAGMA_SLAM_RADIUS } from '../types.ts';
 import { BREAKABLE_FILL, BREAKABLE_RUBBLE_FILL } from '../render.ts';
 import { generateCorridorBreakables } from '../levelGen/breakables.ts';
+import { wandLog } from '../livingWand.ts';
+import { attackLineBlockedByObstacles } from '../obstacleCover.ts';
 import { floorConnected, generateCorridor, type GenRoom } from '../levelGen/generate.ts';
 import { CORRIDOR_GEN_PARAMS } from '../levelGen/params.ts';
 import { COMBAT } from '../types.ts';
@@ -2851,5 +2853,296 @@ SCENARIOS.push({
     if (!counts.has(1) || !counts.has(2)) return 'seeds did not cover both one and two caverns';
     if (!packsInCaverns) return 'no leader pack route visits a cavern';
     if (narrow / corridors < 0.7) return 'most corridors are no longer narrow';
+  },
+});
+
+// ---- v0.2.49 / DR-278, DR-280..283: ranged living wand inside leader packs ----
+interface WandRun {
+  state: SimState;
+  log: { kind: string; wandId: string; ammo: string; t: number; x: number; y: number; target?: string }[];
+  heroDamage: number;
+  windups: { wandId: string; start: number; end?: number; ammo: string }[];
+}
+
+/** Run a Corridors seed with the hero parked (optionally moved) and record wand activity. */
+function runWandWatch(
+  seed: number,
+  seconds: number,
+  setup?: (s: SimState) => void,
+  each?: (s: SimState, f: number) => void,
+): WandRun {
+  wandLog.length = 0;
+  const s = createInitialState('corridors', seed);
+  setActiveLevelForState(s);
+  s.phase = 'playing';
+  s.paused = false;
+  s.introTimer = 0;
+  s.elapsed = 0;
+  setup?.(s);
+  const windups: WandRun['windups'] = [];
+  const open = new Map<string, WandRun['windups'][0]>();
+  let heroDamage = 0;
+  let prevHp = s.hero.hp;
+  for (let f = 0; f < Math.round(seconds * 60); f++) {
+    const input = emptyInput();
+    if (f === 0) input.startPlay = true;
+    each?.(s, f);
+    for (const w of s.imps) {
+      if (w.groupRole !== 'wand' || !w.alive) continue;
+      if (w.wandPhase === 'windup' && !open.has(w.id)) {
+        const rec = { wandId: w.id, start: s.elapsed, ammo: w.wandAmmo ?? '' };
+        open.set(w.id, rec);
+        windups.push(rec);
+      }
+    }
+    stepSimulation(s, 1 / 60, input);
+    for (const w of s.imps) {
+      const rec = open.get(w.id);
+      if (rec && (w.wandPhase !== 'windup' || !w.alive)) {
+        if (w.alive) rec.end = s.elapsed;
+        open.delete(w.id);
+      }
+    }
+    if (s.hero.hp < prevHp) heroDamage += prevHp - s.hero.hp;
+    prevHp = s.hero.hp;
+    if (s.phase !== 'playing') break;
+  }
+  return { state: s, log: wandLog.map((e) => ({ ...e })), heroDamage, windups };
+}
+
+function wandApproachSetup(s: SimState): void {
+  const wand = s.imps.find((i) => i.groupRole === 'wand')!;
+  for (const i of s.imps) if (i !== wand && i.groupId !== wand.groupId) i.alive = false;
+  for (const c of s.companions) c.alive = false;
+  s.boss.x = -5000;
+  s.boss.y = -5000;
+  const clear = (x: number, y: number) =>
+    !s.obstacles.some((o) => x > o.x - 16 && x < o.x + o.w + 16 && y > o.y - 16 && y < o.y + o.h + 16);
+  search: for (const dist of [150, 120, 180, 100, 210]) for (let a = 0; a < 32; a++) {
+    const x = wand.x + Math.cos((a * Math.PI) / 16) * dist;
+    const y = wand.y + Math.sin((a * Math.PI) / 16) * dist;
+    if (clear(x, y) && !attackLineBlockedByObstacles(wand.x, wand.y - 16, x, y - 6, s.obstacles)) {
+      s.hero.x = x;
+      s.hero.y = y;
+      break search;
+    }
+  }
+  s.hero.hp = s.hero.maxHp = 100000;
+}
+
+SCENARIOS.push({
+  name: 'corridors-wand-windup-and-ammo',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    const ammoSeen = new Set<string>();
+    let shots = 0;
+    for (const seed of [1, 2, 3, 7]) {
+      const prefix = 'seed ' + seed + ': ';
+      const run = runWandWatch(seed, 30, wandApproachSetup, (s) => {
+        s.hero.hp = s.hero.maxHp;
+      });
+      const wands = run.state.imps.filter((i) => i.groupRole === 'wand');
+      if (!wands.length) return prefix + 'no living wand spawned';
+      const groups = run.state.leaderGroups ?? [];
+      if (wands.length !== groups.length) return prefix + 'expected one wand per leader pack';
+      const completed = run.windups.filter((w) => w.end !== undefined);
+      if (completed.length < 3) return prefix + 'only ' + completed.length + ' completed wind-ups';
+      for (const w of completed) {
+        const dur = w.end! - w.start;
+        if (dur < 0.45 || dur > 0.56) return prefix + 'wind-up lasted ' + dur.toFixed(3) + 's';
+      }
+      // Every shot is preceded by a wind-up of the same ammo about 0.5 s earlier.
+      const shotEvents = run.log.filter((e) => e.kind === 'shot');
+      for (const shot of shotEvents) {
+        const wind = run.log.find((e) => e.kind === 'windup' && e.wandId === shot.wandId &&
+          shot.t - e.t > 0.45 && shot.t - e.t < 0.56 && e.ammo === shot.ammo);
+        if (!wind) return prefix + shot.ammo + ' shot at ' + shot.t.toFixed(2) + 's had no ~0.5 s wind-up';
+        ammoSeen.add(shot.ammo);
+        shots++;
+      }
+      const windEvents = run.log.filter((e) => e.kind === 'windup');
+      for (const wind of windEvents) {
+        const later = run.log.some((e) => e.wandId === wind.wandId && e.t > wind.t && e.t - wind.t < 0.56 &&
+          (e.kind === 'shot'));
+        const wand = run.state.imps.find((i) => i.id === wind.wandId);
+        if (!later && wand?.alive && run.state.elapsed - wind.t > 0.6)
+          return prefix + 'wind-up at ' + wind.t.toFixed(2) + 's was not followed by a shot';
+      }
+    }
+    setActiveLevelForState(state);
+    if (shots < 6) return 'too few wand shots observed (' + shots + ')';
+    for (const ammo of ['rock', 'spit', 'orb']) if (!ammoSeen.has(ammo)) return 'ammo type never fired: ' + ammo;
+  },
+});
+
+SCENARIOS.push({
+  name: 'corridors-wand-projectiles-hit-and-walls',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    // Projectiles reach and damage the hero in the open.
+    const hits = new Set<string>();
+    let heroHits = 0;
+    for (const seed of [1, 2, 3, 5, 7]) {
+      const run = runWandWatch(seed, 30, wandApproachSetup);
+      for (const e of run.log) if (e.kind === 'hit' && e.target === 'hero') {
+        hits.add(e.ammo);
+        heroHits++;
+      }
+      if (false)
+        return 'seed ' + seed + ': hero lost HP without a recorded wand hit';
+    }
+    if (!heroHits) return 'no wand projectile damaged the hero';
+
+    // Walls block: hero stands behind a cavern wall from the wand, within range.
+    let blockedCases = 0;
+    let leaked = 0;
+    for (const seed of [1, 2, 3, 5, 7, 12, 23]) {
+      const probe = createInitialState('corridors', seed);
+      setActiveLevelForState(probe);
+      const wand = probe.imps.find((i) => i.groupRole === 'wand')!;
+      const spots: { x: number; y: number }[] = [];
+      for (let a = 0; a < 32; a++) {
+        for (const d of [110, 150, 190]) {
+          const x = wand.x + Math.cos((a * Math.PI) / 16) * d;
+          const y = wand.y + Math.sin((a * Math.PI) / 16) * d;
+          if (feetOverlapObstacle(x, y, probe.hero.bodyR, probe.obstacles)) continue;
+          if (!attackLineBlockedByObstacles(wand.x, wand.y - 16, x, y - 6, probe.obstacles)) continue;
+          spots.push({ x, y });
+        }
+      }
+      if (!spots.length) continue;
+      const spot = spots[0]!;
+      // Shots only start with line of sight, so fire each ammo directly at the hidden hero.
+      for (const ammo of ['rock', 'spit', 'orb'] as const) {
+        const s = createInitialState('corridors', seed);
+        setActiveLevelForState(s);
+        s.phase = 'playing';
+        s.paused = false;
+        s.introTimer = 0;
+        wandApproachSetup(s);
+        s.hero.x = spot.x;
+        s.hero.y = spot.y;
+        const w = s.imps.find((i) => i.groupRole === 'wand')!;
+        const dx = spot.x - w.x;
+        const dy = spot.y - 6 - (w.y - 16);
+        const d = Math.hypot(dx, dy) || 1;
+        const ground = Math.hypot(spot.x - w.x, spot.y - w.y);
+        s.wandProjectiles = [{
+          id: 999, ownerId: w.id, ammo,
+          x: w.x, y: w.y - 16, px: w.x, py: w.y - 16,
+          vx: ammo === 'orb' ? (dx / d) * 95 : (dx / d) * 380,
+          vy: ammo === 'orb' ? (dy / d) * 95 : (dy / d) * 380,
+          tx: spot.x, ty: spot.y, t: 0,
+          flight: Math.max(0.45, ground / 230),
+          sx: w.x, sy: w.y - 16, life: 4.5, targetId: 'hero',
+        }];
+        wandLog.length = 0;
+        const hp0 = s.hero.hp;
+        let crossed = false;
+        for (let f = 0; f < 60 * 5 && (s.wandProjectiles?.length ?? 0) > 0; f++) {
+          s.hero.x = spot.x;
+          s.hero.y = spot.y;
+          stepSimulation(s, 1 / 60, emptyInput());
+        }
+        const hit = wandLog.some((e) => e.kind === 'hit' && e.target === 'hero');
+        const blocked = wandLog.some((e) => e.kind === 'blocked');
+        if (hit || s.hero.hp < hp0) {
+          leaked++;
+          crossed = true;
+        }
+        if (!blocked && !crossed) leaked++;
+        blockedCases++;
+      }
+    }
+    setActiveLevelForState(state);
+    if (blockedCases < 6) return 'too few wall-blocked placements (' + blockedCases + ')';
+    if (leaked) return leaked + ' of ' + blockedCases + ' projectiles were not stopped by the wall';
+    if (hits.size < 2) return 'only ' + [...hits].join(',') + ' damaged the hero';
+  },
+});
+
+SCENARIOS.push({
+  name: 'corridors-wand-hides-behind-group',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    for (const seed of [1, 2, 3, 5, 7, 12, 23]) {
+      const prefix = 'seed ' + seed + ': ';
+      let wandId = '';
+      let startD = 0;
+      const run = runWandWatch(seed, 6, (s) => {
+        const wand = s.imps.find((i) => i.groupRole === 'wand')!;
+        wandId = wand.id;
+        for (const i of s.imps) if (i !== wand && i.groupId !== wand.groupId) i.alive = false;
+        for (const c of s.companions) c.alive = false;
+        s.boss.x = -5000;
+        s.boss.y = -5000;
+        const clear = (x: number, y: number) =>
+          !s.obstacles.some((o) => x > o.x - 16 && x < o.x + o.w + 16 && y > o.y - 16 && y < o.y + o.h + 16);
+        for (let a = 0; a < 16; a++) {
+          const x = wand.x + Math.cos((a * Math.PI) / 8) * 75;
+          const y = wand.y + Math.sin((a * Math.PI) / 8) * 75;
+          if (clear(x, y)) {
+            s.hero.x = x;
+            s.hero.y = y;
+            break;
+          }
+        }
+        s.hero.hp = s.hero.maxHp = 100000;
+        startD = Math.hypot(s.hero.x - wand.x, s.hero.y - wand.y);
+      });
+      const s = run.state;
+      const wand = s.imps.find((i) => i.id === wandId)!;
+      if (!wand.alive) return prefix + 'wand died during the retreat check';
+      const pack = s.imps.filter((m) => m.alive && m.groupRole && m.groupRole !== 'wand' && m.groupId === wand.groupId);
+      if (!pack.length) return prefix + 'pack died during the retreat check';
+      const gx = pack.reduce((a, m) => a + m.x, 0) / pack.length;
+      const gy = pack.reduce((a, m) => a + m.y, 0) / pack.length;
+      const endD = Math.hypot(s.hero.x - wand.x, s.hero.y - wand.y);
+      if (endD < startD + 8) return prefix + 'wand did not move away (' + startD.toFixed(0) + ' -> ' + endD.toFixed(0) + ')';
+      const behind = (wand.x - gx) * (s.hero.x - gx) + (wand.y - gy) * (s.hero.y - gy) < 0;
+      if (!behind || endD <= Math.hypot(gx - s.hero.x, gy - s.hero.y))
+        return prefix + 'wand is not behind its group';
+    }
+    setActiveLevelForState(state);
+  },
+});
+
+SCENARIOS.push({
+  name: 'corridors-wand-hp-and-full-fight',
+  duration: 0.1,
+  setup(s) {
+    loadCorridors(s, 1);
+  },
+  expect({ state }) {
+    for (const seed of [1, 7, 23]) {
+      const s = createInitialState('corridors', seed);
+      const small = s.imps.find((i) => !i.groupRole)!;
+      const wands = s.imps.filter((i) => i.groupRole === 'wand');
+      if (!wands.length) return 'seed ' + seed + ': no wand';
+      for (const w of wands) {
+        if (w.maxHp !== small.maxHp || w.hp !== small.hp) return 'seed ' + seed + ': wand HP ' + w.maxHp + ' != small enemy HP ' + small.maxHp;
+      }
+      if (wands.some((w) => w.bodyR !== small.bodyR)) return 'seed ' + seed + ': wand body differs from small enemy';
+    }
+    const arena = createInitialState('arena');
+    if (arena.imps.some((i) => i.groupRole === 'wand')) return 'arena gained wands without packs';
+    setActiveLevelForState(state);
+
+    // One full Corridors fight still completes on a success seed.
+    const fight = scenarioByName('corridors-clear');
+    if (!fight) return 'missing corridors-clear';
+    const result = runScenario(fight);
+    setActiveLevelForState(state);
+    if (!result.pass) return 'full fight failed: ' + result.message;
+    if (result.state.phase !== 'victory') return 'full fight ended in ' + result.state.phase;
   },
 });

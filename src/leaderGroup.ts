@@ -94,6 +94,14 @@ export function spawnLeaderGroups(state: SimState, makeImp: (id: string, x: numb
       state.imps.push(f);
       followerIds.push(id);
     }
+    // v0.2.49 / DR-278: one living wand inside each pack, behind the followers.
+    const wand = makeImp('wand' + gi, home.x, home.y - 48);
+    wand.groupRole = 'wand';
+    wand.groupId = gi;
+    wand.dormant = false;
+    wand.wandPhase = 'idle';
+    wand.wandTimer = 0.8;
+    state.imps.push(wand);
     state.leaderGroups!.push({
       id: gi,
       leaderId,
@@ -304,7 +312,8 @@ export function stepLeaderGroups(state: SimState, dt: number, bounds: MoveBounds
     const followers = group.followerIds.map((id) => byId(state, id)).filter((f): f is Imp => !!f);
 
     if (leader && leader.alive && group.leaderAlive) {
-      const members = [leader, ...followers.filter((f) => f.alive)];
+      const members = [leader, ...followers.filter((f) => f.alive),
+        ...state.imps.filter((m) => m.alive && m.groupRole === 'wand' && m.groupId === group.id)];
       const noticed = members.some((m) => partyNotices(m.x, m.y, state));
       const hp = groupHp(leader, followers);
       const quiet = packQuiet.get(group);
@@ -523,7 +532,7 @@ function groupControlledPhase(state: SimState, imp: Imp): boolean {
 
 export function groupControlsImp(state: SimState, imp: Imp): boolean {
   if (!imp.groupRole) return false;
-  if (imp.groupRole === 'leader') return true;
+  if (imp.groupRole === 'leader' || imp.groupRole === 'wand') return true;
   const group = state.leaderGroups?.find((g) => g.id === imp.groupId);
   if (!group) return false;
   if (group.leaderAlive && !group.awake) return true;
